@@ -1,5 +1,5 @@
 const api = window.agentPetsPlugin
-const X_PROFILE_USERNAME = 'ajambrosino'
+const X_PROFILE_USERNAME = 'thsottiaux'
 const overviewDesktopQuery = window.matchMedia('(min-width: 900px)')
 const overviewWideQuery = window.matchMedia('(min-width: 1200px)')
 
@@ -153,14 +153,14 @@ elements.themeToggle.addEventListener('click', () => {
 })
 
 const labels = Object.freeze({
-  provider: { openai: 'OpenAI', anthropic: 'Anthropic', x: '@ajambrosino', codex: 'Codex' },
+  provider: { openai: 'OpenAI', anthropic: 'Anthropic', x: '@thsottiaux', codex: 'Codex' },
   source: {
     'openai-api': 'OpenAI API',
     'openai-deprecations': 'OpenAI 棄用公告',
     'anthropic-platform': 'Claude Platform',
     'anthropic-model-deprecations': 'Claude 模型公告',
     'claude-code': 'Claude Code',
-    'x-ajambrosino': '@ajambrosino',
+    'x-thsottiaux': '@thsottiaux',
     'codex-resets': 'Codex 重設',
   },
   product: { api: 'API', model: '模型', 'claude-code': 'Claude Code', social: '公開貼文' },
@@ -403,7 +403,7 @@ function shouldShowInitialSkeletons(radar) {
 }
 
 function isUpdateSource(source) {
-  return source.id !== 'codex-resets' && source.id !== 'x-ajambrosino'
+  return source.id !== 'codex-resets' && source.id !== 'x-thsottiaux'
 }
 
 function isUpdateSourceLoading() {
@@ -549,7 +549,7 @@ function updateTimestamp(update) {
 }
 
 function isXPost(update) {
-  return update?.provider === 'x' || update?.sourceId === 'x-ajambrosino'
+  return update?.provider === 'x' || update?.sourceId === 'x-thsottiaux'
 }
 
 function sourceLabel(update) {
@@ -724,7 +724,7 @@ function syncTabLifecycles() {
 function renderXPost(update, role = '', { showUnavailableLink = true } = {}) {
   const row = document.createElement('div')
   row.className = `message-row provider-x${role ? ` message-${role}` : ''}`
-  const avatar = appendText(row, 'span', 'source-avatar', 'A')
+  const avatar = appendText(row, 'span', 'source-avatar', 'T')
   avatar.setAttribute('aria-hidden', 'true')
   const bubble = document.createElement('div')
   bubble.className = `message-bubble${state.absoluteTime ? ' is-absolute-time' : ''}`
@@ -733,7 +733,7 @@ function renderXPost(update, role = '', { showUnavailableLink = true } = {}) {
   meta.className = 'message-meta'
   const dateTime = update.publishedAtTime ?? update.publishedAt ?? ''
   const typeLabel = role === 'self-reply' ? '續文' : '貼文'
-  appendText(meta, 'span', 'message-source-label', '@ajambrosino')
+  appendText(meta, 'span', 'message-source-label', '@thsottiaux')
   appendText(meta, 'span', 'message-type-chip', typeLabel)
   const time = appendText(meta, 'time', 'message-time', formatUpdateTime(update))
   time.dateTime = dateTime
@@ -1398,7 +1398,7 @@ function appendCodexSourceLine(parent, source) {
 }
 
 function findThreadRootId(update, byId) {
-  if (update?.sourceId !== 'x-ajambrosino' || !/^x-\d{1,19}$/.test(update.id ?? '')) return null
+  if (update?.sourceId !== 'x-thsottiaux' || !/^x-\d{1,19}$/.test(update.id ?? '')) return null
   if (update.postKind === 'root') return update.id
   let current = update
   const visited = new Set([update.id])
@@ -1445,7 +1445,7 @@ function groupUpdates(updates) {
 function renderThread(group, unitKey) {
   const article = document.createElement('article')
   article.className = 'update-thread provider-x'
-  article.setAttribute('aria-label', `@ajambrosino 對話串，共 ${group.updates.length} 則`)
+  article.setAttribute('aria-label', `@thsottiaux 對話串，共 ${group.updates.length} 則`)
   const root = group.updates.find(update => update.postKind === 'root') ?? group.updates[0]
   article.append(renderXPost(root, 'root'))
   const replies = group.updates.filter(update => update.id !== root.id)
@@ -1461,7 +1461,7 @@ function renderThread(group, unitKey) {
     buttonClass: 'disclosure-button card-disclosure-button thread-disclosure-button',
     rootClass: 'card-disclosure thread-disclosure',
     regionClass: 'disclosure-region thread-disclosure-region',
-    ariaLabel: `@ajambrosino 對話串續文，共 ${replies.length} 則`,
+    ariaLabel: `@thsottiaux 對話串續文，共 ${replies.length} 則`,
     onToggle(expanded) {
       if (expanded) state.expanded.add(unitKey)
       else state.expanded.delete(unitKey)
@@ -2055,8 +2055,8 @@ function renderOverview() {
   const originalPosts = todayXPosts.filter(update => update.postKind === 'root').length
   const selfReplies = todayXPosts.filter(update => update.postKind === 'self-reply').length
   elements.xSummaryText.textContent = todayXPosts.length
-    ? `今天 @ajambrosino 貼文 ${todayXPosts.length} 則（貼文 ${originalPosts}、續文 ${selfReplies}）`
-    : '今天 @ajambrosino 尚無新貼文'
+    ? `今天 @thsottiaux 貼文 ${todayXPosts.length} 則（貼文 ${originalPosts}、續文 ${selfReplies}）`
+    : '今天 @thsottiaux 尚無新貼文'
 }
 
 function renderUpdatesTab() {

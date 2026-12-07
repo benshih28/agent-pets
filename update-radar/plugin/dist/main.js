@@ -530,12 +530,12 @@ export function createUpdateRadarRuntime(api, options = {}) {
       }
       const { update } = entry
       const definition = SOURCE_BY_ID.get(update.sourceId)
-      const title = update.sourceId === 'x-ajambrosino'
-        ? (update.postKind === 'self-reply' ? '@ajambrosino 發了新續文' : '@ajambrosino 發了新貼文')
+      const title = update.sourceId === 'x-thsottiaux'
+        ? (update.postKind === 'self-reply' ? '@thsottiaux 發了新續文' : '@thsottiaux 發了新貼文')
         : `${definition?.label ?? 'AI'} 有新更新`
       await notify({
         title,
-        body: update.sourceId === 'x-ajambrosino' ? truncate(update.summary || update.title, 240) : notificationBody(update),
+        body: update.sourceId === 'x-thsottiaux' ? truncate(update.summary || update.title, 240) : notificationBody(update),
         link: update.sourceUrl,
         priority: 'normal',
         dedupeKey: `update-radar-${update.id}`,

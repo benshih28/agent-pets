@@ -1,7 +1,7 @@
 const MAX_THREAD_DEPTH = 20
 
 function isXPost(update) {
-  return update?.sourceId === 'x-ajambrosino' && update?.provider === 'x' && /^x-\d{1,19}$/.test(update?.id ?? '')
+  return update?.sourceId === 'x-thsottiaux' && update?.provider === 'x' && /^x-\d{1,19}$/.test(update?.id ?? '')
 }
 
 function findThreadRootId(update, updatesById) {

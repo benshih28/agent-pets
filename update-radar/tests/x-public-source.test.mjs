@@ -18,11 +18,11 @@ test('collector and plugin share the configured X account and exact public URL p
     publicUrl: X_PROFILE_SOURCE.publicUrl,
     label: X_PROFILE_SOURCE.label,
   }, {
-    id: 'x-ajambrosino',
-    username: 'ajambrosino',
-    url: 'https://x.com/ajambrosino',
-    publicUrl: 'https://x.com/ajambrosino',
-    label: '@ajambrosino',
+    id: 'x-thsottiaux',
+    username: 'thsottiaux',
+    url: 'https://x.com/thsottiaux',
+    publicUrl: 'https://x.com/thsottiaux',
+    label: '@thsottiaux',
   })
   assert.deepEqual({
     id: pluginSource.id,
@@ -37,17 +37,17 @@ test('collector and plugin share the configured X account and exact public URL p
     publicUrl: X_PROFILE_SOURCE.publicUrl,
     label: X_PROFILE_SOURCE.label,
   })
-  assert.equal(isAllowedSourceUrl('https://x.com/ajambrosino'), true)
-  assert.equal(isAllowedSourceUrl('https://x.com/ajambrosino/status/1'), true)
-  assert.equal(isAllowedSourceUrl('https://x.com/thsottiaux/status/1'), false)
+  assert.equal(isAllowedSourceUrl('https://x.com/thsottiaux'), true)
+  assert.equal(isAllowedSourceUrl('https://x.com/thsottiaux/status/1'), true)
+  assert.equal(isAllowedSourceUrl('https://x.com/ajambrosino/status/1'), false)
   assert.equal(isAllowedSourceUrl('https://x.com/other/status/1'), false)
 })
 
 function profilePost({ id, timestamp, text }) {
   return `
     <li>
-      <div role="link" data-href="/ajambrosino/status/${id}">
-        <img alt="@ajambrosino">
+      <div role="link" data-href="/thsottiaux/status/${id}">
+        <img alt="@thsottiaux">
         <script>formatRelativePastTimestamp({"timestamp":${Date.parse(timestamp)}})</script>
         <div class="text-body whitespace-pre-wrap wrap-break-word" dir="auto"><span>${text}</span></div>
       </div>
@@ -56,10 +56,10 @@ function profilePost({ id, timestamp, text }) {
 }
 
 function profileHtml(posts) {
-  return `<html><body><main aria-label="@ajambrosino"><ul>${posts.join('')}</ul></main></body></html>`
+  return `<html><body><main aria-label="@thsottiaux"><ul>${posts.join('')}</ul></main></body></html>`
 }
 
-function conversationTweet({ id, timestamp, text, author = 'ajambrosino', replyToAuthor, replyToId }) {
+function conversationTweet({ id, timestamp, text, author = 'thsottiaux', replyToAuthor, replyToId }) {
   return {
     rest_id: id,
     result: {
@@ -84,7 +84,7 @@ function conversationHtml(rootId, tweets) {
       },
     },
   }
-  return `<html><link rel="canonical" href="https://x.com/ajambrosino/status/${rootId}"><script>value:${JSON.stringify(JSON.stringify(payload))}</script></html>`
+  return `<html><link rel="canonical" href="https://x.com/thsottiaux/status/${rootId}"><script>value:${JSON.stringify(JSON.stringify(payload))}</script></html>`
 }
 
 test('public profile parser keeps only posts from today in the local timezone', () => {
@@ -116,11 +116,11 @@ test('public profile parser keeps only posts from today in the local timezone', 
   assert.equal(updates[0].summary, 'Today & local Developer tool update.')
   assert.equal(updates[0].publishedAt, '2026-10-22')
   assert.equal(updates[0].publishedAtTime, '2026-10-21T16:30:00.000Z')
-  assert.equal(updates[0].sourceUrl, 'https://x.com/ajambrosino/status/2113029655095836957')
+  assert.equal(updates[0].sourceUrl, 'https://x.com/thsottiaux/status/2113029655095836957')
   assert.equal(updates[0].postKind, 'root')
 })
 
-test('conversation parser keeps only @ajambrosino replies directed to @ajambrosino', () => {
+test('conversation parser keeps only @thsottiaux replies directed to @thsottiaux', () => {
   const rootId = '2113162277688070445'
   const html = conversationHtml(rootId, [
     conversationTweet({
@@ -132,43 +132,43 @@ test('conversation parser keeps only @ajambrosino replies directed to @ajambrosi
       id: '2113162413008884099',
       timestamp: '2026-10-22T06:55:54Z',
       text: 'Lands tomorrow before 10am PST.',
-      replyToAuthor: 'ajambrosino',
+      replyToAuthor: 'thsottiaux',
       replyToId: rootId,
     }),
     conversationTweet({
       id: '2113162537093267965',
       timestamp: '2026-10-22T06:56:24Z',
-      text: 'Someone else replying to @ajambrosino.',
+      text: 'Someone else replying to @thsottiaux.',
       author: 'someoneelse',
-      replyToAuthor: 'ajambrosino',
+      replyToAuthor: 'thsottiaux',
       replyToId: rootId,
     }),
     conversationTweet({
       id: '2113162537093267966',
       timestamp: '2026-10-22T06:56:25Z',
-      text: '@ajambrosino replying to someone else.',
+      text: '@thsottiaux replying to someone else.',
       replyToAuthor: 'someoneelse',
       replyToId: '2113162537093267965',
     }),
     conversationTweet({
       id: '2113162537093267967',
       timestamp: '2026-10-22T06:56:26Z',
-      text: 'Unrelated @ajambrosino-to-@ajambrosino reply injected from another thread.',
-      replyToAuthor: 'ajambrosino',
+      text: 'Unrelated @thsottiaux-to-@thsottiaux reply injected from another thread.',
+      replyToAuthor: 'thsottiaux',
       replyToId: '2112000000000000000',
     }),
     conversationTweet({
       id: '2113162537093267968',
       timestamp: '2026-10-22T06:56:27Z',
       text: 'A second-level self reply.',
-      replyToAuthor: 'ajambrosino',
+      replyToAuthor: 'thsottiaux',
       replyToId: '2113162413008884099',
     }),
     conversationTweet({
       id: '2113000000000000000',
       timestamp: '2026-10-21T06:56:25Z',
       text: 'Yesterday self reply.',
-      replyToAuthor: 'ajambrosino',
+      replyToAuthor: 'thsottiaux',
       replyToId: rootId,
     }),
   ])
@@ -197,16 +197,16 @@ test('public profile parser deduplicates rendered post markers and rejects chang
     timeZone: 'UTC',
   })
   assert.equal(updates.length, 1)
-  assert.throws(() => parseXProfile('<html>@ajambrosino</html>'), /x_profile_format_changed/)
+  assert.throws(() => parseXProfile('<html>@thsottiaux</html>'), /x_profile_format_changed/)
   assert.throws(() => parseXProfile('<html>other profile</html>'), /x_profile_invalid/)
-  assert.throws(() => parseXProfile('<html>@ajambrosino<div data-href="/thsottiaux/status/2113029655095836957"></div></html>'), /x_profile_format_changed/)
+  assert.throws(() => parseXProfile('<html>@thsottiaux<div data-href="/ajambrosino/status/2113029655095836957"></div></html>'), /x_profile_format_changed/)
 })
 
 test('public profile parser reads the 2026-11 wrap-anywhere text markup and keeps the post body over quoted posts', () => {
   const html = profileHtml([`
     <li>
-      <div role="link" data-href="/ajambrosino/status/2118113578893062361">
-        <img alt="@ajambrosino">
+      <div role="link" data-href="/thsottiaux/status/2118113578893062361">
+        <img alt="@thsottiaux">
         <script>formatRelativePastTimestamp({"timestamp":${Date.parse('2026-11-04T22:50:04Z')}})</script>
         <div class="max-w-full text-body font-normal text-primary whitespace-pre-wrap wrap-anywhere" dir="auto"><span class="max-w-full">team is moving very, very quickly</span></div>
         <div class="max-w-full text-body font-normal text-primary line-clamp-5 whitespace-pre-wrap wrap-anywhere"><span>quoted post text</span></div>
@@ -224,7 +224,7 @@ test('public profile fetch uses the fixed page without credentials or redirects'
   const fetchImpl = async (url, options) => {
     const request = { url: String(url), options }
     requests.push(request)
-    if (request.url === 'https://x.com/ajambrosino') {
+    if (request.url === 'https://x.com/thsottiaux') {
       return new Response(profileHtml([profilePost({
         id: '2113029655095836957',
         timestamp: '2026-10-22T01:00:00Z',
@@ -235,7 +235,7 @@ test('public profile fetch uses the fixed page without credentials or redirects'
       id: '2113029655095836958',
       timestamp: '2026-10-22T01:01:00Z',
       text: 'A self reply.',
-      replyToAuthor: 'ajambrosino',
+      replyToAuthor: 'thsottiaux',
       replyToId: '2113029655095836957',
     })]), { status: 200, headers: { 'content-type': 'text/html' } })
   }
@@ -246,8 +246,8 @@ test('public profile fetch uses the fixed page without credentials or redirects'
     timeZone: 'UTC',
   })
   assert.deepEqual(requests.map(request => request.url), [
-    'https://x.com/ajambrosino',
-    'https://x.com/ajambrosino/status/2113029655095836957',
+    'https://x.com/thsottiaux',
+    'https://x.com/thsottiaux/status/2113029655095836957',
   ])
   for (const request of requests) {
     assert.equal(request.options.redirect, 'manual')
@@ -261,7 +261,7 @@ test('public profile fetch keeps roots when a conversation lookup fails', async 
   const updates = await fetchXPublicPosts({
     now: new Date('2026-10-22T02:00:00Z'),
     timeZone: 'UTC',
-    fetchImpl: async (url) => String(url).endsWith('/ajambrosino')
+    fetchImpl: async (url) => String(url).endsWith('/thsottiaux')
       ? new Response(profileHtml([profilePost({
           id: '2113029655095836957',
           timestamp: '2026-10-22T01:00:00Z',

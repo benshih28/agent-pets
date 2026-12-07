@@ -46,7 +46,7 @@ function codexResetPayload(options: {
   const id = options.id ?? '2115330127886463244'
   const announcedAt = options.announcedAt ?? '2026-10-28T06:29:38.000Z'
   const numericId = id.match(/\d+$/)?.[0] ?? '2115330127886463244'
-  const sourceUrl = options.sourceUrl ?? (id.startsWith('observed-') ? undefined : `https://x.com/ajambrosino/status/${numericId}`)
+  const sourceUrl = options.sourceUrl ?? (id.startsWith('observed-') ? undefined : `https://x.com/thsottiaux/status/${numericId}`)
   return {
     data: {
       latest_reset: {
@@ -54,7 +54,7 @@ function codexResetPayload(options: {
         reset_type: options.resetType ?? 'regular',
         announced_at: announcedAt,
         text: options.text ?? 'And it\'s done.',
-        source: { type: options.sourceType ?? (id.startsWith('observed-') ? 'observed' : 'x_post'), author: 'ajambrosino', ...(sourceUrl ? { url: sourceUrl } : {}) },
+        source: { type: options.sourceType ?? (id.startsWith('observed-') ? 'observed' : 'x_post'), author: 'thsottiaux', ...(sourceUrl ? { url: sourceUrl } : {}) },
       },
       scheduled_reset: options.scheduledReset ?? null,
       active_watch: null,
@@ -134,11 +134,11 @@ const githubReleases = JSON.stringify([
 ])
 
 function profilePost(id: string, timestamp: string, text: string) {
-  return `<div data-href="/ajambrosino/status/${id}"><span>@ajambrosino</span><script>"timestamp":${Date.parse(timestamp)}</script><div class="text-body whitespace-pre-wrap wrap-break-word">${text}</div></div>`
+  return `<div data-href="/thsottiaux/status/${id}"><span>@thsottiaux</span><script>"timestamp":${Date.parse(timestamp)}</script><div class="text-body whitespace-pre-wrap wrap-break-word">${text}</div></div>`
 }
 
 function profileHtml(posts: string[]) {
-  return `<html><main aria-label="@ajambrosino">${posts.join('')}</main></html>`
+  return `<html><main aria-label="@thsottiaux">${posts.join('')}</main></html>`
 }
 
 function conversationTweet({ id, timestamp, text, replyToId }: { id: string, timestamp: string, text: string, replyToId: string }) {
@@ -146,10 +146,10 @@ function conversationTweet({ id, timestamp, text, replyToId }: { id: string, tim
     rest_id: id,
     result: {
       rest_id: id,
-      core: { user_results: { result: { core: { screen_name: 'ajambrosino' } } } },
+      core: { user_results: { result: { core: { screen_name: 'thsottiaux' } } } },
       details: { created_at_ms: Date.parse(timestamp), full_text: text },
       reply_to_results: { rest_id: replyToId },
-      reply_to_user_results: { result: { core: { screen_name: 'ajambrosino' } } },
+      reply_to_user_results: { result: { core: { screen_name: 'thsottiaux' } } },
     },
   }
 }
@@ -206,10 +206,10 @@ function createApiFixture() {
         if (url.includes('model-deprecations.md')) return { status: 200, headers: structuredClone(responseHeaders.get(url) ?? {}), body: anthropicMarkdown }
         if (url.startsWith('https://api.github.com/')) return { status: 200, headers: structuredClone(responseHeaders.get(url) ?? {}), body: githubBody }
         if (url === 'https://codex-resets.com/api/v1/status') return { status: 200, headers: structuredClone(responseHeaders.get(url) ?? {}), body: JSON.stringify(codexStatus) }
-        if (url === 'https://x.com/ajambrosino') {
+        if (url === 'https://x.com/thsottiaux') {
           return { status: 200, headers: structuredClone(responseHeaders.get(url) ?? {}), body: xProfileBody }
         }
-        const conversation = /^https:\/\/x\.com\/ajambrosino\/status\/(\d+)$/.exec(url)
+        const conversation = /^https:\/\/x\.com\/thsottiaux\/status\/(\d+)$/.exec(url)
         if (conversation) return { status: 200, headers: structuredClone(responseHeaders.get(url) ?? {}), body: conversationHtml(conversation[1], []) }
         throw new Error(`unexpected_url:${url}`)
       },
@@ -302,8 +302,8 @@ test('Update Radar complete manifest passes validation with least-privilege host
   const panelSource = fs.readFileSync(path.join(pluginRoot, 'ui/panel.js'), 'utf8')
   const workerSource = fs.readFileSync(path.join(pluginRoot, 'dist/main.js'), 'utf8')
   assert.match(panelSource, /api\.links\.openExternal\(sourceUrl\)/)
-  assert.match(workerSource, /@ajambrosino 發了新貼文/)
-  assert.match(workerSource, /@ajambrosino 發了新續文/)
+  assert.match(workerSource, /@thsottiaux 發了新貼文/)
+  assert.match(workerSource, /@thsottiaux 發了新續文/)
   assert.doesNotMatch(panelSource, /window\.open|location\s*=|innerHTML/)
   assert.doesNotMatch(workerSource, /timeZone\s*:\s*['"]Asia\/Taipei['"]/)
   assert.match(workerSource, /https:\/\/codex-resets\.com\/api\/v1\/status/)
@@ -312,7 +312,7 @@ test('Update Radar complete manifest passes validation with least-privilege host
   assert.match(fs.readFileSync(path.join(pluginRoot, 'ui/panel.css'), 'utf8'), /codex-source-link:focus-visible/)
 })
 
-test('Update Radar heatmap separates official activity from today’s @ajambrosino posts', () => {
+test('Update Radar heatmap separates official activity from today’s @thsottiaux posts', () => {
   const markup = fs.readFileSync(path.join(pluginRoot, 'ui/index.html'), 'utf8')
   const panelSource = fs.readFileSync(path.join(pluginRoot, 'ui/panel.js'), 'utf8')
   const styles = fs.readFileSync(path.join(pluginRoot, 'ui/panel.css'), 'utf8')
@@ -417,7 +417,7 @@ test('overview navigation applies independent filter views and reports cleared f
   }
 
   const attention = createHarness({
-    search: '@ajambrosino', provider: 'x', day: '2026-11-04', category: 'feature', changeType: 'deprecated',
+    search: '@thsottiaux', provider: 'x', day: '2026-11-04', category: 'feature', changeType: 'deprecated',
   })
   attention.apply('attention')
   assert.equal(attention.elements.search.value, '')
@@ -501,14 +501,14 @@ test('overview highlight navigation keeps filters when they still show the targe
   assert.equal(statusCalls.length, 0)
 })
 
-test('Update Radar renders full @ajambrosino text and unified official disclosures', () => {
+test('Update Radar renders full @thsottiaux text and unified official disclosures', () => {
   const markup = fs.readFileSync(path.join(pluginRoot, 'ui/index.html'), 'utf8')
   const panelSource = fs.readFileSync(path.join(pluginRoot, 'ui/panel.js'), 'utf8')
   const styles = fs.readFileSync(path.join(pluginRoot, 'ui/panel.css'), 'utf8')
   const xPostRender = panelSource.slice(panelSource.indexOf('function renderXPost'), panelSource.indexOf('function renderXUpdate'))
   const officialRender = panelSource.slice(panelSource.indexOf('function renderOfficialUpdate'), panelSource.indexOf('function resetTypeLabel'))
   assert.match(xPostRender, /message-time/)
-  assert.match(xPostRender, /message-source-label', '@ajambrosino'/)
+  assert.match(xPostRender, /message-source-label', '@thsottiaux'/)
   assert.match(xPostRender, /'貼文'/)
   assert.match(xPostRender, /'續文'/)
   assert.doesNotMatch(xPostRender, /change-label|category-label|attention-chip|appendQuickRead|appendExpandToggle/)
@@ -841,7 +841,7 @@ test('Update Radar needs attention only within the 14-day publication or lifecyc
   assert.equal(unitNeedsAttention(attentionUnit({ publishedAtTime: daysAgo(30), retirements: [{ date: '2026-11-14' }] }), now), true, 'a retirement in 10 days remains current')
   assert.equal(unitNeedsAttention(attentionUnit({ publishedAtTime: daysAgo(30), retirements: [{ date: '2026-10-15' }] }), now), false, 'a retirement date 20 days past does not extend attention')
   assert.equal(unitNeedsAttention(attentionUnit({ publishedAtTime: daysAgo(30), effectiveAt: '2026-11-04' }), now), true, 'an effective date today is included')
-  assert.equal(unitNeedsAttention(attentionUnit({ provider: 'x', sourceId: 'x-ajambrosino', publishedAtTime: daysAgo(1), effectiveAt: '2026-11-05' }), now), false, '@ajambrosino posts never need attention')
+  assert.equal(unitNeedsAttention(attentionUnit({ provider: 'x', sourceId: 'x-thsottiaux', publishedAtTime: daysAgo(1), effectiveAt: '2026-11-05' }), now), false, '@thsottiaux posts never need attention')
   const invalidDateNow = Date.parse('2026-11-20T12:00:00.000Z')
   assert.equal(unitNeedsAttention(attentionUnit({ publishedAtTime: '2026-11-31', effectiveAt: '2026-11-31', retirements: [{ date: '2026-11-31' }] }), invalidDateNow), false, 'unparseable and normalized-invalid dates do not satisfy the time window')
 })
@@ -1382,7 +1382,7 @@ test('Update Radar overview highlights sort attention, near retirements, time, a
   const retirementSoon = unit('retirement-soon', { publishedAtTime: '2026-10-01T00:00:00.000Z', position: 7, retirements: [{ date: at(10) }] })
   const fresh = unit('fresh', { publishedAtTime: '2026-11-03T00:00:00.000Z', position: 0 })
   const retirementFar = unit('retirement-far', { publishedAtTime: '2026-10-29T00:00:00.000Z', position: 2, retirements: [{ date: at(31) }] })
-  const xPostUnit = unit('x-post', { provider: 'x', sourceId: 'x-ajambrosino', publishedAtTime: '2026-11-04T11:00:00.000Z' })
+  const xPostUnit = unit('x-post', { provider: 'x', sourceId: 'x-thsottiaux', publishedAtTime: '2026-11-04T11:00:00.000Z' })
   const units = [fresh, xPostUnit, retirementFar, attentionPositionLate, retirementSoon, attentionOlder, attentionPositionFirst]
 
   const ordered = overviewHighlights(units, now, 10).map(entries => entries[0].id)
@@ -1610,7 +1610,7 @@ test('Codex reset page shows reset facts and a single data source line', () => {
   assert.match(styles, /\.codex-reset-source-error[^}]*color: var\(--radar-danger\)/)
 })
 
-test('Codex summary and @ajambrosino today are independent overview rows', () => {
+test('Codex summary and @thsottiaux today are independent overview rows', () => {
   const markup = fs.readFileSync(path.join(pluginRoot, 'ui/index.html'), 'utf8')
   const panelSource = fs.readFileSync(path.join(pluginRoot, 'ui/panel.js'), 'utf8')
   const styles = fs.readFileSync(path.join(pluginRoot, 'ui/panel.css'), 'utf8')
@@ -1621,12 +1621,12 @@ test('Codex summary and @ajambrosino today are independent overview rows', () =>
   const highlightsIndex = overview.indexOf('class="overview-highlights"')
   const xSummaryIndex = overview.indexOf('class="x-summary-section"')
   assert.ok(codexIndex >= 0 && highlightsIndex > codexIndex && xSummaryIndex > highlightsIndex)
-  assert.match(overview, /aria-label="@ajambrosino 今日"/)
-  assert.match(overview, /id="x-summary-text">今天 @ajambrosino 尚無新貼文/)
-  assert.doesNotMatch(overview, /overview-codex-group|Codex 重設 · @ajambrosino/)
+  assert.match(overview, /aria-label="@thsottiaux 今日"/)
+  assert.match(overview, /id="x-summary-text">今天 @thsottiaux 尚無新貼文/)
+  assert.doesNotMatch(overview, /overview-codex-group|Codex 重設 · @thsottiaux/)
   assert.match(panelFunctionSource('renderOverviewCodexStatus'), /Codex 重設 · \$\{distance\} · 共 \$\{reset\.stats\?\.total \?\? 0\} 次/)
   assert.match(panelFunctionSource('renderOverview'), /todayXPosts = updates\.filter\(update => isXPost\(update\) && heatDateKey\(update\) === todayKey\)/)
-  assert.doesNotMatch(panelFunctionSource('renderOverview'), /findResetPost|resetPostIsToday|Codex 重設.*@ajambrosino/)
+  assert.doesNotMatch(panelFunctionSource('renderOverview'), /findResetPost|resetPostIsToday|Codex 重設.*@thsottiaux/)
   assert.match(panelFunctionSource('renderOverviewCodexStatus'), /Codex 重設 ·/)
   assert.doesNotMatch(panelFunctionSource('renderXPost'), /Codex 重設|resetType|查看 Codex 重設/)
   assert.match(styles, /grid-template-areas: "alerts" "summary" "codex" "highlights" "x-summary" "sources"/)
@@ -1636,11 +1636,11 @@ test('Codex summary and @ajambrosino today are independent overview rows', () =>
 
 test('Codex reset source validation drops invalid source URLs without losing reset facts', () => {
   const panelSource = fs.readFileSync(path.join(pluginRoot, 'ui/panel.js'), 'utf8')
-  const reset = parseCodexResetsStatus(codexResetPayload({ sourceUrl: 'https://x.com/thsottiaux/status/2115330127886463244' }), FIXED_NOW)
+  const reset = parseCodexResetsStatus(codexResetPayload({ sourceUrl: 'https://x.com/ajambrosino/status/2115330127886463244' }), FIXED_NOW)
   assert.ok(reset)
   assert.equal(reset?.latestReset.sourceUrl, undefined)
-  const accepted = parseCodexResetsStatus(codexResetPayload({ sourceUrl: 'https://x.com/ajambrosino/status/2115330127886463244' }), FIXED_NOW)
-  assert.equal(accepted?.latestReset.sourceUrl, 'https://x.com/ajambrosino/status/2115330127886463244')
+  const accepted = parseCodexResetsStatus(codexResetPayload({ sourceUrl: 'https://x.com/thsottiaux/status/2115330127886463244' }), FIXED_NOW)
+  assert.equal(accepted?.latestReset.sourceUrl, 'https://x.com/thsottiaux/status/2115330127886463244')
   assert.ok(panelSource.includes('function safeSourceUrl(value)'))
   assert.match(panelFunctionSource('safeSourceUrl'), /X_PROFILE_USERNAME/)
   assert.doesNotMatch(panelSource, /safeSourceUrl\(latestReset\?\.sourceUrl\)/)
@@ -1667,7 +1667,7 @@ test('Update Radar Phase 3 cards use one disclosure and retain accessible unit i
   assert.match(panelSource, /region\.setAttribute\('aria-labelledby', button\.id\)/)
   assert.doesNotMatch(panelSource, /document\.createElement\(['"]details['"]\)|document\.createElement\(['"]summary['"]\)/)
   assert.doesNotMatch(styles, /\.update-details|\.details-content|::-webkit-details-marker|(?:^|,\s*)summary:focus-visible/m)
-  assert.doesNotMatch(panelFunctionSource('renderXUpdate'), /createDisclosure\(/, 'a standalone @ajambrosino post is shown without a disclosure')
+  assert.doesNotMatch(panelFunctionSource('renderXUpdate'), /createDisclosure\(/, 'a standalone @thsottiaux post is shown without a disclosure')
   assert.match(panelFunctionSource('renderThread'), /buttonText: `\$\{replies\.length\} 則續文`/)
   assert.match(panelFunctionSource('renderThread'), /thread-timeline/)
 })
@@ -1921,7 +1921,7 @@ test('several new Claude Platform items on one date send one notification', () =
   assert.equal(JSON.stringify(entries.map((entry: any) => entry.kind === 'day' ? `day:${entry.updates.length}` : `update:${entry.update.id}`)), '["day:2","update:c"]')
 })
 
-test('@ajambrosino parser keeps today roots and chained self replies in one safe data model', () => {
+test('@thsottiaux parser keeps today roots and chained self replies in one safe data model', () => {
   const rootId = '2113162277688070445'
   const replyId = '2113162413008884099'
   const roots = parseXProfile(profileHtml([
@@ -1951,7 +1951,7 @@ test('Codex Resets parser validates the status, observed ids, source URL and sch
   })
 
   const official = parseCodexResetsStatus(codexResetPayload({ scheduledReset: { at: '2026-10-28T07:59:00.000Z' } }), FIXED_NOW)
-  assert.equal(official?.latestReset.sourceUrl, 'https://x.com/ajambrosino/status/2115330127886463244')
+  assert.equal(official?.latestReset.sourceUrl, 'https://x.com/thsottiaux/status/2115330127886463244')
   assert.deepEqual(official?.scheduledReset, { at: '2026-10-28T07:59:00.000Z' })
   assert.equal(parseCodexResetsStatus(codexResetPayload({ scheduledReset: { at: 'tomorrow' } }), FIXED_NOW)?.scheduledReset, null)
   assert.equal(parseCodexResetsStatus('{invalid', FIXED_NOW), null)
@@ -2058,7 +2058,7 @@ test('validators are not sent when a source has no cached data', async () => {
     schemaVersion: 4,
     sources: [
       { id: 'openai-api', validators: { etag: '"orphan-openai"' } },
-      { id: 'x-ajambrosino', validators: { etag: '"orphan-x"' } },
+      { id: 'x-thsottiaux', validators: { etag: '"orphan-x"' } },
       { id: 'codex-resets', validators: { etag: '"orphan-codex"' } },
     ],
     updates: [], codexReset: null, knownIds: [], baselineSourceIds: [], lastCheckedAt: null, lastSuccessAt: null,
@@ -2068,7 +2068,7 @@ test('validators are not sent when a source has no cached data', async () => {
 
   for (const url of [
     'https://developers.openai.com/api/docs/changelog.md',
-    'https://x.com/ajambrosino',
+    'https://x.com/thsottiaux',
     'https://codex-resets.com/api/v1/status',
   ]) {
     const call = fixture.fetchCalls.find(item => item.url === url)
@@ -2168,33 +2168,33 @@ test('invalid Retry-After uses the existing retry backoff', async () => {
 
 test('X profile 304 reuses today posts and conversation requests never carry validators', async () => {
   const fixture = createApiFixture()
-  const profileUrl = 'https://x.com/ajambrosino'
+  const profileUrl = 'https://x.com/thsottiaux'
   const postId = '2115330127886463246'
   fixture.setXProfileBody(profileHtml([profilePost(postId, '2026-10-28T07:30:00Z', 'Today post.')]))
   fixture.setResponseHeaders(profileUrl, { etag: '"x-profile-v1"', 'last-modified': 'Wed, 28 Oct 2026 07:00:00 GMT' })
   const runtime = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
   await runtime.start()
 
-  const conversationUrl = `https://x.com/ajambrosino/status/${postId}`
+  const conversationUrl = `https://x.com/thsottiaux/status/${postId}`
   const conversationCall = fixture.fetchCalls.find(call => call.url === conversationUrl)
   assert.equal(conversationCall?.headers['if-none-match'], undefined)
   assert.equal(conversationCall?.headers['if-modified-since'], undefined)
   fixture.setNow('2026-10-28T08:01:00Z')
   fixture.setResponse(profileUrl, { status: 304 })
-  await fixture.getPanelHandler()?.({ type: 'radar:retry-source', sourceId: 'x-ajambrosino' })
+  await fixture.getPanelHandler()?.({ type: 'radar:retry-source', sourceId: 'x-thsottiaux' })
 
   const profileCalls = fixture.fetchCalls.filter(call => call.url === profileUrl)
   assert.equal(profileCalls.at(-1)?.headers['if-none-match'], '"x-profile-v1"')
   assert.equal(profileCalls.at(-1)?.headers['if-modified-since'], 'Wed, 28 Oct 2026 07:00:00 GMT')
   assert.equal(fixture.fetchCalls.filter(call => call.url === conversationUrl).length, 1)
   assert.equal(runtime.getState().updates.some(update => update.id === `x-${postId}`), true)
-  const source = runtime.getState().sources.find(item => item.id === 'x-ajambrosino') as any
+  const source = runtime.getState().sources.find(item => item.id === 'x-thsottiaux') as any
   assert.equal(source.status, 'ok')
   assert.equal(source.failures, 0)
   assert.equal(fixture.notifications.length, 0)
 })
 
-test('legacy tibo-x state is discarded and a new X source establishes a quiet baseline', async () => {
+test('legacy tibo-x and x-ajambrosino state is discarded and the @thsottiaux source establishes a quiet baseline', async () => {
   const fixture = createApiFixture()
   const previousPostId = '2113000000000000001'
   const newPostId = '2114000000000000001'
@@ -2203,15 +2203,16 @@ test('legacy tibo-x state is discarded and a new X source establishes a quiet ba
     sources: [
       { id: 'openai-api', status: 'ok', itemCount: 0 },
       { id: 'tibo-x', status: 'ok', itemCount: 1 },
+      { id: 'x-ajambrosino', status: 'ok', itemCount: 1 },
     ],
     updates: [{
-      id: `x-${previousPostId}`, sourceId: 'tibo-x', provider: 'x', product: 'social',
+      id: `x-${previousPostId}`, sourceId: 'x-ajambrosino', provider: 'x', product: 'social',
       category: 'developer-tool', changeType: 'added', title: 'Old profile post', summary: 'Legacy cached item.',
       publishedAt: '2026-10-28', publishedAtTime: '2026-10-28T06:00:00.000Z',
-      sourceUrl: `https://x.com/thsottiaux/status/${previousPostId}`, postKind: 'root',
+      sourceUrl: `https://x.com/ajambrosino/status/${previousPostId}`, postKind: 'root',
     }],
     knownIds: [`x-${previousPostId}`, 'openai-existing-id'],
-    baselineSourceIds: ['tibo-x'],
+    baselineSourceIds: ['tibo-x', 'x-ajambrosino'],
     lastCheckedAt: null,
     lastSuccessAt: null,
   })
@@ -2223,17 +2224,19 @@ test('legacy tibo-x state is discarded and a new X source establishes a quiet ba
 
   const normalized = fixture.panelMessages.find(message => message.type === 'radar:state')?.state as any
   assert.equal(normalized.schemaVersion, 5)
-  assert.equal(normalized.updates.some((update: any) => update.sourceId === 'tibo-x'), false)
+  assert.equal(normalized.updates.some((update: any) => update.sourceId === 'x-ajambrosino'), false)
   assert.equal(normalized.knownIds.includes(`x-${previousPostId}`), false)
   assert.equal(normalized.knownIds.includes('openai-existing-id'), true)
   assert.equal(normalized.baselineSourceIds.includes('tibo-x'), false)
   assert.equal(normalized.sources.some((source: any) => source.id === 'tibo-x'), false)
-  assert.equal(normalized.sources.some((source: any) => source.id === 'x-ajambrosino'), true)
+  assert.equal(normalized.sources.some((source: any) => source.id === 'x-ajambrosino'), false)
+  assert.equal(normalized.baselineSourceIds.includes('x-ajambrosino'), false)
+  assert.equal(normalized.sources.some((source: any) => source.id === 'x-thsottiaux'), true)
 
   releaseFetches()
   await startup
   assert.equal(runtime.getState().updates.some(update => update.id === `x-${newPostId}`), true)
-  assert.equal(runtime.getState().baselineSourceIds.includes('x-ajambrosino'), true)
+  assert.equal(runtime.getState().baselineSourceIds.includes('x-thsottiaux'), true)
   assert.equal(runtime.getState().knownIds.includes(`x-${previousPostId}`), false)
   assert.equal(fixture.notifications.length, 0)
 })
@@ -2263,7 +2266,7 @@ test('a new Codex reset notifies separately from a merged update burst and persi
   const resetNotification = fixture.notifications.find(item => item.title === 'Codex 用量已重設')
   assert.ok(resetNotification)
   assert.match(String(resetNotification?.body), /定期重設.*2026/)
-  assert.equal(resetNotification?.link, 'https://x.com/ajambrosino/status/2115330127886463245')
+  assert.equal(resetNotification?.link, 'https://x.com/thsottiaux/status/2115330127886463245')
   assert.equal(resetNotification?.dedupeKey, 'codex-reset-2115330127886463245')
   assert.ok(fixture.notifications.some(item => item.title === 'AI 更新雷達有 4 則新內容'))
   assert.deepEqual(runtime.getState().lastNotifiedCodexReset, { id: '2115330127886463245', announcedAt: '2026-10-28T08:01:00.000Z' })

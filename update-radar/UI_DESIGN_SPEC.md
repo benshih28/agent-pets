@@ -203,6 +203,10 @@ Codex 重設
 
 X 貼文來源從 @thsottiaux（Tibo）改為 @ajambrosino。行為不變（只保留當天貼文、原貼與自己的續文串、安靜基準、重試退避），只換帳號與顯示名稱：來源 id 改為 `x-ajambrosino`，顯示名稱 `@ajambrosino`，頭像字母 `A`，通知「@ajambrosino 發了新貼文／新續文」，總覽「@ajambrosino 今日」。舊的 `tibo-x` 狀態在載入時因未知來源 id 被丟棄，新來源第一次收集只建立基準、不發通知。permissions 不變（x.com 已在 network 與 links）。
 
+#### 2.3.2 X 貼文追蹤帳號改回 Tibo（2026-12-07 使用者決策：「X 的帳號改回追蹤 tibo」）
+
+X 貼文來源從 @ajambrosino 改回 @thsottiaux（Tibo）。行為與 2.3.1 相同，只換帳號與顯示名稱：來源 id `x-thsottiaux`，顯示名稱 `@thsottiaux`，頭像字母 `T`，通知「@thsottiaux 發了新貼文／新續文」，總覽「@thsottiaux 今日」。舊的 `x-ajambrosino` 與 `tibo-x` 狀態在載入時因未知來源 id 被丟棄，新來源第一次收集只建立基準、不發通知。Codex 重設頁仍只顯示 codex-resets.com 資料，不恢復 Tibo 貼文綁定。permissions 不變。
+
 **歷史紀錄**：依使用者決策暫不實作，不修改 worker 或資料格式，也不留空殼或「即將推出」文字。
 
 ### 2.4 重用清單（不新增 UI 依賴）

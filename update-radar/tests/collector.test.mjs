@@ -45,8 +45,8 @@ test('collector keeps the previous source entries when one source becomes unavai
   })
   const original = first.updates.filter(update => update.sourceId === 'openai-api')
   assert.equal(original.length, 1)
-  assert.equal(first.sources.find(source => source.id === 'x-ajambrosino').status, 'ok')
-  assert.equal(first.sources.find(source => source.id === 'x-ajambrosino').mode, 'public-page')
+  assert.equal(first.sources.find(source => source.id === 'x-thsottiaux').status, 'ok')
+  assert.equal(first.sources.find(source => source.id === 'x-thsottiaux').mode, 'public-page')
 
   const second = await collectFeed({
     feedPath,
@@ -63,7 +63,7 @@ test('collector keeps the previous source entries when one source becomes unavai
   assert.deepEqual(second.updates.filter(update => update.sourceId === 'openai-api'), original)
 })
 
-test('a @ajambrosino-only refresh preserves official sources and merges original X posts', async () => {
+test('a @thsottiaux-only refresh preserves official sources and merges original X posts', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'update-radar-x-collector-'))
   const feedPath = join(directory, 'feed.json')
   const first = await collectFeed({
@@ -72,16 +72,16 @@ test('a @ajambrosino-only refresh preserves official sources and merges original
     fetchImpl: async url => successResponse(String(url)),
     publicXFetcher: async () => [],
   })
-  const officialUpdates = first.updates.filter(update => update.sourceId !== 'x-ajambrosino')
+  const officialUpdates = first.updates.filter(update => update.sourceId !== 'x-thsottiaux')
 
   const second = await collectFeed({
     feedPath,
     now: () => new Date('2026-10-22T00:05:00Z'),
-    sourceIds: ['x-ajambrosino'],
+    sourceIds: ['x-thsottiaux'],
     timeZone: 'UTC',
     publicXFetcher: async () => [{
       id: 'x-999999999',
-      sourceId: 'x-ajambrosino',
+      sourceId: 'x-thsottiaux',
       provider: 'x',
       product: 'social',
       category: 'developer-tool',
@@ -90,21 +90,21 @@ test('a @ajambrosino-only refresh preserves official sources and merges original
       summary: 'A new original AI tooling update.',
       publishedAt: '2026-10-22',
       publishedAtTime: '2026-10-22T00:04:00.000Z',
-      sourceUrl: 'https://x.com/ajambrosino/status/999999999',
+      sourceUrl: 'https://x.com/thsottiaux/status/999999999',
     }],
   })
 
-  assert.deepEqual(second.updates.filter(update => update.sourceId !== 'x-ajambrosino'), officialUpdates)
-  assert.equal(second.sources.find(source => source.id === 'x-ajambrosino').status, 'ok')
-  assert.equal(second.updates.find(update => update.sourceId === 'x-ajambrosino').id, 'x-999999999')
+  assert.deepEqual(second.updates.filter(update => update.sourceId !== 'x-thsottiaux'), officialUpdates)
+  assert.equal(second.sources.find(source => source.id === 'x-thsottiaux').status, 'ok')
+  assert.equal(second.updates.find(update => update.sourceId === 'x-thsottiaux').id, 'x-999999999')
 })
 
-test('@ajambrosino cached posts expire when the local calendar day changes', async () => {
+test('@thsottiaux cached posts expire when the local calendar day changes', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'update-radar-x-day-'))
   const feedPath = join(directory, 'feed.json')
   const yesterdayPost = {
     id: 'x-999999998',
-    sourceId: 'x-ajambrosino',
+    sourceId: 'x-thsottiaux',
     provider: 'x',
     product: 'social',
     category: 'feature',
@@ -113,12 +113,12 @@ test('@ajambrosino cached posts expire when the local calendar day changes', asy
     summary: 'Yesterday',
     publishedAt: '2026-10-21',
     publishedAtTime: '2026-10-21T12:00:00.000Z',
-    sourceUrl: 'https://x.com/ajambrosino/status/999999998',
+    sourceUrl: 'https://x.com/thsottiaux/status/999999998',
   }
   await collectFeed({
     feedPath,
     now: () => new Date('2026-10-21T13:00:00Z'),
-    sourceIds: ['x-ajambrosino'],
+    sourceIds: ['x-thsottiaux'],
     timeZone: 'UTC',
     publicXFetcher: async () => [yesterdayPost],
   })
@@ -131,5 +131,5 @@ test('@ajambrosino cached posts expire when the local calendar day changes', asy
     publicXFetcher: async () => [],
   })
   assert.equal(today.updates.some(update => update.id === yesterdayPost.id), false)
-  assert.equal(today.sources.find(source => source.id === 'x-ajambrosino').itemCount, 0)
+  assert.equal(today.sources.find(source => source.id === 'x-thsottiaux').itemCount, 0)
 })

@@ -25,8 +25,8 @@ export const SOURCE_DEFINITIONS = Object.freeze([
     publicUrl: 'https://github.com/anthropics/claude-code/releases', maxItems: 150, intervalSec: 3600,
   },
   {
-    id: 'x-ajambrosino', label: '@ajambrosino', provider: 'x', product: 'social', kind: 'x-public-profile', username: 'ajambrosino',
-    url: 'https://x.com/ajambrosino', publicUrl: 'https://x.com/ajambrosino', maxItems: 20, intervalSec: 600,
+    id: 'x-thsottiaux', label: '@thsottiaux', provider: 'x', product: 'social', kind: 'x-public-profile', username: 'thsottiaux',
+    url: 'https://x.com/thsottiaux', publicUrl: 'https://x.com/thsottiaux', maxItems: 20, intervalSec: 600,
   },
   {
     id: 'codex-resets', label: 'Codex 重設', provider: 'codex', product: 'quota', kind: 'codex-reset-status',

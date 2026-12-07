@@ -7,14 +7,14 @@ export const MAX_REDIRECTS = 3
 export const MAX_FEED_ITEMS = 160
 
 export const X_PROFILE_SOURCE = Object.freeze({
-  id: 'x-ajambrosino',
-  label: '@ajambrosino',
+  id: 'x-thsottiaux',
+  label: '@thsottiaux',
   provider: 'x',
   product: 'social',
   kind: 'x-public-profile',
-  username: 'ajambrosino',
-  url: 'https://x.com/ajambrosino',
-  publicUrl: 'https://x.com/ajambrosino',
+  username: 'thsottiaux',
+  url: 'https://x.com/thsottiaux',
+  publicUrl: 'https://x.com/thsottiaux',
   maxItems: 20,
 })
 

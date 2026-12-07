@@ -26,7 +26,7 @@ const labels = Object.freeze({
 const providerLabels = Object.freeze({
   openai: 'OpenAI',
   anthropic: 'Anthropic',
-  x: '@ajambrosino',
+  x: '@thsottiaux',
 })
 
 const allowedLinkRules = Object.freeze([
@@ -36,10 +36,10 @@ const allowedLinkRules = Object.freeze([
 ])
 
 const FEED_POLL_INTERVAL_MS = 60 * 1000
-const X_PROFILE_USERNAME = 'ajambrosino'
-const X_PROFILE_SOURCE_ID = 'x-ajambrosino'
+const X_PROFILE_USERNAME = 'thsottiaux'
+const X_PROFILE_SOURCE_ID = 'x-thsottiaux'
 // 換追蹤帳號時改 key，舊帳號的已讀 id 不會讓新帳號的貼文被當成已通知。
-const X_SEEN_STORAGE_KEY = 'agent-pets-radar:x-ajambrosino-seen-v1'
+const X_SEEN_STORAGE_KEY = 'agent-pets-radar:x-thsottiaux-seen-v1'
 const MAX_SEEN_X_POSTS = 100
 const state = { feed: null, loading: false }
 const elements = {
@@ -62,7 +62,7 @@ function notificationPermission() {
 function updateNotificationButton() {
   const permission = notificationPermission()
   if (permission === 'granted') {
-    elements.notifications.textContent = '@ajambrosino 通知已開啟'
+    elements.notifications.textContent = '@thsottiaux 通知已開啟'
     elements.notifications.disabled = true
   } else if (permission === 'denied') {
     elements.notifications.textContent = '通知已封鎖'
@@ -71,7 +71,7 @@ function updateNotificationButton() {
     elements.notifications.textContent = '瀏覽器不支援通知'
     elements.notifications.disabled = true
   } else {
-    elements.notifications.textContent = '開啟 @ajambrosino 通知'
+    elements.notifications.textContent = '開啟 @thsottiaux 通知'
     elements.notifications.disabled = false
   }
 }
@@ -96,7 +96,7 @@ function writeSeenXPostIds(ids) {
 }
 
 function showXNotification(update) {
-  const notification = new Notification('@ajambrosino 今天有新貼文', {
+  const notification = new Notification('@thsottiaux 今天有新貼文', {
     body: String(update.summary ?? update.title ?? '').slice(0, 180),
     tag: update.id,
   })
@@ -112,7 +112,7 @@ function showXNotification(update) {
 
 function notifyXUpdates(updates) {
   if (updates.length > 3) {
-    new Notification(`@ajambrosino 今天有 ${updates.length} 則貼文`, {
+    new Notification(`@thsottiaux 今天有 ${updates.length} 則貼文`, {
       body: '開啟 AI Update Radar 查看今天的內容。',
       tag: 'x-profile-new-posts',
     })
@@ -204,7 +204,7 @@ function appendUpdateFooter(parent, update) {
   const detail = [update.version, update.effectiveAt ? `生效：${formatDate(update.effectiveAt)}` : '']
     .filter(Boolean)
     .join(' · ')
-  appendText(footer, 'span', 'version-label', detail || (update.provider === 'x' ? '@ajambrosino' : update.sourceId))
+  appendText(footer, 'span', 'version-label', detail || (update.provider === 'x' ? '@thsottiaux' : update.sourceId))
   appendSourceLink(footer, update)
   parent.append(footer)
 }
@@ -262,13 +262,13 @@ function renderSingleUpdate(update) {
 function renderThread(group) {
   const article = document.createElement('article')
   article.className = 'update-thread provider-x'
-  article.setAttribute('aria-label', `@ajambrosino 對話串，共 ${group.updates.length} 則`)
+  article.setAttribute('aria-label', `@thsottiaux 對話串，共 ${group.updates.length} 則`)
 
   const header = document.createElement('header')
   header.className = 'thread-header'
   const heading = document.createElement('div')
   heading.className = 'thread-heading'
-  appendText(heading, 'span', 'provider-label', '@ajambrosino')
+  appendText(heading, 'span', 'provider-label', '@thsottiaux')
   appendText(heading, 'strong', '', '同一串對話')
   header.append(heading)
   appendText(header, 'span', 'thread-count', `${group.updates.length} 則內容`)
