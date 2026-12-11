@@ -14,7 +14,8 @@
 | 1. 被忽略的釘選服務停止時，面板仍顯示「未在執行」 | `organize()` 改用 `stoppedPins(prefs.pins, runningPinKeys(entries, prefs.pins), ignoreKeys)`，面板、徽章與通知共用一個定義 |
 | 2a. 「區網可連線」有兩種定義 | 保留差異（使用者決定），分成兩個具名判斷：`isLanReachable` 給篩選與分組用，`isOwnLanService` 給徽章用；程式註解、`badgeLan` 設定標題與 README 都寫明差異 |
 | 2b. 「轉送或已知服務」重複出現 | 抽成 `isForwardedOrService`，用在篩選、`isTerminable` 與徽章；`isOpenable` 刻意只排除已知服務，因為轉送的連接埠仍可在瀏覽器開啟，註解說明 |
-| 2c. 規則鍵在兩處各自展開 | 新增 `matchKeys(port, name)`：`entryRuleKeys`、`ruleIgnored`、`ruleKey` 都由它產生；`normalizeName` 只在這裡呼叫 |
+| 2c. 規則鍵在兩處各自展開 | 新增 `matchKeys(port, name)`：`entryRuleKeys`、`ruleIgnored`、`ruleKey` 都由它產生，規則鍵只在這裡正規化。依程式分組的 id 仍呼叫 `normalizeName`，那是分組 id 不是規則鍵，維護者同意保留 |
+| 審查 #34：`ui/panel.js` 仍手寫區網判斷 | 每列的「區網可連線」警告改用 `isLanReachable`；新增測試禁止 `panel.js`、`main.js` 自己比較 `bind`、`via`、`knownService` |
 | 3. 常數可以由公式推導 | `PANEL_MIN_GAP_MS` 改由額度公式算出（6667 毫秒，原本 7000）；`SETTINGS.pollSeconds.minimum` 引用 `WORKER_POLL_SECONDS` |
 
 README 新增「回報問題」一節：App 的「回報問題」按鈕與手動回報都到 agent-pets-plugins，標題帶 `[local-port-manager]` 與版本。README 不在套件內，不影響 SHA-256。
@@ -32,22 +33,24 @@ README 新增「回報問題」一節：App 的「回報問題」按鈕與手動
 
 | 檢查 | 結果 |
 |---|---|
-| `tests/port-manager-plugin.test.mts` | 62／62 通過。新增 3 項：被任一種忽略規則涵蓋的已停止釘選不出現「未在執行」列，且與 `stoppedPins` 一致；已停止釘選與執行中服務的忽略判斷一致；區網篩選列出 4 項而徽章只算 1 項。另外補兩個斷言：面板間隔是放得進額度的最小值；三處的 30 秒相同 |
+| `tests/port-manager-plugin.test.mts` | 62／62 通過（面板的守門測試加在既有項目內，換回舊 `panel.js` 時失敗）。新增 3 項：被任一種忽略規則涵蓋的已停止釘選不出現「未在執行」列，且與 `stoppedPins` 一致；已停止釘選與執行中服務的忽略判斷一致；區網篩選列出 4 項而徽章只算 1 項。另外補兩個斷言：面板間隔是放得進額度的最小值；三處的 30 秒相同 |
 | 回歸測試確認 | 把 `core.js` 換回 0.3.1 時，新的 bug 測試失敗；換回新版後通過 |
 | `pnpm lint`（完整，含 `typecheck:tests`） | 通過 |
 | `pnpm test:coverage` | 2069 項：2066 通過、2 略過、1 失敗（`quota-parsing` 的 Codex token 測試，與本機 CLI 登入狀態有關，同前） |
 | `vue-tsc --noEmit`、`vite build`、`check:bundle-size`、`check:bundle`、`check:contrast`、`check:design:strict` | 通過 |
 | `git diff --check` | 通過 |
-| 實機驗收 `node port-manager/scripts/e2e.mjs`（macOS，螢幕外的隔離實例） | **53／53 通過**；自動更新間隔 `[10062, 10058, 10052]` 毫秒，40 秒後按鈕仍有效，徽章 `Off 1`。沒加 `--screenshots`，所以少了只在截圖模式執行的 2 項（360 px 不溢出、截圖存檔）；本 phase 沒有改面板版面與樣式。第一次執行時同時跑 `test:coverage`，CDP 在 5 秒內沒回應而中止；單獨重跑通過 |
+| 實機驗收 `node port-manager/scripts/e2e.mjs`（macOS，螢幕外的隔離實例） | 面板修正後加 `--screenshots` 重跑：**55／55 通過**，包含 360 px 不溢出；自動更新間隔 `[10063, 10058, 10055]` 毫秒。第一次執行時同時跑 `test:coverage`，CDP 在 5 秒內沒回應而中止；單獨重跑通過 |
 | 插件庫 `pnpm validate`（驗證器已同步到 App 1.14.8） | 0 錯誤；與 0.3.1 相比沒有新增需要同意的項目；`pnpm test` 27／27 |
 
 ## 打包
 
+第一版 0.3.2（`6083420f…`，23,437 bytes，commit `8bcc1d5`）在 PR #34 審查時發現面板漏改，0.3.2 尚未發布，所以在同一個 PR 換成下面的套件。
+
 | 項目 | 值 |
 |---|---|
 | 檔案 | `port-manager/release/local-port-manager-0.3.2.agentpet-plugin`（不進 git） |
-| SHA-256 | `6083420fa31967b66112759a7485c2f3eb1fac6df38fee0786b92f285b11f79d` |
-| 大小 | 23,437 bytes |
+| SHA-256 | `600969064aab3b28f23faf8d831167561dfe1e7f6993bad74d1fe34c2d68443e` |
+| 大小 | 23,440 bytes |
 | 金鑰指紋 | `680e522028fe07b2`（與 0.3.1 相同） |
 | `minAppVersion` | `1.14.8` |
 

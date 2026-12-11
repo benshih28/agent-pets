@@ -384,6 +384,10 @@ test('the panel renders host data only through DOM text APIs and uses the shared
   assert.match(panel, /from '\.\.\/dist\/core\.js'/)
   assert.match(panel, /textContent/)
   assert.doesNotMatch(panel, /api\.ports\.(openInBrowser|terminate)\(entry\.id/, 'buttons must read the latest id, not the one captured at render time')
+  for (const relative of ['ui/panel.js', 'dist/main.js']) {
+    const source = fs.readFileSync(path.join(pluginRoot, relative), 'utf8')
+    assert.doesNotMatch(source, /\.(bind|via|knownService)\s*[!=]==/, `${relative} must use the shared predicates in core.js`)
+  }
 })
 
 test('long process names shrink with an ellipsis instead of pushing the controls out', () => {

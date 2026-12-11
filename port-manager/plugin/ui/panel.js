@@ -16,6 +16,7 @@ import {
   entrySignature,
   errorCodeOf,
   formatAgo,
+  isLanReachable,
   isOpenable,
   isTerminable,
   organize,
@@ -123,7 +124,7 @@ function buildEntryRow(item) {
   meta.append(started)
   row.append(meta)
 
-  if (entry.bind === 'all') row.append(element('div', 'warning', text.lan))
+  if (isLanReachable(entry)) row.append(element('div', 'warning', text.lan))
   if (entry.knownService) row.append(element('div', 'note', text.services[entry.knownService] ?? entry.knownService))
 
   const actions = element('div', 'actions')
