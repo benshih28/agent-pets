@@ -66,7 +66,7 @@ test('manifest is valid, keeps the id apart from the upstream example and declar
   const parsed = parsePluginManifest(manifest)
   assert.equal(parsed.ok, true, parsed.ok ? '' : parsed.error)
   assert.equal(manifest.id, 'local-port-manager')
-  assert.equal(manifest.version, '0.3.1')
+  assert.equal(manifest.version, '0.3.2')
   assert.deepEqual(Object.keys(manifest.permissions).sort(), ['localPorts', 'schedule', 'storage'])
   assert.equal(manifest.permissions.storage, true)
   assert.deepEqual(manifest.permissions.localPorts, { list: true, openInBrowser: true, terminate: true })
@@ -84,6 +84,7 @@ test('the shared list budget leaves room for the worker and the panel within the
   const worker = callsPerMinute(WORKER_POLL_SECONDS * 1000)
   const panel = callsPerMinute(PANEL_MIN_GAP_MS)
   assert.ok(worker + panel <= LIST_CALLS_PER_MINUTE, `${worker} + ${panel}`)
+  assert.ok(worker + callsPerMinute(PANEL_MIN_GAP_MS - 1) > LIST_CALLS_PER_MINUTE, 'the panel gap is the smallest that fits')
   assert.ok(PANEL_REFRESH_MS >= PANEL_MIN_GAP_MS)
   assert.ok(PANEL_REFRESH_MS < ENTRY_ID_TTL_MS, 'ids must be renewed before they expire')
   assert.match(typings, /At most 12 calls per minute per plugin/)
@@ -497,6 +498,39 @@ test('organize: a pin with nothing running shows one "not running" row; a runnin
   assert.equal(flat(organize([entry(3000)], prefs, 'postgres', 'zh-TW')), 'pinned[absent:processPort:postgres:5432]')
 })
 
+test('organize: a stopped pin covered by any ignore rule shows no "not running" row, matching the badge and alerts', () => {
+  const pins = [{ kind: 'port', port: 3000 }, { kind: 'process', name: 'Vite' }, { kind: 'processPort', name: 'postgres', port: 5432 }, { kind: 'port', port: 9999 }]
+  for (const ignore of [{ kind: 'port', port: 3000 }, { kind: 'process', name: 'vite.exe' }, { kind: 'process', name: 'postgres' }, { kind: 'port', port: 5432 }]) {
+    const prefs = prefsWith({ pins, ignores: [ignore] })
+    const absent = organize([], prefs, '', 'zh-TW').groups.flatMap(group => group.items).map(item => item.key)
+    const stopped = core.stoppedPins(pins, core.runningPinKeys([], pins), new Set([ruleKey(ignore)])).map((rule: object) => `absent:${ruleKey(rule)}`)
+    assert.deepEqual(absent, stopped, JSON.stringify(ignore))
+    assert.equal(absent.length, pins.length - 1, JSON.stringify(ignore))
+  }
+})
+
+test('rules: a stopped pin is ignored exactly when the running service it names would be', () => {
+  const ignores = [[{ kind: 'port', port: 5432 }], [{ kind: 'process', name: 'POSTGRES.exe' }], [{ kind: 'processPort', name: 'postgres', port: 5432 }],
+    [{ kind: 'processPort', name: 'postgres', port: 5433 }], [{ kind: 'process', name: 'node' }]]
+  const service = entry(5432, { processName: 'postgres' })
+  for (const list of ignores) {
+    const keys = new Set(list.map(ruleKey))
+    assert.equal(core.ruleIgnored({ kind: 'processPort', name: 'postgres', port: 5432 }, keys), core.isIgnored(service, keys), JSON.stringify(list))
+  }
+})
+
+test('LAN: the filter lists every server open to the network, the badge counts only the user\'s own', () => {
+  const entries = [
+    entry(3000, { bind: 'all' }), entry(5000, { bind: 'all', ownedByCurrentUser: false, pid: null, processName: null }),
+    entry(6000, { bind: 'all', via: 'container' }), entry(7000, { bind: 'all', knownService: 'airplay-receiver' }), entry(8000),
+  ]
+  const filtered = organize(entries, prefsWith({ view: { ...defaultPrefs().view, lan: true } }), '', 'zh-TW')
+  assert.deepEqual(filtered.groups.flatMap(group => group.items).map(item => item.entry.port), [3000, 5000, 6000, 7000])
+  assert.deepEqual(entries.filter(core.isLanReachable).map(item => item.port), [3000, 5000, 6000, 7000])
+  assert.deepEqual(entries.filter(core.isOwnLanService).map(item => item.port), [3000])
+  assert.equal(core.lanCount(entries, new Set()), 1)
+})
+
 test('organize: grouping by program and by status', () => {
   const list = [entry(1, { processName: 'vite' }), entry(2, { processName: 'node' }), entry(3, { processName: 'Node' }), entry(4, { processName: null, pid: null, ownedByCurrentUser: false, bind: 'all' })]
   const byProcess = organize(list, prefsWith({ view: view({ groupBy: 'process' }) }), '', 'en-US')
@@ -654,6 +688,8 @@ function readManifest() {
 }
 
 test('settings in plugin.json match the SETTINGS table and every title fits the form', () => {
+  assert.equal(SETTINGS.pollSeconds.minimum, WORKER_POLL_SECONDS)
+  assert.equal(readManifest().permissions.schedule.minIntervalSec, SETTINGS.pollSeconds.minimum)
   const properties = readManifest().contributes.settings.properties as Record<string, Record<string, unknown>>
   assert.deepEqual(Object.keys(properties).sort(), Object.keys(SETTINGS).sort())
   for (const [key, definition] of Object.entries(SETTINGS) as Array<[string, Record<string, unknown>]>) {

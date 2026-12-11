@@ -10,7 +10,7 @@ Agent Pets 插件：列出這台電腦上正在監聽的 TCP 連接埠，在瀏�
 - **搜尋、篩選、分組**：搜尋連接埠、程式名稱或 pid；篩選「只看我的」「只看區網可連線」「只看可開啟的」「隱藏系統與轉發」；依程式或狀態分組。
 - **釘選與忽略**：可以針對連接埠、程式，或程式＋連接埠。釘選的服務一律排在最上面，沒在執行時顯示「未在執行」；被忽略的服務不顯示也不通知，可在「忽略規則」逐條取消。
 - **通知**：有新的本機服務、或釘選的服務停止時通知。錯誤訊息都是白話說明，不顯示錯誤碼。
-- **Tray 與徽章**：Tray 的插件子選單有「暫停通知 1 小時」與「恢復通知」。寵物旁的徽章顯示停止的釘選服務數（「停 N」），或在開啟設定後顯示區網可連線的服務數（「區網 N」）。
+- **Tray 與徽章**：Tray 的插件子選單有「暫停通知 1 小時」與「恢復通知」。寵物旁的徽章顯示停止的釘選服務數（「停 N」），或在開啟設定後顯示你自己程式中區網可連線的數量（「區網 N」）。
 
 ## 權限
 
@@ -33,7 +33,7 @@ Agent Pets 插件：列出這台電腦上正在監聽的 TCP 連接埠，在瀏�
 | `notifyNewServices` | 有新的本機服務時通知 | 開 |
 | `notifyPinnedStopped` | 釘選的服務停止時通知 | 開 |
 | `badgePinnedStopped` | 徽章顯示停止的釘選服務數 | 開 |
-| `badgeLan` | 徽章顯示區網可連線的服務數 | 關 |
+| `badgeLan` | 徽章顯示自己程式中區網可連線的數量 | 關 |
 
 ## 已知限制
 
@@ -42,7 +42,12 @@ Agent Pets 插件：列出這台電腦上正在監聽的 TCP 連接埠，在瀏�
 - 「暫停通知」只存在記憶體，重新啟動 Agent Pets 後會恢復通知。
 - 部分系統程式（例如 macOS 的 `rapportd`）屬於你的帳號，面板仍會顯示「結束」按鈕，但 Agent Pets 會擋下並說明原因。
 - 改了語言設定後，要重新開啟面板才會套用。
+- 徽章的「區網 N」只算你自己、可以處理的程式；面板的「只看區網可連線」則列出所有綁在全部網路介面上的服務，包含系統服務與容器／WSL 轉送，所以兩者數字可能不同。
 - 只在 macOS 實機驗證過；Windows 與 Linux（實驗性）只有 Agent Pets 的服務層測試。
+
+## 回報問題
+
+在 Agent Pets 的插件頁按「回報問題」，會在 [agent-pets-plugins](https://github.com/Ponpon55837/agent-pets-plugins/issues) 開新 issue，標題自動帶上插件 id 與版本。也可以直接到那裡開 issue，標題請以 `[local-port-manager]` 開頭並附上版本，方便找到。請勿貼上密鑰、token 或個人資料。
 
 ## 開發
 
@@ -83,7 +88,7 @@ Local Port Manager is an Agent Pets plugin that lists the TCP ports listening on
 - **Search, filters, grouping**: search by port, program name or pid; filter to mine only, network-reachable only, openable only, or hide system and forwarded entries; group by program or by status.
 - **Pins and ignore rules**: by port, by program, or by program on a port. Pinned services always come first and show "Not running" when stopped; ignored services are hidden and never notify, and each rule can be removed under "Ignore rules".
 - **Notifications**: for new local servers and for pinned services that stop. Errors are explained in plain language instead of error codes.
-- **Tray and badge**: the plugin's tray submenu has "Pause alerts for 1 hour" and "Resume alerts". The badge beside the pet shows the number of stopped pinned services ("Off N"), or, when turned on, the number of network-reachable servers ("LAN N").
+- **Tray and badge**: the plugin's tray submenu has "Pause alerts for 1 hour" and "Resume alerts". The badge beside the pet shows the number of stopped pinned services ("Off N"), or, when turned on, the number of your own network-reachable servers ("LAN N").
 
 ### Permissions
 
@@ -106,7 +111,7 @@ Change them in Settings → Plugins → Local Port Manager → Settings.
 | `notifyNewServices` | Notify about new local servers | on |
 | `notifyPinnedStopped` | Notify when a pinned service stops | on |
 | `badgePinnedStopped` | Badge: number of stopped pinned services | on |
-| `badgeLan` | Badge: number of network-reachable servers | off |
+| `badgeLan` | Badge: your own network-reachable servers | off |
 
 ### Known limits
 
@@ -115,7 +120,12 @@ Change them in Settings → Plugins → Local Port Manager → Settings.
 - The pause set by "Pause alerts for 1 hour" lives in memory only; alerts resume when Agent Pets restarts.
 - Some system programs that run under your account (for example `rapportd` on macOS) still show an End button; Agent Pets blocks the request and explains why.
 - A language change applies the next time the panel opens.
+- The "LAN N" badge counts only your own programs that you can act on, while the panel's "Network-reachable only" filter lists every server bound to all interfaces, including system services and container or WSL forwards, so the two numbers can differ.
 - Only verified on a real macOS machine; Windows and Linux (experimental) are covered by the Agent Pets service tests only.
+
+### Reporting issues
+
+Use "Report issue" on the Agent Pets plugin page: it opens a new issue in [agent-pets-plugins](https://github.com/Ponpon55837/agent-pets-plugins/issues) with the plugin id and version in the title. You can also open one there yourself; start the title with `[local-port-manager]` and include the version. Do not paste secrets, tokens or personal data.
 
 ### Development
 

@@ -5,7 +5,8 @@ export const DEFAULT_LOCALE = 'zh-TW'
 export const LIST_CALLS_PER_MINUTE = 12
 export const WORKER_POLL_SECONDS = 30
 export const PANEL_REFRESH_MS = 10_000
-export const PANEL_MIN_GAP_MS = 7_000
+// 面板分到的額度是總額度扣掉 Worker 輪詢用掉的；額度或輪詢間隔改了，面板間隔跟著變。
+export const PANEL_MIN_GAP_MS = Math.floor(60_000 / (LIST_CALLS_PER_MINUTE - callsPerMinute(WORKER_POLL_SECONDS * 1000))) + 1
 export const ENTRY_ID_TTL_MS = 30_000
 export const BACKOFF_MS = Object.freeze([15_000, 30_000, 60_000])
 
@@ -281,12 +282,20 @@ export function sortEntries(entries) {
   return [...entries].sort((a, b) => a.port - b.port || (a.pid ?? -1) - (b.pid ?? -1) || a.bind.localeCompare(b.bind))
 }
 
+export const isForwardedOrService = entry => entry.via !== null || entry.knownService !== null
+
+// 兩種「區網」刻意不同：篩選與分組要完整呈現暴露範圍，包含系統服務與轉送；
+// 徽章一直顯示在寵物旁，只算使用者自己能處理的程式，否則系統服務會讓它永遠亮著。
+export const isLanReachable = entry => entry.bind === 'all'
+export const isOwnLanService = entry => isLanReachable(entry) && entry.ownedByCurrentUser && !isForwardedOrService(entry)
+
+// 轉送的連接埠（容器、WSL）仍可在瀏覽器開啟，所以這裡只排除已知的系統服務。
 export const isOpenable = entry => entry.ownedByCurrentUser && entry.pid !== null && entry.knownService === null
   && (entry.bind === 'loopback' || entry.bind === 'all')
 
 // 是否受保護由宿主判斷（process_protected）；這裡只隱藏明顯不能結束的項目，避免按了才失敗。
 export const isTerminable = entry => entry.ownedByCurrentUser && entry.pid !== null && entry.startedAt !== null
-  && entry.via === null && entry.knownService === null
+  && !isForwardedOrService(entry)
 
 const watchKey = entry => `${entry.pid}:${entry.port}`
 
@@ -431,12 +440,29 @@ const isPort = value => Number.isInteger(value) && value >= 1 && value <= 65535
 const isRuleName = value => typeof value === 'string' && value.length > 0 && Array.from(value).length <= MAX_RULE_NAME
   && !/[\u0000-\u001f\u007f]/.test(value)
 
+/** 一組（連接埠, 程式名稱）會命中的規則鍵，由寬到窄；兩者都有時最後一個是 processPort。 */
+function matchKeys(port, name) {
+  const keys = port === null ? [] : [`port:${port}`]
+  if (!name) return keys
+  const normalized = normalizeName(name)
+  keys.push(`process:${normalized}`)
+  if (port !== null) keys.push(`processPort:${normalized}:${port}`)
+  return keys
+}
+
+const RULE_PARTS = {
+  port: rule => [rule.port, null],
+  process: rule => [null, rule.name],
+  processPort: rule => [rule.port, rule.name],
+}
+
+/** 規則本身與涵蓋它的較寬規則的鍵；用在服務已經不在、沒有項目可比對的時候。 */
+function ruleMatchKeys(rule) {
+  return matchKeys(...RULE_PARTS[rule.kind](rule))
+}
+
 export function ruleKey(rule) {
-  switch (rule.kind) {
-    case 'port': return `port:${rule.port}`
-    case 'process': return `process:${normalizeName(rule.name)}`
-    default: return `processPort:${normalizeName(rule.name)}:${rule.port}`
-  }
+  return ruleMatchKeys(rule).at(-1)
 }
 
 /** 由不可信任的值重建一條規則；不合法回 null。 */
@@ -518,12 +544,7 @@ export function serializePrefs(prefs) {
 
 /** 一個項目會被哪些規則鍵命中；其他使用者的程序沒有名稱，只有連接埠規則。 */
 export function entryRuleKeys(entry) {
-  const keys = [`port:${entry.port}`]
-  if (entry.processName) {
-    const name = normalizeName(entry.processName)
-    keys.push(`process:${name}`, `processPort:${name}:${entry.port}`)
-  }
-  return keys
+  return matchKeys(entry.port, entry.processName)
 }
 
 export function rulesFor(entry, kinds = RULE_KINDS) {
@@ -566,9 +587,9 @@ export function removeRules(prefs, list, keys) {
 
 function matchesFilters(entry, view) {
   if (view.mine && !entry.ownedByCurrentUser) return false
-  if (view.lan && entry.bind !== 'all') return false
+  if (view.lan && !isLanReachable(entry)) return false
   if (view.openable && !isOpenable(entry)) return false
-  if (view.hideForwarded && (entry.via !== null || entry.knownService !== null)) return false
+  if (view.hideForwarded && isForwardedOrService(entry)) return false
   return true
 }
 
@@ -585,14 +606,12 @@ export function organize(entries, prefs, rawQuery, locale) {
   const query = rawQuery.trim().toLowerCase()
   const ignoreKeys = new Set(prefs.ignores.map(ruleKey))
   const pinKeys = new Set(prefs.pins.map(ruleKey))
-  const runningPins = new Set()
   const pinned = []
   const rest = []
   let ignored = 0
 
   for (const entry of sortEntries(entries)) {
     const keys = entryRuleKeys(entry)
-    for (const key of keys) if (pinKeys.has(key)) runningPins.add(key)
     if (hits(keys, ignoreKeys)) {
       ignored += 1
       continue
@@ -603,10 +622,8 @@ export function organize(entries, prefs, rawQuery, locale) {
     else if (matchesFilters(entry, prefs.view)) rest.push({ type: 'entry', key: entryKey(entry), entry, pinned: false })
   }
 
-  for (const rule of prefs.pins) {
-    const key = ruleKey(rule)
-    if (runningPins.has(key) || !matchesQuery([rule.port, rule.name], query)) continue
-    pinned.push({ type: 'absent', key: `absent:${key}`, rule })
+  for (const rule of stoppedPins(prefs.pins, runningPinKeys(entries, prefs.pins), ignoreKeys)) {
+    if (matchesQuery([rule.port, rule.name], query)) pinned.push({ type: 'absent', key: `absent:${ruleKey(rule)}`, rule })
   }
 
   const groups = []
@@ -624,8 +641,8 @@ export function organize(entries, prefs, rawQuery, locale) {
       break
     }
     case 'status': {
-      const lan = rest.filter(item => item.entry.bind === 'all')
-      const other = rest.filter(item => item.entry.bind !== 'all')
+      const lan = rest.filter(item => isLanReachable(item.entry))
+      const other = rest.filter(item => !isLanReachable(item.entry))
       if (lan.length > 0) groups.push({ id: 'lan', title: text.lanGroup, items: lan })
       if (other.length > 0) groups.push({ id: 'other', title: text.otherGroup, items: other })
       break
@@ -679,7 +696,7 @@ export const LANGUAGE_SETTINGS = Object.freeze(['auto', 'zh-TW', 'en-US'])
 /** 與 plugin.json 的 contributes.settings 一致；測試逐欄比對。 */
 export const SETTINGS = deepFreeze({
   language: { type: 'string', enum: LANGUAGE_SETTINGS, default: 'auto' },
-  pollSeconds: { type: 'number', minimum: 30, maximum: 600, default: 60 },
+  pollSeconds: { type: 'number', minimum: WORKER_POLL_SECONDS, maximum: 600, default: 60 },
   notifyNewServices: { type: 'boolean', default: true },
   notifyPinnedStopped: { type: 'boolean', default: true },
   badgePinnedStopped: { type: 'boolean', default: true },
@@ -715,12 +732,8 @@ export function formatCount(count) {
   return count > 9 ? '9+' : String(count)
 }
 
-/** 規則本身是否被某條忽略規則涵蓋；用在服務已經不在、沒有項目可比對的時候。 */
 export function ruleIgnored(rule, ignoreKeys) {
-  const keys = rule.kind === 'port' ? [`port:${rule.port}`]
-    : rule.kind === 'process' ? [`process:${normalizeName(rule.name)}`]
-      : [`port:${rule.port}`, `process:${normalizeName(rule.name)}`, `processPort:${normalizeName(rule.name)}:${rule.port}`]
-  return keys.some(key => ignoreKeys.has(key))
+  return hits(ruleMatchKeys(rule), ignoreKeys)
 }
 
 /** 目前有項目在執行的釘選規則鍵；比對全部項目，不看 pid，程式重啟不算停止。 */
@@ -736,8 +749,7 @@ export function stoppedPins(pins, running, ignoreKeys) {
 }
 
 export function lanCount(entries, ignoreKeys) {
-  return entries.filter(entry => entry.bind === 'all' && entry.ownedByCurrentUser && entry.via === null
-    && entry.knownService === null && !isIgnored(entry, ignoreKeys)).length
+  return entries.filter(entry => isOwnLanService(entry) && !isIgnored(entry, ignoreKeys)).length
 }
 
 export function badgeFor({ stopped, lan }, settings, locale) {
