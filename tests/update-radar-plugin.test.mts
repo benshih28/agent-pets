@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
+import { pathToFileURL } from 'node:url'
 import { runInNewContext } from 'node:vm'
 import { parsePluginManifest } from '../electron/plugin-manifest.ts'
 import { PluginRegistry } from '../electron/plugin-registry.ts'
@@ -302,8 +303,8 @@ test('Update Radar complete manifest passes validation with least-privilege host
   const panelSource = fs.readFileSync(path.join(pluginRoot, 'ui/panel.js'), 'utf8')
   const workerSource = fs.readFileSync(path.join(pluginRoot, 'dist/main.js'), 'utf8')
   assert.match(panelSource, /api\.links\.openExternal\(sourceUrl\)/)
-  assert.match(workerSource, /@thsottiaux 發了新貼文/)
-  assert.match(workerSource, /@thsottiaux 發了新續文/)
+  assert.match(workerSource, /const isXPost = definition\?\.kind === 'x-public-profile'/)
+  assert.match(workerSource, /`\$\{definition\.label\} 發了新\$\{update\.postKind === 'self-reply' \? '續文' : '貼文'\}`/)
   assert.doesNotMatch(panelSource, /window\.open|location\s*=|innerHTML/)
   assert.doesNotMatch(workerSource, /timeZone\s*:\s*['"]Asia\/Taipei['"]/)
   assert.match(workerSource, /https:\/\/codex-resets\.com\/api\/v1\/status/)
@@ -508,7 +509,8 @@ test('Update Radar renders full @thsottiaux text and unified official disclosure
   const xPostRender = panelSource.slice(panelSource.indexOf('function renderXPost'), panelSource.indexOf('function renderXUpdate'))
   const officialRender = panelSource.slice(panelSource.indexOf('function renderOfficialUpdate'), panelSource.indexOf('function resetTypeLabel'))
   assert.match(xPostRender, /message-time/)
-  assert.match(xPostRender, /message-source-label', '@thsottiaux'/)
+  assert.match(xPostRender, /message-source-label', xProfileLabel\(\)/)
+  assert.match(xPostRender, /'source-avatar', \(xProfileUsername\(\)\[0\] \?\? 'X'\)\.toUpperCase\(\)/)
   assert.match(xPostRender, /'貼文'/)
   assert.match(xPostRender, /'續文'/)
   assert.doesNotMatch(xPostRender, /change-label|category-label|attention-chip|appendQuickRead|appendExpandToggle/)
@@ -1621,8 +1623,9 @@ test('Codex summary and @thsottiaux today are independent overview rows', () => 
   const highlightsIndex = overview.indexOf('class="overview-highlights"')
   const xSummaryIndex = overview.indexOf('class="x-summary-section"')
   assert.ok(codexIndex >= 0 && highlightsIndex > codexIndex && xSummaryIndex > highlightsIndex)
-  assert.match(overview, /aria-label="@thsottiaux 今日"/)
-  assert.match(overview, /id="x-summary-text">今天 @thsottiaux 尚無新貼文/)
+  assert.match(overview, /id="x-summary-section" class="x-summary-section" aria-label="X 今日"/)
+  assert.match(overview, /<span id="x-summary-text"><\/span>/)
+  assert.match(panelFunctionSource('renderXProfileLabels'), /setAttribute\('aria-label', `\$\{label\} 今日`\)/)
   assert.doesNotMatch(overview, /overview-codex-group|Codex 重設 · @thsottiaux/)
   assert.match(panelFunctionSource('renderOverviewCodexStatus'), /Codex 重設 · \$\{distance\} · 共 \$\{reset\.stats\?\.total \?\? 0\} 次/)
   assert.match(panelFunctionSource('renderOverview'), /todayXPosts = updates\.filter\(update => isXPost\(update\) && heatDateKey\(update\) === todayKey\)/)
@@ -1642,7 +1645,7 @@ test('Codex reset source validation drops invalid source URLs without losing res
   const accepted = parseCodexResetsStatus(codexResetPayload({ sourceUrl: 'https://x.com/thsottiaux/status/2115330127886463244' }), FIXED_NOW)
   assert.equal(accepted?.latestReset.sourceUrl, 'https://x.com/thsottiaux/status/2115330127886463244')
   assert.ok(panelSource.includes('function safeSourceUrl(value)'))
-  assert.match(panelFunctionSource('safeSourceUrl'), /X_PROFILE_USERNAME/)
+  assert.match(panelFunctionSource('safeSourceUrl'), /const username = xProfileUsername\(\)/)
   assert.doesNotMatch(panelSource, /safeSourceUrl\(latestReset\?\.sourceUrl\)/)
 })
 
@@ -1677,11 +1680,12 @@ test('Update Radar expanded unit keys survive redraws and are pruned only when d
   const receiveStateStart = panelSource.lastIndexOf('function receiveState(radar)')
   const receiveStateEnd = panelSource.indexOf('\n}\n', receiveStateStart)
   const receiveStateSource = panelSource.slice(receiveStateStart, receiveStateEnd + 2)
-  const source = ['findThreadRootId', 'groupKey', 'byPosition', 'groupUpdates'].map(panelFunctionSource).join('\n') + `\n${receiveStateSource}`
+  const source = ['isXPost', 'findThreadRootId', 'groupKey', 'byPosition', 'groupUpdates'].map(panelFunctionSource).join('\n') + `\n${receiveStateSource}`
   const state = { expanded: new Set(['release:v2.1.316', 'update:keep', 'update:gone']) }
   const receiveState = runInNewContext(`(() => { ${source}\nreturn receiveState })()`, {
     state,
     tabController: { receiveState: (radar: unknown) => radar },
+    renderXProfileLabels: () => {},
   }) as (radar: unknown) => unknown
   const radar = { updates: [
     { id: 'release-item', sourceId: 'claude-code', version: 'v2.1.316', position: 0 },
@@ -2503,4 +2507,91 @@ test('deprecation notices notify once with a priority the App accepts, and table
   await fixture.getPanelHandler()?.({ type: 'radar:retry-source', sourceId: 'openai-deprecations' })
   assert.equal(fixture.notifications.length, 1)
   assert.equal(runtime.getState().sources.find(source => source.id === 'openai-deprecations')?.status, 'ok')
+})
+
+type XProfileFields = { id: string, label: string, provider: string, username?: string, url?: string, publicUrl?: string }
+
+function xProfileDefinition(definitions: readonly unknown[]): XProfileFields {
+  const found = definitions.find(source => (source as { kind?: string }).kind === 'x-public-profile')
+  assert.ok(found)
+  return found as XProfileFields
+}
+
+function pluginBundleFiles(root: string): string[] {
+  return ['dist', 'ui'].flatMap(directory => fs.readdirSync(path.join(root, directory), { recursive: true, withFileTypes: true })
+    .filter(entry => entry.isFile())
+    .map(entry => path.join(entry.parentPath, entry.name)))
+}
+
+test('the X account is named once in the plugin bundle and everything else derives from it', () => {
+  const xSource = xProfileDefinition(SOURCE_DEFINITIONS)
+  const username = xSource.username ?? ''
+  assert.ok(username)
+  assert.equal(xSource.id, `x-${username}`)
+  assert.equal(xSource.label, `@${username}`)
+  assert.equal(xSource.url, `https://x.com/${username}`)
+  assert.equal(xSource.publicUrl, `https://x.com/${username}`)
+
+  const occurrences = pluginBundleFiles(pluginRoot).flatMap((file) => {
+    const matches = fs.readFileSync(file, 'utf8').split('\n').filter(line => line.includes(username))
+    return matches.map(line => `${path.relative(pluginRoot, file)}: ${line.trim()}`)
+  })
+  assert.deepEqual(occurrences, [`dist/core.js: const X_PROFILE_USERNAME = '${username}'`])
+})
+
+test('changing the X username in core.js leaves no old account in the bundle and reaches the panel state', async () => {
+  const currentUsername = xProfileDefinition(SOURCE_DEFINITIONS).username ?? ''
+  assert.ok(currentUsername)
+  const nextUsername = 'radar_test'
+  const copyRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'update-radar-username-'))
+  try {
+    fs.cpSync(pluginRoot, copyRoot, { recursive: true })
+    const corePath = path.join(copyRoot, 'dist/core.js')
+    const core = fs.readFileSync(corePath, 'utf8')
+    const declaration = `const X_PROFILE_USERNAME = '${currentUsername}'`
+    assert.ok(core.includes(declaration))
+    fs.writeFileSync(corePath, core.replace(declaration, `const X_PROFILE_USERNAME = '${nextUsername}'`))
+
+    for (const file of pluginBundleFiles(copyRoot)) {
+      assert.equal(fs.readFileSync(file, 'utf8').includes(currentUsername), false, path.relative(copyRoot, file))
+    }
+
+    const copiedCore = await import(`${pathToFileURL(corePath).href}?username=${nextUsername}`)
+    const copiedSource = xProfileDefinition(copiedCore.SOURCE_DEFINITIONS)
+    assert.deepEqual(
+      { id: copiedSource.id, label: copiedSource.label, username: copiedSource.username, url: copiedSource.url, publicUrl: copiedSource.publicUrl },
+      { id: 'x-radar_test', label: '@radar_test', username: 'radar_test', url: 'https://x.com/radar_test', publicUrl: 'https://x.com/radar_test' },
+    )
+
+    const copiedMain = await import(pathToFileURL(path.join(copyRoot, 'dist/main.js')).href)
+    const fixture = createApiFixture()
+    const runtime = copiedMain.createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+    await runtime.start()
+    const panelState = fixture.panelMessages.filter(message => message.type === 'radar:state').at(-1)?.state as { sources: XProfileFields[] }
+    const panelXSource = panelState.sources.find(source => source.provider === 'x')
+    assert.ok(panelXSource)
+    assert.equal(panelXSource.id, 'x-radar_test')
+    assert.equal(panelXSource.label, '@radar_test')
+    assert.equal(panelXSource.username, 'radar_test')
+    assert.equal(panelState.sources.some(source => source.id === `x-${currentUsername}`), false)
+  } finally {
+    fs.rmSync(copyRoot, { recursive: true, force: true })
+  }
+})
+
+test('the panel reads the X label and avatar from the state it receives', () => {
+  const source = ['xProfileSource', 'xProfileUsername', 'xProfileLabel'].map(panelFunctionSource).join('\n')
+  const helpers = (sources: unknown[]) => runInNewContext(`(() => { ${source}\nreturn { xProfileUsername, xProfileLabel } })()`, {
+    currentSources: () => sources,
+  }) as { xProfileUsername: () => string, xProfileLabel: () => string }
+
+  const current = helpers([{ id: 'openai-api', provider: 'openai' }, { id: 'x-radar_test', provider: 'x', label: '@radar_test', username: 'radar_test' }])
+  assert.equal(current.xProfileUsername(), 'radar_test')
+  assert.equal(current.xProfileLabel(), '@radar_test')
+
+  for (const sources of [[], [{ id: 'x-legacy', provider: 'x' }], [{ id: 'x-bad', provider: 'x', username: 'bad/user' }]]) {
+    const fallback = helpers(sources)
+    assert.equal(fallback.xProfileUsername(), '')
+    assert.equal(fallback.xProfileLabel(), 'X')
+  }
 })

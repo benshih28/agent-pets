@@ -1,5 +1,4 @@
 const api = window.agentPetsPlugin
-const X_PROFILE_USERNAME = 'thsottiaux'
 const overviewDesktopQuery = window.matchMedia('(min-width: 900px)')
 const overviewWideQuery = window.matchMedia('(min-width: 1200px)')
 
@@ -82,7 +81,9 @@ const elements = {
   heatLoader: document.querySelector('.heat-loader'),
   heatMonths: document.querySelector('#heat-months'),
   xSummary: document.querySelector('#x-summary'),
+  xSummarySection: document.querySelector('#x-summary-section'),
   xSummaryText: document.querySelector('#x-summary-text'),
+  providerOptionX: document.querySelector('#provider-option-x'),
   updates: document.querySelector('#updates'),
   empty: document.querySelector('#empty'),
   search: document.querySelector('#search'),
@@ -153,14 +154,13 @@ elements.themeToggle.addEventListener('click', () => {
 })
 
 const labels = Object.freeze({
-  provider: { openai: 'OpenAI', anthropic: 'Anthropic', x: '@thsottiaux', codex: 'Codex' },
+  provider: { openai: 'OpenAI', anthropic: 'Anthropic', codex: 'Codex' },
   source: {
     'openai-api': 'OpenAI API',
     'openai-deprecations': 'OpenAI 棄用公告',
     'anthropic-platform': 'Claude Platform',
     'anthropic-model-deprecations': 'Claude 模型公告',
     'claude-code': 'Claude Code',
-    'x-thsottiaux': '@thsottiaux',
     'codex-resets': 'Codex 重設',
   },
   product: { api: 'API', model: '模型', 'claude-code': 'Claude Code', social: '公開貼文' },
@@ -386,6 +386,26 @@ function currentSources() {
   return Array.isArray(state.radar?.sources) ? state.radar.sources : []
 }
 
+function xProfileSource() {
+  return currentSources().find(source => source.provider === 'x') ?? null
+}
+
+function xProfileUsername() {
+  const username = xProfileSource()?.username
+  return typeof username === 'string' && /^[A-Za-z0-9_]{1,15}$/.test(username) ? username : ''
+}
+
+function xProfileLabel() {
+  const username = xProfileUsername()
+  return username ? `@${username}` : 'X'
+}
+
+function renderXProfileLabels() {
+  const label = xProfileLabel()
+  elements.xSummarySection?.setAttribute('aria-label', `${label} 今日`)
+  if (elements.providerOptionX) elements.providerOptionX.textContent = label
+}
+
 function isInitialDataSyncing() {
   return shouldShowInitialSkeletons(state.radar)
 }
@@ -403,7 +423,7 @@ function shouldShowInitialSkeletons(radar) {
 }
 
 function isUpdateSource(source) {
-  return source.id !== 'codex-resets' && source.id !== 'x-thsottiaux'
+  return source.id !== 'codex-resets' && source.provider !== 'x'
 }
 
 function isUpdateSourceLoading() {
@@ -549,11 +569,11 @@ function updateTimestamp(update) {
 }
 
 function isXPost(update) {
-  return update?.provider === 'x' || update?.sourceId === 'x-thsottiaux'
+  return update?.provider === 'x'
 }
 
 function sourceLabel(update) {
-  return labels.source[update?.sourceId] ?? labels.provider[update?.provider] ?? '公開來源'
+  return labels.source[update?.sourceId] ?? (isXPost(update) ? xProfileLabel() : labels.provider[update?.provider]) ?? '公開來源'
 }
 
 function safeSourceUrl(value) {
@@ -563,8 +583,8 @@ function safeSourceUrl(value) {
     if (url.hostname === 'developers.openai.com') return url.pathname.startsWith('/api/docs/') ? url.toString() : null
     if (url.hostname === 'platform.claude.com') return url.pathname.startsWith('/docs/en/') ? url.toString() : null
     if (url.hostname === 'github.com') return url.pathname.startsWith('/anthropics/claude-code/releases') ? url.toString() : null
-    const escapedUsername = X_PROFILE_USERNAME.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    if (url.origin === 'https://x.com') return new RegExp(`^/${escapedUsername}/status/\\d{1,19}$`).test(url.pathname) && !url.port && !url.search ? url.toString() : null
+    const username = xProfileUsername()
+    if (url.origin === 'https://x.com') return username && new RegExp(`^/${username}/status/\\d{1,19}$`).test(url.pathname) && !url.port && !url.search ? url.toString() : null
     if (url.origin === 'https://codex-resets.com') return url.pathname === '/' && !url.search ? url.toString() : null
     return null
   } catch {
@@ -724,7 +744,7 @@ function syncTabLifecycles() {
 function renderXPost(update, role = '', { showUnavailableLink = true } = {}) {
   const row = document.createElement('div')
   row.className = `message-row provider-x${role ? ` message-${role}` : ''}`
-  const avatar = appendText(row, 'span', 'source-avatar', 'T')
+  const avatar = appendText(row, 'span', 'source-avatar', (xProfileUsername()[0] ?? 'X').toUpperCase())
   avatar.setAttribute('aria-hidden', 'true')
   const bubble = document.createElement('div')
   bubble.className = `message-bubble${state.absoluteTime ? ' is-absolute-time' : ''}`
@@ -733,7 +753,7 @@ function renderXPost(update, role = '', { showUnavailableLink = true } = {}) {
   meta.className = 'message-meta'
   const dateTime = update.publishedAtTime ?? update.publishedAt ?? ''
   const typeLabel = role === 'self-reply' ? '續文' : '貼文'
-  appendText(meta, 'span', 'message-source-label', '@thsottiaux')
+  appendText(meta, 'span', 'message-source-label', xProfileLabel())
   appendText(meta, 'span', 'message-type-chip', typeLabel)
   const time = appendText(meta, 'time', 'message-time', formatUpdateTime(update))
   time.dateTime = dateTime
@@ -1398,7 +1418,7 @@ function appendCodexSourceLine(parent, source) {
 }
 
 function findThreadRootId(update, byId) {
-  if (update?.sourceId !== 'x-thsottiaux' || !/^x-\d{1,19}$/.test(update.id ?? '')) return null
+  if (!isXPost(update) || !/^x-\d{1,19}$/.test(update.id ?? '')) return null
   if (update.postKind === 'root') return update.id
   let current = update
   const visited = new Set([update.id])
@@ -1445,7 +1465,7 @@ function groupUpdates(updates) {
 function renderThread(group, unitKey) {
   const article = document.createElement('article')
   article.className = 'update-thread provider-x'
-  article.setAttribute('aria-label', `@thsottiaux 對話串，共 ${group.updates.length} 則`)
+  article.setAttribute('aria-label', `${xProfileLabel()} 對話串，共 ${group.updates.length} 則`)
   const root = group.updates.find(update => update.postKind === 'root') ?? group.updates[0]
   article.append(renderXPost(root, 'root'))
   const replies = group.updates.filter(update => update.id !== root.id)
@@ -1461,7 +1481,7 @@ function renderThread(group, unitKey) {
     buttonClass: 'disclosure-button card-disclosure-button thread-disclosure-button',
     rootClass: 'card-disclosure thread-disclosure',
     regionClass: 'disclosure-region thread-disclosure-region',
-    ariaLabel: `@thsottiaux 對話串續文，共 ${replies.length} 則`,
+    ariaLabel: `${xProfileLabel()} 對話串續文，共 ${replies.length} 則`,
     onToggle(expanded) {
       if (expanded) state.expanded.add(unitKey)
       else state.expanded.delete(unitKey)
@@ -2055,8 +2075,8 @@ function renderOverview() {
   const originalPosts = todayXPosts.filter(update => update.postKind === 'root').length
   const selfReplies = todayXPosts.filter(update => update.postKind === 'self-reply').length
   elements.xSummaryText.textContent = todayXPosts.length
-    ? `今天 @thsottiaux 貼文 ${todayXPosts.length} 則（貼文 ${originalPosts}、續文 ${selfReplies}）`
-    : '今天 @thsottiaux 尚無新貼文'
+    ? `今天 ${xProfileLabel()} 貼文 ${todayXPosts.length} 則（貼文 ${originalPosts}、續文 ${selfReplies}）`
+    : `今天 ${xProfileLabel()} 尚無新貼文`
 }
 
 function renderUpdatesTab() {
@@ -2202,7 +2222,9 @@ function receiveState(radar) {
   for (const unitKey of state.expanded) {
     if (!currentUnitKeys.has(unitKey)) state.expanded.delete(unitKey)
   }
-  return tabController.receiveState(radar)
+  const result = tabController.receiveState(radar)
+  renderXProfileLabels()
+  return result
 }
 
 function activateTab(id, options) {
@@ -2326,6 +2348,8 @@ elements.refresh.addEventListener('click', async () => {
     setGlobalStatus('插件沒有回應，請確認已啟用。')
   }
 })
+
+renderXProfileLabels()
 
 api.ui.onMessage((message) => {
   if (message?.type === 'radar:state') receiveState(message.state)

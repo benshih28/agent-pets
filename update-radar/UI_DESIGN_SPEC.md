@@ -207,6 +207,10 @@ X 貼文來源從 @thsottiaux（Tibo）改為 @ajambrosino。行為不變（只�
 
 X 貼文來源從 @ajambrosino 改回 @thsottiaux（Tibo）。行為與 2.3.1 相同，只換帳號與顯示名稱：來源 id `x-thsottiaux`，顯示名稱 `@thsottiaux`，頭像字母 `T`，通知「@thsottiaux 發了新貼文／新續文」，總覽「@thsottiaux 今日」。舊的 `x-ajambrosino` 與 `tibo-x` 狀態在載入時因未知來源 id 被丟棄，新來源第一次收集只建立基準、不發通知。Codex 重設頁仍只顯示 codex-resets.com 資料，不恢復 Tibo 貼文綁定。permissions 不變。
 
+#### 2.3.3 X 帳號單一來源（2026-12-11 外掛庫審查意見，0.4.3）
+
+外掛內只有 `dist/core.js` 的 `X_PROFILE_USERNAME` 寫帳號，其餘一律推導：來源 id `x-<username>`、label `@<username>`、url／publicUrl `https://x.com/<username>`。`main.js` 以 `kind === 'x-public-profile'` 判斷 X 貼文，通知標題用 `${label} 發了新貼文／新續文`；送給面板的來源資料多帶 `username`。面板從收到的狀態取得 `username`／`label`（username 不符合 `^[A-Za-z0-9_]{1,15}$` 時視為沒有，顯示 `X`，且不接受任何 x.com 連結），頭像字母為 `username[0]` 大寫；`index.html` 不寫帳號，總覽 aria-label 與篩選選項由面板依 label 填入。之後換帳號只改 `X_PROFILE_USERNAME`，測試會確認打包內容只出現這一處。
+
 **歷史紀錄**：依使用者決策暫不實作，不修改 worker 或資料格式，也不留空殼或「即將推出」文字。
 
 ### 2.4 重用清單（不新增 UI 依賴）

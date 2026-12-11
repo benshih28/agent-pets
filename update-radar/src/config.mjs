@@ -6,15 +6,17 @@ export const FETCH_TIMEOUT_MS = 15_000
 export const MAX_REDIRECTS = 3
 export const MAX_FEED_ITEMS = 160
 
+const X_PROFILE_USERNAME = 'thsottiaux'
+
 export const X_PROFILE_SOURCE = Object.freeze({
-  id: 'x-thsottiaux',
-  label: '@thsottiaux',
+  id: `x-${X_PROFILE_USERNAME}`,
+  label: `@${X_PROFILE_USERNAME}`,
   provider: 'x',
   product: 'social',
   kind: 'x-public-profile',
-  username: 'thsottiaux',
-  url: 'https://x.com/thsottiaux',
-  publicUrl: 'https://x.com/thsottiaux',
+  username: X_PROFILE_USERNAME,
+  url: `https://x.com/${X_PROFILE_USERNAME}`,
+  publicUrl: `https://x.com/${X_PROFILE_USERNAME}`,
   maxItems: 20,
 })
 

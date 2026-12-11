@@ -206,6 +206,7 @@ function emptySource(definition) {
     id: definition.id,
     label: definition.label,
     provider: definition.provider,
+    ...(definition.username ? { username: definition.username } : {}),
     status: 'idle',
     itemCount: 0,
     publicUrl: definition.publicUrl,
@@ -530,12 +531,13 @@ export function createUpdateRadarRuntime(api, options = {}) {
       }
       const { update } = entry
       const definition = SOURCE_BY_ID.get(update.sourceId)
-      const title = update.sourceId === 'x-thsottiaux'
-        ? (update.postKind === 'self-reply' ? '@thsottiaux 發了新續文' : '@thsottiaux 發了新貼文')
+      const isXPost = definition?.kind === 'x-public-profile'
+      const title = isXPost
+        ? `${definition.label} 發了新${update.postKind === 'self-reply' ? '續文' : '貼文'}`
         : `${definition?.label ?? 'AI'} 有新更新`
       await notify({
         title,
-        body: update.sourceId === 'x-thsottiaux' ? truncate(update.summary || update.title, 240) : notificationBody(update),
+        body: isXPost ? truncate(update.summary || update.title, 240) : notificationBody(update),
         link: update.sourceUrl,
         priority: 'normal',
         dedupeKey: `update-radar-${update.id}`,

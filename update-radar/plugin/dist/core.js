@@ -1,3 +1,13 @@
+const X_PROFILE_USERNAME = 'thsottiaux'
+
+function xProfileSource(username) {
+  const profileUrl = `https://x.com/${username}`
+  return {
+    id: `x-${username}`, label: `@${username}`, provider: 'x', product: 'social', kind: 'x-public-profile', username,
+    url: profileUrl, publicUrl: profileUrl, maxItems: 20, intervalSec: 600,
+  }
+}
+
 export const SOURCE_DEFINITIONS = Object.freeze([
   {
     id: 'openai-api', label: 'OpenAI API', provider: 'openai', product: 'api', kind: 'dated-markdown',
@@ -24,10 +34,7 @@ export const SOURCE_DEFINITIONS = Object.freeze([
     url: 'https://api.github.com/repos/anthropics/claude-code/releases?per_page=10',
     publicUrl: 'https://github.com/anthropics/claude-code/releases', maxItems: 150, intervalSec: 3600,
   },
-  {
-    id: 'x-thsottiaux', label: '@thsottiaux', provider: 'x', product: 'social', kind: 'x-public-profile', username: 'thsottiaux',
-    url: 'https://x.com/thsottiaux', publicUrl: 'https://x.com/thsottiaux', maxItems: 20, intervalSec: 600,
-  },
+  xProfileSource(X_PROFILE_USERNAME),
   {
     id: 'codex-resets', label: 'Codex 重設', provider: 'codex', product: 'quota', kind: 'codex-reset-status',
     url: 'https://codex-resets.com/api/v1/status', publicUrl: 'https://codex-resets.com/', maxItems: 0, intervalSec: 600,

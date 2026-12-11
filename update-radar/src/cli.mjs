@@ -89,7 +89,7 @@ async function runServe(args, options = {}) {
 
   if (schedulers.length > 0) {
     console.log(`自動更新已啟用；正常間隔 ${REFRESH_INTERVAL_MS / 60_000} 分鐘。`)
-    console.log(`@thsottiaux X 當日貼文與 self-reply 檢查間隔 ${X_REFRESH_INTERVAL_MS / 60_000} 分鐘。`)
+    console.log(`${X_PROFILE_SOURCE.label} X 當日貼文與 self-reply 檢查間隔 ${X_REFRESH_INTERVAL_MS / 60_000} 分鐘。`)
     for (const scheduler of schedulers) await scheduler.start()
   }
 }
