@@ -5,7 +5,7 @@
 ## 方法
 
 - 腳本：`scripts/bench/local-usage-lag.mjs`（原型 worker：`scripts/bench/local-usage-worker-prototype.mjs`，只供量測，非 production）。
-  指令：`node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/bench/local-usage-lag.mjs --rounds=7`
+  指令：`node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/bench/local-usage-lag.mjs --rounds=7`
 - Fixture 只在暫存目錄產生，不讀取真實的 `~/.codex`、`~/.claude`：100 個 Claude transcript（各 300 行，三分之一為 assistant usage，其餘為約 1KB 的 user 行）加 60 個 Codex rollout（各 400 行，`session_meta` + 累計 `token_count`），約 4 萬行、約 32MB，匯入 16,000 筆 usage。
 - 每個組合在獨立子行程中執行（乾淨的 JIT 與暫存資料庫），每一輪依序跑完所有組合，因此是交錯量測。
 - 事件迴圈延遲用 `monitorEventLoopDelay({ resolution: 1 })`，涵蓋從開始掃描到匯入完成。

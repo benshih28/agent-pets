@@ -40,7 +40,7 @@ test('example panel pages take every colour, radius and font from the --ap-* the
     const script = fs.readFileSync(path.join(ui, 'panel.js'), 'utf8')
     assert.match(script, /api\.theme\.onDidChange\(/, `${example.name} follows theme mode changes`)
   }
-  assert.equal(pages, 2)
+  assert.equal(pages, 3)
 })
 
 test('P16 public examples cover the documented timer APIs and skin-only package', () => {
@@ -192,7 +192,7 @@ test('public manifest schema required keys and enums match the runtime validator
   }
   assert.deepEqual(schema.required, ['id', 'name', 'version', 'apiVersion', 'author', 'permissions', 'contributes'])
   assert.equal(schema.properties.apiVersion?.const, '1')
-  assert.deepEqual(Object.keys(schema.properties.permissions?.properties ?? {}).sort(), ['agentStatus', 'links', 'network', 'schedule', 'secrets', 'storage'])
+  assert.deepEqual(Object.keys(schema.properties.permissions?.properties ?? {}).sort(), ['agentStatus', 'links', 'localPorts', 'network', 'schedule', 'secrets', 'storage'])
   assert.deepEqual(Object.keys(schema.properties.contributes?.properties ?? {}).sort(), ['badge', 'commands', 'eventSource', 'feed', 'panelThemes', 'panelView', 'reaction', 'settings', 'skins', 'tray'])
   const panelView = schema.properties.contributes?.properties?.panelView
   assert.match(panelView?.description ?? '', /sandboxed host view/)
@@ -263,4 +263,35 @@ test('panel-view guide, API declarations, and panel-demo document the restricted
   for (const relative of ['dist/main.js', 'ui/index.html', 'ui/panel.js', 'ui/panel.css', 'assets/icon.png']) {
     assert.equal(fs.existsSync(path.join(example, relative)), true, `panel-demo missing ${relative}`)
   }
+})
+
+test('local ports docs, schema and declarations describe the same permission and API contract', () => {
+  const read = (file: string): string => fs.readFileSync(path.join(docsDirectory, file), 'utf8')
+  const declarations = read('agent-pets-plugin.d.ts')
+  const schema = JSON.parse(read('plugin.schema.json')) as {
+    properties: { permissions: { properties: { localPorts: { required: string[]; properties: Record<string, unknown>; additionalProperties: boolean } }; dependentSchemas: { localPorts: { not: { anyOf: Array<{ required: string[] }> } } } } }
+  }
+  const localPorts = schema.properties.permissions.properties.localPorts
+  assert.deepEqual(localPorts.required, ['list'])
+  assert.deepEqual(Object.keys(localPorts.properties).sort(), ['list', 'openInBrowser', 'terminate'])
+  assert.equal(localPorts.additionalProperties, false)
+  assert.deepEqual(schema.properties.permissions.dependentSchemas.localPorts.not.anyOf.map(item => item.required[0]).sort(), ['links', 'network'])
+  assert.match(declarations, /list\(\): Promise<LocalPortSnapshot>/)
+  assert.match(declarations, /openInBrowser\(id: string\): Promise<\{ opened: true \}>/)
+  assert.match(declarations, /terminate\(id: string\): Promise<\{ result: 'terminated' \| 'still_listening' \| 'cancelled' \| 'gone' \}>/)
+  assert.match(declarations, /'port_inventory_unavailable' \| 'entry_stale' \| 'not_openable' \| 'process_protected'/)
+  for (const suffix of ['', '.zh-TW']) {
+    assert.match(read(`api-reference${suffix}.md`), /`ports\.list\(\)`/)
+    assert.match(read(`api-reference${suffix}.md`), /`ports\.openInBrowser\(id\)`/)
+    assert.match(read(`permissions${suffix}.md`), /`localPorts\.list: true`/)
+    assert.match(read(`permissions${suffix}.md`), /invalid_permissions/)
+    assert.match(read(`manifest${suffix}.md`), /localPorts/)
+    assert.match(read(`api-reference${suffix}.md`), /`ports\.terminate\(id\)`/)
+    assert.match(read(`panel-view${suffix}.md`), /ports\.openInBrowser/)
+    assert.match(read(`panel-view${suffix}.md`), /ports\.terminate/)
+    assert.match(read(`panel-view${suffix}.md`), /textContent/)
+  }
+  assert.match(read('permissions.zh-TW.md'), /列出本機正在監聽的連接埠與程式名稱/)
+  assert.match(read('permissions.zh-TW.md'), /在瀏覽器開啟本機正在執行的服務（只開首頁）/)
+  assert.equal(fs.existsSync(path.resolve('docs/security/plugin-local-ports-threat-model.md')), true)
 })

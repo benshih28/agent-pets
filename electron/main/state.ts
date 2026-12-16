@@ -20,6 +20,7 @@ import type { PluginDeveloperModeWatcher } from '../plugin-developer-mode'
 import type { PluginEventSourceController } from '../plugin-event-source.ts'
 import type { PluginExternalLinkController } from '../plugin-external-links.ts'
 import type { PluginFeedController } from '../plugin-feed.ts'
+import type { PluginLocalPortsController } from '../plugin-local-ports.ts'
 import type { PluginHostGrantController } from '../plugin-host-grants.ts'
 import type { PluginHostWindowController } from '../plugin-host-window'
 import type { PluginNetworkClient } from '../plugin-net.ts'
@@ -108,6 +109,7 @@ export const mainState = {
   pluginAgentStatusController: null as PluginAgentStatusController | null,
   pluginEventSourceController: null as PluginEventSourceController | null,
   pluginExternalLinkController: null as PluginExternalLinkController | null,
+  pluginLocalPortsController: null as PluginLocalPortsController | null,
   pendingPluginPlanIds: new Map<string, string>(),
   pendingDeveloperFolders: new Map<string, string>(),
   developerSourceFolders: new Map<string, string>(),

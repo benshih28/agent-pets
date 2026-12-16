@@ -197,3 +197,16 @@ test('the install screen groups every unit with its 1.12.5 risk', () => {
 test('the fixture covers every contribution in the registry', () => {
   assert.deepEqual(Object.keys(FULL.contributes).sort(), Object.keys(PLUGIN_CONTRIBUTION_REGISTRY).sort())
 })
+
+test('localPorts grants become one unit per capability, high risk for list and medium for openInBrowser', () => {
+  assert.deepEqual(permissionUnits({ permissions: { localPorts: { list: true } }, contributes: {} }), ['localPorts:list'])
+  assert.deepEqual(permissionUnits({ permissions: { localPorts: { list: true, openInBrowser: false } }, contributes: {} }), ['localPorts:list'])
+  assert.deepEqual(permissionUnits({ permissions: { localPorts: { list: true, openInBrowser: true } }, contributes: {} }), ['localPorts:list', 'localPorts:openInBrowser'])
+  assert.deepEqual(permissionUnits({ permissions: { localPorts: { list: true, terminate: true } }, contributes: {} }), ['localPorts:list', 'localPorts:terminate'])
+  assert.equal(groupPermissionUnits(['localPorts:terminate'])[0]?.entries[0]?.risk, 'high')
+  const groups = groupPermissionUnits(['localPorts:openInBrowser', 'localPorts:list'])
+  assert.deepEqual(groups.map(group => [group.id, group.risk, group.entries.map(entry => [entry.unit, entry.risk, entry.known])]), [
+    ['data', 'high', [['localPorts:list', 'high', true], ['localPorts:openInBrowser', 'medium', true]]],
+  ])
+  assert.deepEqual(permissionUnitsOfPlan({ permissions: { storage: true, localPorts: { list: true } }, contributes: {} }), ['storage', 'localPorts:list'])
+})

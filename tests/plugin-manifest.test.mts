@@ -319,3 +319,41 @@ test('entry may be omitted only for a permission-free skin-only plugin', () => {
   assert.equal(parsePluginManifest({ ...skinOnly, permissions: { storage: true } }).ok, false)
   assert.equal(parsePluginManifest({ ...skinOnly, contributes: {} }).ok, false)
 })
+
+function withPermissions(permissions: Record<string, unknown>) {
+  return withManifest(manifest => {
+    manifest.permissions = permissions as ManifestDraft['permissions']
+    manifest.contributes = {}
+  })
+}
+
+test('manifest accepts localPorts with list true and an optional boolean openInBrowser', () => {
+  for (const localPorts of [{ list: true }, { list: true, openInBrowser: false }, { list: true, openInBrowser: true }, { list: true, terminate: true }, { list: true, openInBrowser: true, terminate: false }]) {
+    const result = withPermissions({ storage: true, localPorts })
+    assert.equal(result.ok, true, JSON.stringify(localPorts))
+    if (result.ok) assert.deepEqual(result.manifest.permissions.localPorts, localPorts)
+  }
+})
+
+test('manifest rejects malformed localPorts', () => {
+  for (const localPorts of [
+    {}, { list: false }, { list: 'true' }, { openInBrowser: true }, { list: true, openInBrowser: 'yes' },
+    { list: true, terminate: 'yes' }, { list: true, terminate: 1 }, { list: true, extra: 1 }, true, null, [], 'list',
+  ]) {
+    const result = withPermissions({ localPorts })
+    assert.deepEqual(result, { ok: false, error: 'invalid_permissions' }, JSON.stringify(localPorts))
+  }
+})
+
+test('manifest rejects localPorts together with network or links so listed data cannot leave the device', () => {
+  const localPorts = { list: true }
+  for (const permissions of [
+    { localPorts, network: { hosts: ['api.example.com'] } },
+    { localPorts, network: { hosts: ['api.example.com'], userGranted: true } },
+    { localPorts, network: { hosts: ['api.example.com'], userGranted: false } },
+    { localPorts, links: { hosts: ['docs.example.com'] } },
+    { localPorts, network: { hosts: ['api.example.com'] }, links: { hosts: ['docs.example.com'] } },
+    { network: { hosts: ['api.example.com'] }, localPorts: { list: true, openInBrowser: true } },
+  ]) assert.deepEqual(withPermissions(permissions), { ok: false, error: 'invalid_permissions' }, JSON.stringify(permissions))
+  assert.equal(withPermissions({ localPorts, storage: true, secrets: ['token'], schedule: { minIntervalSec: 60 }, agentStatus: true }).ok, true)
+})

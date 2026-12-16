@@ -235,7 +235,7 @@ function parseManifest(value: unknown): PluginManifest {
   if (value.icon !== undefined && !icon) reject('invalid_path')
 
   if (!isRecord(value.permissions) || !hasOnlyKeys(value.permissions, [
-    'network', 'links', 'secrets', 'schedule', 'storage', 'agentStatus',
+    'network', 'links', 'secrets', 'schedule', 'storage', 'agentStatus', 'localPorts',
   ])) reject('invalid_permissions')
   const permissions: PluginManifest['permissions'] = {}
   if (value.permissions.network !== undefined) {
@@ -280,6 +280,18 @@ function parseManifest(value: unknown): PluginManifest {
     if (permission !== undefined) {
       if (typeof permission !== 'boolean') reject('invalid_permissions')
       permissions[key] = permission
+    }
+  }
+  if (value.permissions.localPorts !== undefined) {
+    const localPorts = value.permissions.localPorts
+    if (!isRecord(localPorts) || !hasOnlyKeys(localPorts, ['list', 'openInBrowser', 'terminate']) || localPorts.list !== true
+      || (localPorts.openInBrowser !== undefined && typeof localPorts.openInBrowser !== 'boolean')
+      || (localPorts.terminate !== undefined && typeof localPorts.terminate !== 'boolean')
+      || permissions.network || permissions.links) reject('invalid_permissions')
+    permissions.localPorts = {
+      list: true,
+      ...(localPorts.openInBrowser === undefined ? {} : { openInBrowser: localPorts.openInBrowser }),
+      ...(localPorts.terminate === undefined ? {} : { terminate: localPorts.terminate }),
     }
   }
   const secretSet = new Set(permissions.secrets ?? [])

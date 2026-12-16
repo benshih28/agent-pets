@@ -9,13 +9,84 @@
     "note": "量測當下機器同時有多個 Electron／測試行程在跑（load average 遠高於核心數），數字偏保守；histogram 解析度 5ms，所以 mean 的下限約 5ms。"
   },
   "runs": [
-    { "mean": 5.40, "p99": 6.77, "max": 9.77 },
-    { "mean": 5.42, "p99": 7.29, "max": 16.11 },
-    { "mean": 5.43, "p99": 7.03, "max": 11.07 },
-    { "mean": 5.53, "p99": 8.62, "max": 110.89 },
-    { "mean": 5.51, "p99": 8.50, "max": 14.18 }
+    {
+      "mean": 5.4,
+      "p99": 6.77,
+      "max": 9.77
+    },
+    {
+      "mean": 5.42,
+      "p99": 7.29,
+      "max": 16.11
+    },
+    {
+      "mean": 5.43,
+      "p99": 7.03,
+      "max": 11.07
+    },
+    {
+      "mean": 5.53,
+      "p99": 8.62,
+      "max": 110.89
+    },
+    {
+      "mean": 5.51,
+      "p99": 8.5,
+      "max": 14.18
+    }
   ],
-  "medians": { "mean": 5.43, "p99": 7.29, "max": 14.18 },
-  "thresholds": { "mean": 12, "p99": 25, "max": 300 },
-  "thresholdRationale": "mean 受 5ms 解析度限制，12ms 約為中位數的 2 倍多；p99 取中位數約 3.5 倍（25ms）；max 是單次尖峰，受 CI 機器抖動影響最大（5 次中出現過 110ms），所以取固定上限 300ms，只攔截真正的長時間阻塞（例如同步寫入大批資料）。"
+  "medians": {
+    "mean": 5.43,
+    "p99": 7.29,
+    "max": 14.18,
+    "meanOverIdleFloor": 0.4
+  },
+  "thresholds": {
+    "meanOverIdleFloor": 7,
+    "p99": 25,
+    "max": 300
+  },
+  "thresholdRationale": "mean 的下限是各平台的計時器粒度（macOS 約等於解析度 5ms，Windows 約 15.6ms 系統 tick），所以門檻比較的是 mean 減去同一次執行先量的空閒下限：原本的 12ms 即 5ms 下限加 7ms，7ms 沿用。p99 取中位數約 3.5 倍（25ms）；max 是單次尖峰，取固定上限 300ms，只攔截真正的長時間阻塞。",
+  "platformRuns": {
+    "win32": {
+      "conditions": "Windows 11 Pro, Node v24.22.3，量測時機器空閒；每次先量 2.5 秒空閒迴圈得到計時器下限（約 15.85 ms，即 15.625 ms 系統 tick）",
+      "runs": [
+        {
+          "idleFloorMean": 16.12,
+          "mean": 15.87,
+          "meanOverIdleFloor": -0.25,
+          "p99": 21.36,
+          "max": 32.88
+        },
+        {
+          "idleFloorMean": 15.9,
+          "mean": 15.91,
+          "meanOverIdleFloor": 0,
+          "p99": 19.53,
+          "max": 30.93
+        },
+        {
+          "idleFloorMean": 15.84,
+          "mean": 15.95,
+          "meanOverIdleFloor": 0.11,
+          "p99": 20.92,
+          "max": 43.29
+        },
+        {
+          "idleFloorMean": 15.86,
+          "mean": 15.84,
+          "meanOverIdleFloor": -0.02,
+          "p99": 17.56,
+          "max": 22.45
+        },
+        {
+          "idleFloorMean": 15.85,
+          "mean": 15.92,
+          "meanOverIdleFloor": 0.07,
+          "p99": 18.37,
+          "max": 24.9
+        }
+      ]
+    }
+  }
 }

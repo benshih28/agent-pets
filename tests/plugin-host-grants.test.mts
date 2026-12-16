@@ -7,6 +7,7 @@ import { PluginBroker } from '../electron/plugin-broker.ts'
 import { PluginFeedController } from '../electron/plugin-feed.ts'
 import type { PluginManifest } from '../src/types/plugin.ts'
 import {
+  effectivePluginGrantedHosts,
   normalizePluginHostRequest,
   PluginHostGrantController,
   sanitizePluginHostRequestReason,
@@ -115,4 +116,13 @@ test('PluginBroker requestHost requires userGranted and returns the direct succe
     broker.destroy()
     removeTempTree(userDataDirectory)
   }
+})
+
+test('stored host grants only apply while the manifest still declares network.userGranted', () => {
+  const base = { id: 'sample', name: { 'zh-TW': 'x', 'en-US': 'x' }, version: '1.0.0', apiVersion: '1' as const, author: 'x', contributes: {} }
+  const stored = ['granted.example.com']
+  assert.deepEqual(effectivePluginGrantedHosts({ ...base, permissions: { network: { hosts: ['api.example.com'], userGranted: true } } }, stored), ['api.example.com', 'granted.example.com'])
+  assert.deepEqual(effectivePluginGrantedHosts({ ...base, permissions: { network: { hosts: ['api.example.com'] } } }, stored), ['api.example.com'])
+  assert.deepEqual(effectivePluginGrantedHosts({ ...base, permissions: { localPorts: { list: true } } }, stored), [])
+  assert.deepEqual(effectivePluginGrantedHosts({ ...base, permissions: {} }, stored), [])
 })

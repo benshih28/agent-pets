@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
-import type { App, BrowserWindow, Dialog, IpcMain, IpcMainEvent, IpcMainInvokeEvent, NativeTheme, SafeStorage, Session, Shell, WebContentsView } from 'electron'
+import type { App, BrowserWindow, Dialog, IpcMain, IpcMainEvent, IpcMainInvokeEvent, MessageBoxOptions, MessageBoxReturnValue, NativeTheme, SafeStorage, Session, Shell, WebContentsView } from 'electron'
 import { IPC_CHANNELS } from '../ipc/channels.ts'
 import { registerPluginFeedIpc } from '../ipc/plugin-feed.ts'
 import { registerPluginPanelUiIpc } from '../ipc/plugin-panel-ui.ts'
@@ -28,6 +28,10 @@ import { PluginSettingsStore } from '../plugin-settings.ts'
 import { PluginAgentStatusController } from '../plugin-agent-status.ts'
 import { PluginEventSourceController } from '../plugin-event-source.ts'
 import { PluginExternalLinkController } from '../plugin-external-links.ts'
+import { PluginLocalPortsController } from '../plugin-local-ports.ts'
+import { createPortInventory } from '../port-inventory.ts'
+import { createProcessControl } from '../port-inventory-process-control.ts'
+import type { TerminateConfirmRequest } from '../plugin-local-ports-terminate.ts'
 import { DEFAULT_PLUGIN_ISSUE_REPORT_URL } from '../plugin-report.ts'
 import { PluginDeveloperModeWatcher } from '../plugin-developer-mode.ts'
 import { catalogFingerprintMatches, isPluginCatalogUrl, selectLatestCompatiblePluginVersion } from '../plugin-catalog.ts'
@@ -53,7 +57,7 @@ export type PluginRuntimeState = Pick<MainState,
   | 'pendingDeveloperFolders' | 'pendingPluginPlanIds' | 'pendingPluginSkinFallbacks' | 'petWindow'
   | 'pluginAgentStatusController' | 'pluginBadgeController' | 'pluginBroker' | 'pluginCatalogAutoCheckSchedule'
   | 'pluginCatalogCache' | 'pluginCommandController' | 'pluginDeveloperModeWatcher' | 'pluginEnableOrder'
-  | 'pluginEventSourceController' | 'pluginExternalLinkController' | 'pluginFeedController'
+  | 'pluginEventSourceController' | 'pluginExternalLinkController' | 'pluginFeedController' | 'pluginLocalPortsController'
   | 'pluginHostGrantController' | 'pluginHostWindow' | 'pluginNetworkClient' | 'pluginPanelViewController'
   | 'pluginPanelViewOpenSequence' | 'pluginPreferences' | 'pluginPreferencesSnapshot' | 'pluginRegistry'
   | 'pluginRootsByToken' | 'pluginRuntimeContexts' | 'pluginSecretConsentStore' | 'pluginSecretsStore'
@@ -74,8 +78,9 @@ export interface PluginRuntimeDeps {
     nativeTheme: Pick<NativeTheme, 'shouldUseDarkColors'>
     dialog: Pick<Dialog, 'showMessageBox' | 'showOpenDialog' | 'showSaveDialog'>
     shell: Pick<Shell, 'openExternal'>
-    app: Pick<App, 'getVersion'>
+    app: Pick<App, 'getVersion' | 'getAppMetrics'>
   }
+  agentPetsPorts(): number[]
   createWebContentsView(options: ConstructorParameters<typeof WebContentsView>[0]): WebContentsView
   createPluginHostWindow(options: ConstructorParameters<typeof PluginHostWindowController>[0]): PluginHostWindowController
   translate(key: TranslationKey, params?: TranslationParams): string
@@ -120,11 +125,35 @@ export function createPluginRuntime(deps: PluginRuntimeDeps): PluginRuntime {
     broadcastPluginFeedUnreadCount, queuePluginEventSourceBroadcast, requestPluginNetwork, readRegularFileWithin,
     panelRendererOrigin, assertTrustedIpcSender, assertPluginPanelSender, isTrustedIpcSender, pluginPanelError,
     pluginPanelSnapshot, openPluginPanelViewForPlugin, showPanelWindow, finiteNumber, readPluginPanelRect,
-    createMainPluginCatalogGateway, logMain, tokensCss, locale,
+    createMainPluginCatalogGateway, logMain, tokensCss, locale, agentPetsPorts,
   } = deps
   const { ipcMain, session, safeStorage, nativeTheme, dialog, shell, app } = deps.electron
   const appUserDataPaths = deps.userDataPaths
   const t = deps.translate
+
+  function showHostDialog(options: MessageBoxOptions): Promise<MessageBoxReturnValue> {
+    const parent = mainState.panelWindow && !mainState.panelWindow.isDestroyed() ? mainState.panelWindow
+      : mainState.petWindow && !mainState.petWindow.isDestroyed() ? mainState.petWindow : undefined
+    return parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options)
+  }
+
+  async function confirmPortTerminate(request: TerminateConfirmRequest): Promise<boolean> {
+    const name = mainState.pluginRuntimeContexts.get(request.pluginId)?.manifest.name[locale.value] ?? request.pluginId
+    const force = request.stage === 'force'
+    const response = await showHostDialog({
+      type: 'warning',
+      title: t('pluginPortsTerminateTitle'),
+      message: t(force ? 'pluginPortsForceMessage' : 'pluginPortsTerminateMessage', {
+        name, port: request.port, process: request.processName, pid: request.pid,
+        path: request.executablePath ?? t('pluginPortsPathUnknown'),
+      }),
+      buttons: [t('cancel'), t(force ? 'pluginPortsForceConfirm' : 'pluginPortsTerminateConfirm')],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+    })
+    return response.response === 1
+  }
 
   async function start(): Promise<void> {
     if (mainState.pluginRegistry || mainState.pluginPreferences || mainState.pluginHostWindow) return
@@ -272,11 +301,7 @@ export function createPluginRuntime(deps: PluginRuntimeDeps): PluginRuntime {
             cancelId: 1,
             noLink: true,
           }
-          const parent = mainState.panelWindow && !mainState.panelWindow.isDestroyed() ? mainState.panelWindow
-            : mainState.petWindow && !mainState.petWindow.isDestroyed() ? mainState.petWindow : undefined
-          const response = parent
-            ? await dialog.showMessageBox(parent, options)
-            : await dialog.showMessageBox(options)
+          const response = await showHostDialog(options)
           if (response.response !== 0) {
             mainState.pluginHostGrantController.finish(pluginId, decision.host, false)
             return { ok: false, error: 'denied' }
@@ -317,6 +342,10 @@ export function createPluginRuntime(deps: PluginRuntimeDeps): PluginRuntime {
       },
       onAgentEmit: (pluginId, event) => mainState.pluginEventSourceController?.emit(pluginId, event) ?? { ok: false, error: 'disabled' },
       onThemeGet: () => mainState.panelThemeRuntime?.getPluginTheme() ?? null,
+      onPortsList: async pluginId => {
+        const result = await mainState.pluginLocalPortsController?.list(pluginId)
+        return result?.ok ? result.value : { ok: false, error: result?.error ?? 'disabled' }
+      },
       onBadgeSet: (pluginId, badge) => {
         const result = mainState.pluginBadgeController?.set(pluginId, badge)
         return result?.ok ? result.value : { ok: false, error: result?.error ?? 'disabled' }
@@ -434,14 +463,20 @@ export function createPluginRuntime(deps: PluginRuntimeDeps): PluginRuntime {
       messageGuard: mainState.pluginUiMessageGuard,
       onApiRequest: (pluginId, request) => {
         if (request.method === 'ui.postMessage') {
-          if (request.args.length !== 1) return { ok: false, error: 'invalid_request' }
           const response = mainState.pluginHostWindow?.postUiMessageToWorker(pluginId, request.args[0])
             ?? { ok: false as const, error: 'disabled' }
           return { id: request.id, ...response }
         }
         if (request.method === 'links.openExternal') {
-          if (request.args.length !== 2) return { ok: false, error: 'invalid_request' }
           return mainState.pluginExternalLinkController?.open(pluginId, request.args[0], request.args[1])
+            ?? { ok: false, error: 'disabled' }
+        }
+        if (request.method === 'ports.openInBrowser') {
+          return mainState.pluginLocalPortsController?.openInBrowser(pluginId, request.args[0], request.args[1])
+            ?? { ok: false, error: 'disabled' }
+        }
+        if (request.method === 'ports.terminate') {
+          return mainState.pluginLocalPortsController?.terminate(pluginId, request.args[0], request.args[1])
             ?? { ok: false, error: 'disabled' }
         }
         return mainState.pluginBroker?.handle(pluginId, request) ?? { ok: false, error: 'disabled' }
@@ -467,6 +502,29 @@ export function createPluginRuntime(deps: PluginRuntimeDeps): PluginRuntime {
           pluginsEnabled: context.pluginsEnabled,
           hosts: context.manifest.permissions.links?.hosts ?? [],
         } : null
+      },
+      openExternal: url => shell.openExternal(url),
+    })
+
+    mainState.pluginLocalPortsController = new PluginLocalPortsController({
+      getContext: pluginId => {
+        const context = mainState.pluginRuntimeContexts.get(pluginId)
+        const grants = context?.manifest.permissions.localPorts
+        return context ? {
+          enabled: context.enabled,
+          pluginsEnabled: context.pluginsEnabled,
+          list: grants?.list === true,
+          openInBrowser: grants?.openInBrowser === true,
+          terminate: grants?.terminate === true,
+        } : null
+      },
+      inventory: createPortInventory(),
+      ownPids: () => [process.pid, process.ppid, ...app.getAppMetrics().map(metric => metric.pid)],
+      ownPorts: agentPetsPorts,
+      terminate: {
+        processControl: createProcessControl(),
+        confirm: request => confirmPortTerminate(request),
+        audit: record => logMain('info', 'plugin-ports', `terminate plugin=${record.pluginId} port=${record.port ?? '-'} process=${record.processName ?? '-'} result=${record.result}`),
       },
       openExternal: url => shell.openExternal(url),
     })
@@ -600,6 +658,7 @@ export function createPluginRuntime(deps: PluginRuntimeDeps): PluginRuntime {
       getSecretsStore: () => mainState.pluginSecretsStore,
       getPluginBroker: () => mainState.pluginBroker,
       getPluginHostGrantController: () => mainState.pluginHostGrantController,
+      getPluginLocalPortsController: () => mainState.pluginLocalPortsController,
       getPluginFeedController: () => mainState.pluginFeedController,
       isInstallConfirmation: isPluginPanelInstallConfirmation,
       isPluginPanelPluginId,

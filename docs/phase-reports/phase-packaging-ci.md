@@ -100,7 +100,7 @@
 
 ## 6. 不做或延後
 
-- **major 升級**：electron 45、pinia 4、typescript 7、vue-tsc 3、eslint 10。
+- **major 升級**：electron 45、pinia 4、typescript 7、eslint 10。
 - **koffi 3.3.7**：維持精確釘選 3.2.1；它只用在 Windows 前景視窗偵測，需要 Windows 實機驗證後再升。
 - **EV／雲端簽章服務**：EV 憑證通常在硬體 token 上無法匯出 `.pfx`，目前不支援。
 - **agent-pets-conventions skill**：在未追蹤的 `.claude/` 內，依規則不改。建議更新 §1：有 `tests/support/src-alias.mts` 的測試不受相對路徑限制，閉包改由 `scripts/node-test-closure.mjs` 與 ESLint 自動檢查。

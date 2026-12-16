@@ -37,7 +37,8 @@ test('IPC inventory matches main registrations, preload APIs, and sender guards'
   assert.doesNotMatch(pluginUiPreloadSource, /ipcRenderer\.(?:invoke|send|on|removeListener)\(\s*['"]/)
   assert.equal(readFileSync(path.resolve('docs/security/ipc-inventory.md'), 'utf8'), renderIpcInventory())
   assert.match(sharedElectronApiSource, /export interface ElectronAPI \{/)
-  assert.match(pluginUiPreloadSource, /contextBridge\.exposeInMainWorld\('agentPetsPlugin', api\)/)
+  assert.match(pluginUiPreloadSource, /contextBridge\.executeInMainWorld\(\{ func: installPluginPanelApi, args: \[api, PLUGIN_ERROR_CODES\] \}\)/)
+  assert.doesNotMatch(pluginUiPreloadSource, /exposeInMainWorld/)
   assert.match(pluginUiBridgeSource, /export interface PluginPanelPublicApi/)
 })
 
@@ -98,6 +99,11 @@ test('every non-default Electron session rejects permission requests and checks'
 
   assert.match(hostSource, /pluginSession\.setPermissionRequestHandler\([^\n]+callback\(false\)/)
   assert.match(hostSource, /pluginSession\.setPermissionCheckHandler\(\(\) => false\)/)
+  for (const source of [hostSource, panelViewSource]) {
+    assert.match(source, /pluginNoEgressProxy\(\)/)
+    assert.match(source, /setProxy\((await pluginNoEgressProxy\(\)|proxy)\)/)
+    assert.match(source, /setWebRTCIPHandlingPolicy\(PLUGIN_WEBRTC_IP_HANDLING_POLICY\)/)
+  }
   assert.match(mainSource, /defaultSession\.setPermissionCheckHandler\(\(\) => false\)/)
   assert.match(mainSource, /defaultSession\.setPermissionRequestHandler\([\s\S]{0,150}callback\(false\)/)
 })

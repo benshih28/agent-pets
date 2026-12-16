@@ -13,6 +13,7 @@ import type { PluginManifest, PluginRuntimeState } from '../src/types/plugin.ts'
 import type { PluginRegistryError } from '../src/types/ipc.ts'
 import { isPluginId, isKeyFingerprint, isSemverCore } from '../src/types/id-patterns.ts'
 import { isRecord } from './value-guards.ts'
+import { PLUGIN_STORAGE_DIRECTORY_NAMES } from './plugin-storage-directory.ts'
 import { grantedPermissionUnits } from '../src/utils/plugin-permission-units.ts'
 
 export const PLUGIN_ARCHIVE_MAX_BYTES = 5 * 1024 * 1024
@@ -520,7 +521,7 @@ export class PluginRegistry {
       this.plans.delete(planToken)
       if (backedUpExisting) fs.rmSync(backupDirectory, { recursive: true, force: true })
       for (const name of fs.readdirSync(pluginDirectory)) {
-        if (name === 'data' || name === manifest.version || name.startsWith('.')) continue
+        if (PLUGIN_STORAGE_DIRECTORY_NAMES.includes(name) || name === manifest.version || name.startsWith('.')) continue
         const oldVersion = path.join(pluginDirectory, name)
         try {
           const stat = fs.lstatSync(oldVersion)
@@ -562,17 +563,17 @@ export class PluginRegistry {
     try {
       assertSafeExistingDirectory(this.pluginsDirectory)
       assertSafeExistingDirectory(pluginDirectory)
-      const dataDirectory = path.join(pluginDirectory, 'data')
-      if (fs.existsSync(dataDirectory)) {
-        const stat = fs.lstatSync(dataDirectory)
+      const existingDataNames = PLUGIN_STORAGE_DIRECTORY_NAMES.filter(name => fs.existsSync(path.join(pluginDirectory, name)))
+      for (const name of existingDataNames) {
+        const stat = fs.lstatSync(path.join(pluginDirectory, name))
         if (!stat.isDirectory() || stat.isSymbolicLink()) throw new TypeError('unsafe plugin data directory')
       }
-      const hadData = keepData && fs.existsSync(dataDirectory)
+      const keptDataNames = keepData ? existingDataNames : []
       renameSyncWithRetry(pluginDirectory, removalDirectory)
       movedPluginDirectory = true
       if (keepData) {
         ensureDirectory(pluginDirectory)
-        if (hadData) renameSyncWithRetry(path.join(removalDirectory, 'data'), dataDirectory)
+        for (const name of keptDataNames) renameSyncWithRetry(path.join(removalDirectory, name), path.join(pluginDirectory, name))
       }
       const next = { ...entries }
       delete next[pluginId]
@@ -583,9 +584,12 @@ export class PluginRegistry {
     } catch (error) {
       try {
         if (movedPluginDirectory && fs.existsSync(removalDirectory)) {
-          if (keepData && fs.existsSync(path.join(pluginDirectory, 'data'))
-            && !fs.existsSync(path.join(removalDirectory, 'data'))) {
-            renameSyncWithRetry(path.join(pluginDirectory, 'data'), path.join(removalDirectory, 'data'))
+          if (keepData) {
+            for (const name of PLUGIN_STORAGE_DIRECTORY_NAMES) {
+              if (fs.existsSync(path.join(pluginDirectory, name)) && !fs.existsSync(path.join(removalDirectory, name))) {
+                renameSyncWithRetry(path.join(pluginDirectory, name), path.join(removalDirectory, name))
+              }
+            }
           }
           if (fs.existsSync(pluginDirectory)) fs.rmSync(pluginDirectory, { recursive: true, force: true })
           renameSyncWithRetry(removalDirectory, pluginDirectory)

@@ -1,12 +1,12 @@
 {
   "name": "agent-pets",
-  "version": "1.14.6",
+  "version": "1.14.9",
   "description": "Desktop pet that shows the status of AI coding agents",
   "author": "Upfloor5",
   "license": "MIT",
   "packageManager": "pnpm@12.8.1",
   "engines": {
-    "node": ">=22.12.0"
+    "node": "^24.15.0 || >=26"
   },
   "main": "dist-electron/main.js",
   "scripts": {
@@ -16,46 +16,46 @@
     "build": "vue-tsc --noEmit && vite build && electron-builder",
     "prebuild:fast": "node scripts/stop-agent-pets.mjs",
     "build:fast": "vue-tsc --noEmit && vite build && electron-builder --config.compression=store",
-    "test:unit": "node --test --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/*.test.mts",
+    "test:unit": "node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/*.test.mts",
     "test:smoke": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/ci-smoke-electron.mjs",
     "lint": "eslint . --cache --cache-location node_modules/.cache/eslint/ && node scripts/lint-main-process.mjs && node scripts/check-line-endings.mjs && pnpm run typecheck:tests",
     "typecheck:tests": "tsc -p tsconfig.tests.json",
-    "test:coverage": "node --test --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-test-coverage --test-coverage-include='electron/main/**' --test-coverage-include='electron/diagnostics/**' --test-coverage-include='electron/event-*.ts' --test-coverage-include='electron/local-server-listen.ts' --test-coverage-lines=85 tests/*.test.mts",
-    "test:unit:watch": "node --test --watch --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/*.test.mts",
+    "test:coverage": "node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-test-coverage --test-coverage-include='electron/main/**' --test-coverage-include='electron/diagnostics/**' --test-coverage-include='electron/event-*.ts' --test-coverage-include='electron/local-server-listen.ts' --test-coverage-include='electron/port-inventory*.ts' --test-coverage-include='electron/plugin-local-ports*.ts' --test-coverage-include='electron/plugin-storage-directory.ts' --test-coverage-include='electron/plugin-session-egress.ts' --test-coverage-include='electron/plugin-panel-view.ts' --test-coverage-include='electron/plugin-panel-api-main-world.ts' --test-coverage-lines=85 tests/*.test.mts",
+    "test:unit:watch": "node --test --watch --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/*.test.mts",
     "check:bundle-size": "node scripts/check-bundle-size.mjs",
     "check:bundle": "node scripts/check-plugin-panel-tokens-bundle.mjs",
-    "bench:lag": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/bench/event-loop-lag.mjs",
-    "bench:lag:check": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/bench/event-loop-lag.mjs --check",
+    "bench:lag": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/bench/event-loop-lag.mjs",
+    "bench:lag:check": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/bench/event-loop-lag.mjs --check",
     "check:contrast": "node scripts/check-contrast.mjs",
     "check:design": "node scripts/check-design-tokens.mjs",
     "check:design:strict": "node scripts/check-design-tokens.mjs --strict --raw-colors=fail",
-    "bench": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/bench/phase-18.mjs",
+    "bench": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/bench/phase-18.mjs",
     "preview": "vite preview",
     "electron:dev": "vite --config vite.config.mts",
     "preelectron:build": "node scripts/stop-agent-pets.mjs",
     "electron:build": "vue-tsc --noEmit && vite build && electron-builder"
   },
   "dependencies": {
-    "fflate": "^0.8.3",
+    "fflate": "^0.8.4",
     "koffi": "3.2.1",
     "pinia": "^2.3.1",
-    "vue": "^3.5.45"
+    "vue": "^3.5.47"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
-    "@vitejs/plugin-vue": "^6.0.10",
+    "@vitejs/plugin-vue": "^6.1.1",
     "@vue/tsconfig": "^0.9.1",
-    "electron": "^43.8.7",
+    "electron": "^43.9.2",
     "electron-builder": "^26.18.0",
     "eslint": "^9.39.5",
-    "eslint-plugin-vue": "^10.12.0",
-    "globals": "^17.14.0",
+    "eslint-plugin-vue": "^10.13.0",
+    "globals": "^17.15.0",
     "typescript": "^5.9.3",
-    "typescript-eslint": "^8.72.1",
-    "vite": "^8.3.7",
+    "typescript-eslint": "^8.75.0",
+    "vite": "^8.4.3",
     "vite-plugin-electron": "^1.2.0",
-    "vue-eslint-parser": "^10.4.2",
-    "vue-tsc": "^2.2.12"
+    "vue-eslint-parser": "^10.5.1",
+    "vue-tsc": "^3.4.1"
   },
   "build": {
     "appId": "com.agent-pets.app",

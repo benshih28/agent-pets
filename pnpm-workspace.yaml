@@ -1,12 +1,12 @@
 allowBuilds:
   electron: true
-  electron-winstaller: false
   esbuild: true
   koffi: true
   vue-demi: true
 overrides:
-  brace-expansion@^1.0.0: 1.1.18
-  brace-expansion@^2.0.0: 2.1.4
-  js-yaml@^4.0.0: 4.3.1
-  nanoid@^3.0.0: 3.3.18
-  source-map-js@^1.0.0: 1.2.2
+  app-builder-lib>@electron/asar: 4.3.4
+  app-builder-lib>@electron/universal: 3.0.6
+  app-builder-lib>minimatch: ^11.0.13
+  app-builder-lib>tar: ^8.1.8
+  node-gyp: ^13.2.0
+  electron-builder-squirrel-windows: '-'

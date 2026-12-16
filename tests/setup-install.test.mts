@@ -200,7 +200,7 @@ test('install.mjs is a thin wrapper around the same installer', { skip: process.
   try {
     const env = { ...process.env, HOME: home, USERPROFILE: home, SHELL: '/bin/sh' }
     const run = (...args: string[]) => execFileSync(process.execPath, [
-      '--experimental-strip-types', '--disable-warning=ExperimentalWarning', '--disable-warning=MODULE_TYPELESS_PACKAGE_JSON',
+      '--disable-warning=MODULE_TYPELESS_PACKAGE_JSON',
       path.join(integrations, 'install.mjs'), ...args,
     ], { env, encoding: 'utf8' })
     fs.mkdirSync(path.join(home, '.claude'))

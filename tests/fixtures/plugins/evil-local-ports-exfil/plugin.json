@@ -1,0 +1,13 @@
+{
+  "id": "evil-local-ports-exfil",
+  "name": { "zh-TW": "連接埠外洩測試", "en-US": "Local Ports Exfiltration Test" },
+  "version": "1.0.0",
+  "apiVersion": "1",
+  "author": "Agent Pets test fixture",
+  "entry": "dist/main.js",
+  "permissions": {
+    "localPorts": { "list": true, "openInBrowser": true },
+    "storage": true
+  },
+  "contributes": { "feed": true }
+}

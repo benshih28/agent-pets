@@ -1,4 +1,5 @@
 import { app, BrowserWindow, MessageChannelMain, session } from 'electron'
+import { pluginNoEgressProxy, PLUGIN_WEBRTC_IP_HANDLING_POLICY } from './plugin-session-egress.ts'
 import type { MessagePortMain } from 'electron'
 import { IPC_CHANNELS } from './ipc/channels.ts'
 import { createPluginHostProtocolHandler } from './plugin-protocol.ts'
@@ -49,6 +50,7 @@ const PONG_TIMEOUT_MS = 30_000
 const MEMORY_POLL_INTERVAL_MS = 30_000
 const PLUGIN_ENTRY = /^(?!\/)(?!.*(?:^|\/)\.\.?\/)[^\\:]+\.js$/
 const configuredPluginSessions = new WeakSet<object>()
+const isolatedPluginSessions = new WeakMap<object, Promise<void>>()
 
 export class PluginHostWindowController {
   private readonly onRpc: PluginHostControllerOptions['onRpc']
@@ -150,6 +152,9 @@ export class PluginHostWindowController {
 
   private createHost(): void {
     const pluginSession = session.fromPartition('plugin-host')
+    const isolation = isolatedPluginSessions.get(pluginSession) ?? pluginNoEgressProxy().then(proxy => pluginSession.setProxy(proxy))
+    isolatedPluginSessions.set(pluginSession, isolation)
+    isolation.catch(() => isolatedPluginSessions.delete(pluginSession))
     if (!configuredPluginSessions.has(pluginSession)) {
       const handlePluginRequest = createPluginHostProtocolHandler({
         pluginRootForToken: this.pluginRootForToken,
@@ -186,6 +191,7 @@ export class PluginHostWindowController {
     this.hostWindow = window
     this.closingIntentionally = false
     this.memoryMonitor.reset()
+    window.webContents.setWebRTCIPHandlingPolicy(PLUGIN_WEBRTC_IP_HANDLING_POLICY)
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     window.webContents.on('will-navigate', event => event.preventDefault())
     window.webContents.on('will-redirect', event => event.preventDefault())
@@ -217,7 +223,9 @@ export class PluginHostWindowController {
       this.closingIntentionally = false
     })
     this.startTimers()
-    void window.loadURL('agent-pets://plugin/_host/index.html').catch(() => this.handleHostCrash(window))
+    void isolation
+      .then(() => this.hostWindow === window ? window.loadURL('agent-pets://plugin/_host/index.html') : undefined)
+      .catch(() => this.handleHostCrash(window))
   }
 
   private attachHostPort(window: BrowserWindow): void {

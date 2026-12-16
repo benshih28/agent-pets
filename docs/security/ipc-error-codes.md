@@ -25,6 +25,10 @@ The Host API and IPC result codes are declared in `src/types/plugin.ts` and `src
 | `schedule_invalid` | The requested schedule is invalid. |
 | `agent_status_unavailable` | Agent status is not available to the plugin. |
 | `denied` | The user denied a requested grant. |
+| `port_inventory_unavailable` | The local port inventory is unavailable on this platform or its system tool failed or timed out. |
+| `entry_stale` | The port entry id expired, belongs to another plugin, or the process behind it changed. |
+| `not_openable` | The port entry cannot be opened in the browser. |
+| `process_protected` | The program behind the port entry is protected and cannot be ended. |
 
 ## IPC result error codes
 
@@ -49,6 +53,10 @@ The Host API and IPC result codes are declared in `src/types/plugin.ts` and `src
 | `schedule_invalid` | The requested schedule is invalid. |
 | `agent_status_unavailable` | Agent status is not available to the plugin. |
 | `denied` | The user denied a requested grant. |
+| `port_inventory_unavailable` | The local port inventory is unavailable on this platform or its system tool failed or timed out. |
+| `entry_stale` | The port entry id expired, belongs to another plugin, or the process behind it changed. |
+| `not_openable` | The port entry cannot be opened in the browser. |
+| `process_protected` | The program behind the port entry is protected and cannot be ended. |
 | `archive_too_large` | The plugin archive exceeded its limit. |
 | `invalid_archive` | The plugin archive was malformed or unsafe. |
 | `invalid_manifest` | The plugin manifest was invalid. |

@@ -3,7 +3,7 @@ import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { isPluginId, isUuidV4 } from '../src/types/id-patterns.ts'
 
-export const PLUGIN_CONTENT_SECURITY_POLICY = "default-src 'none'; script-src agent-pets://plugin; worker-src agent-pets://plugin; connect-src 'none'; img-src agent-pets://plugin; style-src agent-pets://plugin; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+export const PLUGIN_CONTENT_SECURITY_POLICY = "default-src 'none'; script-src agent-pets://plugin; worker-src data:; connect-src 'none'; img-src agent-pets://plugin; style-src agent-pets://plugin; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
 export const PLUGIN_WORKER_CONTENT_SECURITY_POLICY = "default-src 'none'; script-src agent-pets://plugin; worker-src 'none'; connect-src 'none'; img-src agent-pets://plugin; style-src agent-pets://plugin; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
 export const PLUGIN_PANEL_CONTENT_SECURITY_POLICY = "default-src 'none'; script-src agent-pets://plugin; connect-src 'none'; img-src agent-pets://plugin; style-src agent-pets://plugin; font-src agent-pets://plugin; media-src 'none'; worker-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
 export const PLUGIN_PROTOCOL_MAX_FILE_BYTES = 5 * 1024 * 1024
@@ -115,6 +115,7 @@ function pluginHostResponse(relativePath: string, bytes: Uint8Array, workerRespo
       'content-security-policy': workerResponse
         ? PLUGIN_WORKER_CONTENT_SECURITY_POLICY
         : PLUGIN_CONTENT_SECURITY_POLICY,
+      ...(workerResponse ? { 'access-control-allow-origin': '*' } : {}),
     },
   })
 }

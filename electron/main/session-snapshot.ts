@@ -36,7 +36,7 @@ export class SessionSnapshotStore {
 
   private readonly now: () => number
 
-  // 不用 parameter property：測試以 Node 的 strip-types 直接載入這個檔案。
+  // 不用 parameter property：測試以 Node 內建的型別剝除直接載入這個檔案。
   constructor(now: () => number = Date.now) {
     this.now = now
   }

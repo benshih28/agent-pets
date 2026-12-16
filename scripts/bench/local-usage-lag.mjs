@@ -12,7 +12,7 @@ const args = Object.fromEntries(process.argv.slice(2).map(arg => {
   return [key, value]
 }))
 const here = dirname(fileURLToPath(import.meta.url))
-const NODE_FLAGS = ['--experimental-strip-types', '--disable-warning=MODULE_TYPELESS_PACKAGE_JSON']
+const NODE_FLAGS = ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON']
 
 function fixtureHome(root, claudeFiles, codexFiles) {
   const now = Date.now()

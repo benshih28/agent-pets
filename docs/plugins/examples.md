@@ -8,6 +8,7 @@ These sources are references under the documentation tree; they are not packaged
 - [panel-demo](examples/panel-demo/): a settings-panel page that reads plugin storage and exchanges messages with its background Worker. Styled only with the `--ap-*` theme tokens, so it follows the user's panel theme and light/dark mode.
 - [pomodoro](examples/pomodoro/): a 25-minute focus reminder that uses only Agent status, schedule, feed, and badge APIs.
 - [break-reminder](examples/break-reminder/): the finished [tutorial](tutorial.md) plugin: schedule, notification, command, Tray item, settings form and panel page (colours, radii and fonts from `--ap-*`, spacing from the shared `tokens.css`).
+- [port-manager](examples/port-manager/): the `localPorts` reference. A panel lists listening ports with process name, pid and start time, warns about services bound to every interface, explains known system services, opens an owned loopback service after a click, and ends one after a click and a host confirmation dialog (`terminate`); the Worker polls at the 30-second minimum and posts one plain-text notification for each poll that finds new dev servers (the first poll is the silent baseline). A `localPorts` plugin cannot declare `network` or `links`, so the data never leaves the device.
 - [skin-pack](examples/skin-pack/): a skins-only plugin package with no `entry` or Worker.
 
 Start with the [quickstart](getting-started.md) and the [tutorial](tutorial.md), then read the [API reference](api-reference.md) and [Security](security.md).

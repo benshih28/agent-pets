@@ -1,95 +1,8 @@
 import type { PluginProtocolAssets } from './plugin-protocol.ts'
 import { PLUGIN_COMMAND_ID_PATTERN, PLUGIN_ID_PATTERN } from '../src/types/id-patterns.ts'
 
-export const pluginHostAssets: PluginProtocolAssets = {
-  'index.html': '<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src agent-pets://plugin; worker-src agent-pets://plugin; connect-src \'none\'; img-src agent-pets://plugin; style-src agent-pets://plugin; frame-src \'none\'; object-src \'none\'; base-uri \'none\'; form-action \'none\'"></head><body><script type="module" src="agent-pets://plugin/_host/host.js"></script></body></html>',
-  'host.js': String.raw`
-const workers = new Map()
-const terminateTimers = new Set()
-let portAccepted = false
-window.addEventListener('message', (event) => {
-  if (portAccepted || event.source !== window || event.origin !== window.location.origin
-    || event.data !== 'agent-pets-plugin-host-port' || !event.ports || !event.ports[0]) return
-  portAccepted = true
-  const port = event.ports[0]
-  port.start()
-  port.onmessage = ({ data }) => {
-      if (!data || typeof data !== 'object') return
-      if (data.type === 'start' && typeof data.pluginId === 'string' && typeof data.entry === 'string') {
-        const pluginId = data.pluginId
-        const token = data.token
-        if (!${PLUGIN_ID_PATTERN}.test(pluginId)
-          || typeof token !== 'string' || !/^[a-f0-9-]{36}$/.test(token) || workers.has(pluginId)) return
-        try {
-          const worker = new Worker('agent-pets://plugin/_host/worker-bootstrap.js', { type: 'module', name: pluginId })
-          workers.set(pluginId, worker)
-          worker.onmessage = ({ data: message }) => {
-            if (!message || typeof message !== 'object') return
-            if (message.type === 'rpc') port.postMessage({ type: 'rpc', pluginId, token, request: message.request })
-            else if (message.type === 'pong') port.postMessage({ type: 'pong', pluginId, at: message.at })
-            else if (message.type === 'ready') port.postMessage({ type: 'worker-ready', pluginId })
-            else if (message.type === 'activation-error') {
-              workers.delete(pluginId)
-              try { worker.terminate() } catch {}
-              port.postMessage({ type: 'worker-crash', pluginId })
-            }
-          }
-          worker.onerror = (event) => {
-            event.preventDefault()
-            workers.delete(pluginId)
-            try { worker.terminate() } catch {}
-            port.postMessage({ type: 'worker-crash', pluginId })
-          }
-          worker.onmessageerror = () => {
-            workers.delete(pluginId)
-            try { worker.terminate() } catch {}
-            port.postMessage({ type: 'worker-crash', pluginId })
-          }
-          worker.postMessage({
-            type: 'activate', pluginId, token, entry: data.entry,
-            scheduleEnabled: data.scheduleEnabled,
-            scheduleMinIntervalSec: data.scheduleMinIntervalSec,
-            agentStatusEnabled: data.agentStatusEnabled,
-          })
-          port.postMessage({ type: 'worker-started', pluginId })
-        } catch {
-          port.postMessage({ type: 'worker-crash', pluginId })
-        }
-      } else if (data.type === 'ping' && Number.isSafeInteger(data.at)) {
-        for (const worker of workers.values()) worker.postMessage({ type: 'ping', at: data.at })
-      } else if (data.type === 'terminate' && typeof data.pluginId === 'string') {
-        const worker = workers.get(data.pluginId)
-        if (worker) {
-          workers.delete(data.pluginId)
-          worker.terminate()
-        }
-      } else if (data.type === 'stop' && typeof data.pluginId === 'string') {
-        const worker = workers.get(data.pluginId)
-        if (worker) {
-          workers.delete(data.pluginId)
-          worker.postMessage({ type: 'deactivate' })
-          const terminateTimer = setTimeout(() => { terminateTimers.delete(terminateTimer); worker.terminate() }, 100)
-          terminateTimers.add(terminateTimer)
-        }
-      } else if (data.type === 'rpc-result' && typeof data.pluginId === 'string') {
-        workers.get(data.pluginId)?.postMessage({ type: 'rpc-result', result: data.result })
-      } else if (data.type === 'invoke-command' && typeof data.pluginId === 'string' && workers.has(data.pluginId)
-        && typeof data.commandId === 'string' && ${PLUGIN_COMMAND_ID_PATTERN}.test(data.commandId)) {
-        workers.get(data.pluginId)?.postMessage({ type: 'command-invoke', commandId: data.commandId })
-      } else if (data.type === 'ui-message' && typeof data.pluginId === 'string' && workers.has(data.pluginId)) {
-        workers.get(data.pluginId)?.postMessage({ type: 'ui-message', value: data.value })
-      } else if (data.type === 'settings-changed' && typeof data.pluginId === 'string'
-        && data.value && typeof data.value === 'object' && !Array.isArray(data.value)) {
-        workers.get(data.pluginId)?.postMessage({ type: 'settings-changed', value: data.value })
-      } else if (data.type === 'status-changed' && typeof data.pluginId === 'string' && Array.isArray(data.value)) {
-        workers.get(data.pluginId)?.postMessage({ type: 'status-changed', value: data.value })
-      } else if (data.type === 'theme-changed' && data.value && typeof data.value === 'object' && !Array.isArray(data.value)) {
-        for (const worker of workers.values()) worker.postMessage({ type: 'theme-changed', value: data.value })
-      }
-  }
-})
-`,
-  'worker-bootstrap.js': String.raw`
+// 每個 Worker 由 data: URL 建立，origin 是各自獨立的 opaque origin；origin 鍵控的儲存（locks、OPFS、storage、cookieStore）因此全部拒絕或各自獨立。
+const workerBootstrap = String.raw`
 const scope = self
 const postToHost = scope.postMessage.bind(scope)
 let pluginId = null
@@ -185,6 +98,7 @@ const api = Object.freeze({
       return () => statusListeners.delete(callback)
     },
   }),
+  ports: Object.freeze({ list: () => rpc('ports.list', []) }),
   agent: Object.freeze({ emit: (event) => rpc('agent.emit', [event]) }),
   net: Object.freeze({
     fetch: (url, options) => rpc('net.fetch', options === undefined ? [url] : [url, options]),
@@ -278,7 +192,7 @@ scope.onmessage = async ({ data }) => {
     scheduleEnabled = data.scheduleEnabled === true
     agentStatusEnabled = data.agentStatusEnabled === true
     try {
-      if (!removeCrossPluginApis()) throw new TypeError('Plugin isolation could not be established')
+      if (scope.origin !== 'null' || !removeCrossPluginApis()) throw new TypeError('Plugin isolation could not be established')
       pluginModule = await import('agent-pets://plugin/' + pluginToken + '/' + entry)
       if (!pluginModule.default || typeof pluginModule.default.activate !== 'function') throw new TypeError('invalid plugin entry')
       await pluginModule.default.activate(api)
@@ -328,5 +242,96 @@ scope.onmessage = async ({ data }) => {
     scope.close()
   }
 }
+`
+
+export const pluginHostAssets: PluginProtocolAssets = {
+  'index.html': '<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src agent-pets://plugin; worker-src data:; connect-src \'none\'; img-src agent-pets://plugin; style-src agent-pets://plugin; frame-src \'none\'; object-src \'none\'; base-uri \'none\'; form-action \'none\'"></head><body><script type="module" src="agent-pets://plugin/_host/host.js"></script></body></html>',
+  'host.js': String.raw`
+const workerSource = ${JSON.stringify(workerBootstrap)}
+const workers = new Map()
+const terminateTimers = new Set()
+let portAccepted = false
+window.addEventListener('message', (event) => {
+  if (portAccepted || event.source !== window || event.origin !== window.location.origin
+    || event.data !== 'agent-pets-plugin-host-port' || !event.ports || !event.ports[0]) return
+  portAccepted = true
+  const port = event.ports[0]
+  port.start()
+  port.onmessage = ({ data }) => {
+      if (!data || typeof data !== 'object') return
+      if (data.type === 'start' && typeof data.pluginId === 'string' && typeof data.entry === 'string') {
+        const pluginId = data.pluginId
+        const token = data.token
+        if (!${PLUGIN_ID_PATTERN}.test(pluginId)
+          || typeof token !== 'string' || !/^[a-f0-9-]{36}$/.test(token) || workers.has(pluginId)) return
+        try {
+          const worker = new Worker('data:text/javascript;charset=utf-8,' + encodeURIComponent(workerSource), { type: 'module', name: pluginId })
+          workers.set(pluginId, worker)
+          worker.onmessage = ({ data: message }) => {
+            if (!message || typeof message !== 'object') return
+            if (message.type === 'rpc') port.postMessage({ type: 'rpc', pluginId, token, request: message.request })
+            else if (message.type === 'pong') port.postMessage({ type: 'pong', pluginId, at: message.at })
+            else if (message.type === 'ready') port.postMessage({ type: 'worker-ready', pluginId })
+            else if (message.type === 'activation-error') {
+              workers.delete(pluginId)
+              try { worker.terminate() } catch {}
+              port.postMessage({ type: 'worker-crash', pluginId })
+            }
+          }
+          worker.onerror = (event) => {
+            event.preventDefault()
+            workers.delete(pluginId)
+            try { worker.terminate() } catch {}
+            port.postMessage({ type: 'worker-crash', pluginId })
+          }
+          worker.onmessageerror = () => {
+            workers.delete(pluginId)
+            try { worker.terminate() } catch {}
+            port.postMessage({ type: 'worker-crash', pluginId })
+          }
+          worker.postMessage({
+            type: 'activate', pluginId, token, entry: data.entry,
+            scheduleEnabled: data.scheduleEnabled,
+            scheduleMinIntervalSec: data.scheduleMinIntervalSec,
+            agentStatusEnabled: data.agentStatusEnabled,
+          })
+          port.postMessage({ type: 'worker-started', pluginId })
+        } catch {
+          port.postMessage({ type: 'worker-crash', pluginId })
+        }
+      } else if (data.type === 'ping' && Number.isSafeInteger(data.at)) {
+        for (const worker of workers.values()) worker.postMessage({ type: 'ping', at: data.at })
+      } else if (data.type === 'terminate' && typeof data.pluginId === 'string') {
+        const worker = workers.get(data.pluginId)
+        if (worker) {
+          workers.delete(data.pluginId)
+          worker.terminate()
+        }
+      } else if (data.type === 'stop' && typeof data.pluginId === 'string') {
+        const worker = workers.get(data.pluginId)
+        if (worker) {
+          workers.delete(data.pluginId)
+          worker.postMessage({ type: 'deactivate' })
+          const terminateTimer = setTimeout(() => { terminateTimers.delete(terminateTimer); worker.terminate() }, 100)
+          terminateTimers.add(terminateTimer)
+        }
+      } else if (data.type === 'rpc-result' && typeof data.pluginId === 'string') {
+        workers.get(data.pluginId)?.postMessage({ type: 'rpc-result', result: data.result })
+      } else if (data.type === 'invoke-command' && typeof data.pluginId === 'string' && workers.has(data.pluginId)
+        && typeof data.commandId === 'string' && ${PLUGIN_COMMAND_ID_PATTERN}.test(data.commandId)) {
+        workers.get(data.pluginId)?.postMessage({ type: 'command-invoke', commandId: data.commandId })
+      } else if (data.type === 'ui-message' && typeof data.pluginId === 'string' && workers.has(data.pluginId)) {
+        workers.get(data.pluginId)?.postMessage({ type: 'ui-message', value: data.value })
+      } else if (data.type === 'settings-changed' && typeof data.pluginId === 'string'
+        && data.value && typeof data.value === 'object' && !Array.isArray(data.value)) {
+        workers.get(data.pluginId)?.postMessage({ type: 'settings-changed', value: data.value })
+      } else if (data.type === 'status-changed' && typeof data.pluginId === 'string' && Array.isArray(data.value)) {
+        workers.get(data.pluginId)?.postMessage({ type: 'status-changed', value: data.value })
+      } else if (data.type === 'theme-changed' && data.value && typeof data.value === 'object' && !Array.isArray(data.value)) {
+        for (const worker of workers.values()) worker.postMessage({ type: 'theme-changed', value: data.value })
+      }
+  }
+})
 `,
+  'worker-bootstrap.js': workerBootstrap,
 }

@@ -4,6 +4,7 @@ export type PluginErrorCode =
   | 'host_not_allowed' | 'disabled' | 'queue_full' | 'duplicate' | 'not_found'
   | 'too_many_enabled' | 'host_unavailable' | 'too_many_redirects' | 'secret_unavailable'
   | 'secret_not_found' | 'settings_invalid' | 'schedule_invalid' | 'agent_status_unavailable' | 'denied'
+  | 'port_inventory_unavailable' | 'entry_stale' | 'not_openable' | 'process_protected'
 
 export interface PluginCodedError extends Error {
   code: PluginErrorCode
@@ -282,6 +283,36 @@ export interface PluginThemeApi {
   onDidChange(callback: (theme: PluginThemeSnapshot) => void): () => void
 }
 
+/** One TCP listening socket. Render `processName` with textContent: any program can choose its own name. */
+export interface LocalPortEntry {
+  /** Opaque token for `ports.openInBrowser` and `ports.terminate`. Valid for 30 seconds from the `ports.list` call and only for the plugin that received it. */
+  id: string
+  /** 1–65535. */
+  port: number
+  /** `loopback` is 127.0.0.0/8 or ::1, `all` is every interface, `other` is a specific address. The address itself is never given. */
+  bind: 'loopback' | 'all' | 'other'
+  /** Sanitized executable name, at most 64 characters. Never a path or command line. `null` for other users' processes. */
+  processName: string | null
+  /** `null` for other users' processes. */
+  pid: number | null
+  ownedByCurrentUser: boolean
+  /** Set when the port is forwarded by WSL or a container runtime. */
+  via: 'wsl' | 'container' | null
+  /** Process start time in epoch milliseconds. `null` for other users' processes or when the system does not report it. */
+  startedAt: number | null
+  /** Host-maintained id of a known system service, for example `airplay-receiver`. */
+  knownService: string | null
+}
+
+export interface LocalPortSnapshot {
+  entries: LocalPortEntry[]
+  /** True when more than 512 listeners exist and the list was cut. */
+  truncated: boolean
+  capturedAt: number
+  /** `experimental` on Linux. */
+  platformSupport: 'stable' | 'experimental'
+}
+
 export interface AgentPetsPluginApi {
   agent: {
     /**
@@ -342,6 +373,15 @@ export interface AgentPetsPluginApi {
      * Example: `await api.net.requestHost('api.example.com', 'Read issue updates')`
      */
     requestHost(host: string, reason: string): Promise<{ granted: true; host: string }>
+  }
+  ports: {
+    /**
+     * List local TCP listening ports. Requires permissions.localPorts, which cannot be combined with network or links.
+     * At most 12 calls per minute per plugin.
+     * Rejects: not_permitted, rate_limited, port_inventory_unavailable, disabled, invalid_request.
+     * Example: `const { entries } = await api.ports.list()`
+     */
+    list(): Promise<LocalPortSnapshot>
   }
   secrets: {
     /**
@@ -456,6 +496,25 @@ export interface AgentPetsPluginPanelApi {
      * Rejects: invalid_request, host_not_allowed, denied, rate_limited, host_unavailable, disabled, not_permitted.
      */
     openExternal(url: string): Promise<{ opened: true }>
+  }
+  ports: {
+    /** Same as the Worker API. */
+    list(): Promise<LocalPortSnapshot>
+    /**
+     * Open `http://127.0.0.1:<port>/` (or `http://[::1]:<port>/`) of one of the user's own loopback or all-interface services.
+     * Requires permissions.localPorts.openInBrowser and a current trusted click or keyboard activation; the address is built by the host.
+     * At most 5 calls per minute per plugin.
+     * Rejects: denied, not_permitted, invalid_request, entry_stale, not_openable, rate_limited, port_inventory_unavailable, host_unavailable, disabled.
+     */
+    openInBrowser(id: string): Promise<{ opened: true }>
+    /**
+     * Ask to end the program that holds a port. Requires permissions.localPorts.terminate and a current trusted click or keyboard activation.
+     * The host shows its own confirmation dialog every time (default button: Cancel) and asks a second time before force-ending a program that did not exit within 3 seconds.
+     * Results: `terminated`; `still_listening` (the program ended or survived but something still listens on the port, for example a cluster worker); `cancelled` (the user said no); `gone` (the program was already gone).
+     * At most 10 calls per minute per plugin and one open dialog at a time (a second call rejects with rate_limited). After three consecutive cancels every call rejects with denied for 10 minutes without a dialog.
+     * Rejects: denied, not_permitted, invalid_request, entry_stale, process_protected, rate_limited, port_inventory_unavailable, host_unavailable, disabled.
+     */
+    terminate(id: string): Promise<{ result: 'terminated' | 'still_listening' | 'cancelled' | 'gone' }>
   }
   ui: {
     postMessage(data: PluginJsonValue): Promise<{ delivered: boolean }>

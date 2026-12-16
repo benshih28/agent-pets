@@ -32,7 +32,7 @@ const CONTRIBUTION_PERMISSION_UNITS: ContributionUnitTable = Object.freeze({
 const CONTRIBUTION_IDS = Object.keys(CONTRIBUTION_PERMISSION_UNITS) as PluginContributionId[]
 
 const PERMISSION_DISPLAY_ORDER: ReadonlyMap<string, number> = new Map(
-  ['network', 'links', 'storage', 'agentStatus', 'schedule', 'secrets'].map((key, index) => [key, index]),
+  ['network', 'links', 'storage', 'agentStatus', 'schedule', 'secrets', 'localPorts'].map((key, index) => [key, index]),
 )
 
 function hasHosts(value: unknown): value is { hosts: readonly string[]; userGranted?: boolean } {
@@ -49,6 +49,14 @@ function permissionKeyUnits(key: string, value: unknown): string[] {
   }
   if (key === 'secrets' && Array.isArray(value)) return value.map(secret => `secrets:${secret}`)
   if (key === 'schedule' && value) return ['schedule']
+  if (key === 'localPorts' && typeof value === 'object' && value !== null && !Array.isArray(value)) {
+    const grants = value as { list?: unknown; openInBrowser?: unknown; terminate?: unknown }
+    return [
+      ...grants.list === true ? ['localPorts:list'] : [],
+      ...grants.openInBrowser === true ? ['localPorts:openInBrowser'] : [],
+      ...grants.terminate === true ? ['localPorts:terminate'] : [],
+    ]
+  }
   return value === true ? [key] : []
 }
 

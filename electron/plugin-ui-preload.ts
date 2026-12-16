@@ -1,6 +1,8 @@
 import { IPC_CHANNELS } from './ipc/channels'
 import { contextBridge, ipcRenderer } from 'electron'
 import { createPluginPanelPublicApi } from './plugin-panel-view-bridge.ts'
+import { installPluginPanelApi } from './plugin-panel-api-main-world.ts'
+import { PLUGIN_ERROR_CODES } from '../src/types/plugin.ts'
 import { PluginUserActivationGuard } from './plugin-user-activation.ts'
 import { constructRootThemeSheet, createPluginThemeApplier, type PluginThemeDocument } from './plugin-theme-apply.ts'
 
@@ -48,4 +50,5 @@ const api = createPluginPanelPublicApi({
   },
 })
 
-contextBridge.exposeInMainWorld('agentPetsPlugin', api)
+// contextBridge 複製 Error 時只保留 message 與 stack，所以在 main world 重建帶 code 的 Error。
+contextBridge.executeInMainWorld({ func: installPluginPanelApi, args: [api, PLUGIN_ERROR_CODES] })

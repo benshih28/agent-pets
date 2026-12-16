@@ -37,11 +37,12 @@ const title = computed(() => {
     default: return t('plugins.sheetInstallTitle', { name })
   }
 })
-const reasonKeys: Record<InstallAcknowledgementReason, 'plugins.ackReasonKeyChanged' | 'plugins.ackReasonRemoved' | 'plugins.ackReasonNetwork' | 'plugins.ackReasonSecrets'> = {
+const reasonKeys: Record<InstallAcknowledgementReason, 'plugins.ackReasonKeyChanged' | 'plugins.ackReasonRemoved' | 'plugins.ackReasonNetwork' | 'plugins.ackReasonSecrets' | 'plugins.ackReasonTerminate'> = {
   'signature-key-changed': 'plugins.ackReasonKeyChanged',
   'signature-removed': 'plugins.ackReasonRemoved',
   'added-network': 'plugins.ackReasonNetwork',
   'added-secrets': 'plugins.ackReasonSecrets',
+  'added-terminate': 'plugins.ackReasonTerminate',
 }
 const groupKeys = { network: 'plugins.groupNetwork', data: 'plugins.groupData', display: 'plugins.groupDisplay' } as const
 const riskKeys = { high: 'plugins.riskHigh', medium: 'plugins.riskMedium', low: 'plugins.riskLow' } as const

@@ -9,6 +9,7 @@ import type { PluginNetLimits, PluginNetworkClient } from './plugin-net.ts'
 import { clonePluginThemeSnapshot, type PluginThemeSnapshot } from '../src/types/plugin-theme.ts'
 import { isPluginId } from '../src/types/id-patterns.ts'
 import { isRecord } from './value-guards.ts'
+import { pluginStorageDirectoryName } from './plugin-storage-directory.ts'
 
 export const PLUGIN_RPC_MAX_BYTES = 256 * 1024
 export const PLUGIN_RPC_ID_MAX_LENGTH = 64
@@ -60,6 +61,7 @@ export interface PluginBrokerOptions {
   onAgentEmit?: (pluginId: string, event: unknown) => unknown | { ok: false; error: PluginErrorCode }
   onBadgeSet?: (pluginId: string, badge: unknown) => unknown | { ok: false; error: PluginErrorCode }
   onThemeGet?: () => PluginThemeSnapshot | null
+  onPortsList?: (pluginId: string) => Promise<unknown> | unknown
 }
 
 type RpcResponse = { id: string; ok: true; value: unknown } | { id: string; ok: false; error: PluginErrorCode }
@@ -68,6 +70,7 @@ interface PluginStorageState {
   values: Record<string, unknown>
   loaded: boolean
   available: boolean
+  directory: string
   maxBytes: number
   // 之後每次寫入只增減變動的那一筆：storage 可到 50 MiB，每次重新序列化整份會卡住主程序。
   size: { bytes: number; entries: number } | null
@@ -157,6 +160,7 @@ export class PluginBroker {
   private readonly onAgentStatusGet: PluginBrokerOptions['onAgentStatusGet']
   private readonly onAgentEmit: PluginBrokerOptions['onAgentEmit']
   private readonly onBadgeSet: PluginBrokerOptions['onBadgeSet']
+  private readonly onPortsList: PluginBrokerOptions['onPortsList']
   private readonly onThemeGet: PluginBrokerOptions['onThemeGet']
   private readonly now: () => number
   private readonly onLog: PluginBrokerOptions['onLog']
@@ -179,6 +183,7 @@ export class PluginBroker {
     this.onAgentEmit = options.onAgentEmit
     this.onBadgeSet = options.onBadgeSet
     this.onThemeGet = options.onThemeGet
+    this.onPortsList = options.onPortsList
     this.now = options.now ?? Date.now
     this.onLog = options.onLog
   }
@@ -266,10 +271,10 @@ export class PluginBroker {
       }
     } catch {}
     if (!safeLimit(maxBytes)) return false
-    const storageRoot = path.join(this.pluginsDirectory, pluginId, 'data')
+    const storageRoot = path.join(this.pluginsDirectory, pluginId, state.directory)
     const filePath = path.join(storageRoot, 'storage.json')
     try {
-      this.ensureStorageDirectory(pluginId)
+      this.assertStorageDirectories(pluginId, true, state.directory)
       if (fs.existsSync(filePath)) {
         const stat = fs.lstatSync(filePath)
         if (!stat.isFile() || stat.isSymbolicLink()) return false
@@ -352,6 +357,11 @@ export class PluginBroker {
       if (!this.onRequestHost) return { ok: false, error: 'disabled' }
       return this.onRequestHost(pluginId, args[0], args[1])
     },
+    'ports.list': (pluginId, context, args) => {
+      if (!context.manifest.permissions.localPorts) return { ok: false, error: 'not_permitted' }
+      if (args.length !== 0) return { ok: false, error: 'invalid_request' }
+      return this.onPortsList?.(pluginId) ?? { ok: false, error: 'disabled' }
+    },
     'secrets.get': (pluginId, context, args) => {
       const declared = context.manifest.permissions.secrets ?? []
       if (args.length !== 1 || typeof args[0] !== 'string') return { ok: false, error: 'invalid_request' }
@@ -384,7 +394,7 @@ export class PluginBroker {
     if (!safeLimit(context.storageBytesPerPlugin)) return { ok: false, error: 'disabled' }
     const key = args[0]
     if (!safeStorageKey(key)) return { ok: false, error: 'invalid_request' }
-    const state = this.loadStorage(pluginId, context.storageBytesPerPlugin)
+    const state = this.loadStorage(pluginId, context.storageBytesPerPlugin, pluginStorageDirectoryName(context.manifest))
     if (!state.available) return { ok: false, error: 'disabled' }
     if (method === 'storage.get') return { found: Object.hasOwn(state.values, key), value: state.values[key] ?? null }
     // 增減一筆時，總長只差該筆本身與一個逗號。
@@ -424,14 +434,15 @@ export class PluginBroker {
     return { logged: true }
   }
 
-  private loadStorage(pluginId: string, maxBytes: number): PluginStorageState {
+  private loadStorage(pluginId: string, maxBytes: number, directory: string): PluginStorageState {
     const existing = this.storage.get(pluginId)
-    if (existing?.loaded) return existing
-    const filePath = path.join(this.pluginsDirectory, pluginId, 'data', 'storage.json')
+    if (existing?.loaded && existing.directory === directory) return existing
+    if (existing?.loaded) this.flushStorage(pluginId)
+    const filePath = path.join(this.pluginsDirectory, pluginId, directory, 'storage.json')
     let values: Record<string, unknown> = Object.create(null) as Record<string, unknown>
     let available = true
     try {
-      this.assertStorageDirectories(pluginId, false)
+      this.assertStorageDirectories(pluginId, false, directory)
       const stat = fs.lstatSync(filePath)
       if (!stat.isFile() || stat.isSymbolicLink() || stat.size > maxBytes) throw new TypeError('unsafe plugin storage')
       const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0
@@ -448,19 +459,15 @@ export class PluginBroker {
     } catch (error) {
       if (!isFsError(error, 'ENOENT')) available = false
     }
-    const state: PluginStorageState = { values, loaded: true, available, maxBytes, size: null }
+    const state: PluginStorageState = { values, loaded: true, available, directory, maxBytes, size: null }
     this.storage.set(pluginId, state)
     if (!available) this.recordDiagnostic(pluginId, 'disabled', 'storage.read')
     return state
   }
 
-  private ensureStorageDirectory(pluginId: string): void {
-    this.assertStorageDirectories(pluginId, true)
-  }
-
-  private assertStorageDirectories(pluginId: string, createDataDirectory: boolean): void {
+  private assertStorageDirectories(pluginId: string, createDataDirectory: boolean, directory: string): void {
     const pluginDirectory = path.join(this.pluginsDirectory, pluginId)
-    const dataDirectory = path.join(pluginDirectory, 'data')
+    const dataDirectory = path.join(pluginDirectory, directory)
     for (const directory of [this.pluginsDirectory, pluginDirectory]) {
       const stat = fs.lstatSync(directory)
       if (!stat.isDirectory() || stat.isSymbolicLink()

@@ -114,6 +114,43 @@
         },
         "agentStatus": {
           "type": "boolean"
+        },
+        "localPorts": {
+          "description": "Lists local TCP listening ports. Cannot be combined with network or links, so the data cannot leave the device.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "list"
+          ],
+          "properties": {
+            "list": {
+              "const": true
+            },
+            "openInBrowser": {
+              "type": "boolean"
+            },
+            "terminate": {
+              "type": "boolean"
+            }
+          }
+        }
+      },
+      "dependentSchemas": {
+        "localPorts": {
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "network"
+                ]
+              },
+              {
+                "required": [
+                  "links"
+                ]
+              }
+            ]
+          }
         }
       }
     },

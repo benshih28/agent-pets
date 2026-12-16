@@ -7,6 +7,16 @@ import { HistoryStore } from '../../electron/history.ts'
 
 const EVENTS = 500
 const DURATION_MS = 10_000
+const IDLE_SAMPLES = 125
+// 空閒迴圈的 mean 就是這個平台計時器的下限（macOS 約等於解析度 5ms，Windows 約為 15.6ms 的系統 tick）；門檻比較的是超出下限的部分。
+async function measureIdleFloorMean() {
+  const idle = monitorEventLoopDelay({ resolution: 5 })
+  idle.enable()
+  for (let index = 0; index < IDLE_SAMPLES; index += 1) await new Promise(resolve => setTimeout(resolve, DURATION_MS / EVENTS))
+  idle.disable()
+  return idle.mean / 1e6
+}
+const idleFloorMean = await measureIdleFloorMean()
 const dir = mkdtempSync(join(tmpdir(), 'ap-lag-'))
 const store = new HistoryStore(join(dir, 'history.sqlite'))
 const histogram = monitorEventLoopDelay({ resolution: 5 })
@@ -28,8 +38,13 @@ histogram.disable()
 store.close()
 rmSync(dir, { recursive: true, force: true })
 const ms = value => (value / 1e6).toFixed(2)
-const measured = { mean: ms(histogram.mean), p99: ms(histogram.percentile(99)), max: ms(histogram.max) }
-console.log(JSON.stringify({ events: EVENTS, eventLoopDelayMs: measured }, null, 2))
+const measured = {
+  mean: ms(histogram.mean),
+  meanOverIdleFloor: ms(histogram.mean - idleFloorMean * 1e6),
+  p99: ms(histogram.percentile(99)),
+  max: ms(histogram.max),
+}
+console.log(JSON.stringify({ events: EVENTS, platform: process.platform, idleFloorMeanMs: idleFloorMean.toFixed(2), eventLoopDelayMs: measured }, null, 2))
 
 if (process.argv.includes('--check')) {
   const baselinePath = join(dirname(fileURLToPath(import.meta.url)), 'event-loop-lag.baseline.json')

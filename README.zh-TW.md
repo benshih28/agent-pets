@@ -199,7 +199,7 @@ Hook 會附上每次安裝專屬的 `X-Agent-Pets-Token` 標頭（讀自 `~/.des
 
 ## 開發
 
-需要 Node.js 22.12+ 與 pnpm 12（由 `packageManager` 鎖定）。
+需要 Node.js 24.15+ 與 pnpm 12（由 `packageManager` 鎖定）。
 
 ```bash
 git clone https://github.com/Ponpon55837/agent-pets.git

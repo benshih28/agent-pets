@@ -1,4 +1,5 @@
 import { createPluginPanelProtocolHandler, type PluginProtocolRequestLike } from './plugin-protocol.ts'
+import { pluginNoEgressProxy, PLUGIN_WEBRTC_IP_HANDLING_POLICY, type PluginNoEgressProxy } from './plugin-session-egress.ts'
 import { PLUGIN_PANEL_API_METHODS } from './plugin-panel-view-bridge.ts'
 import type { PluginPanelViewClosedEvent, PluginPanelViewCloseReason } from '../src/types/plugin.ts'
 import { isIpcErrorCode, PLUGIN_PANEL_IPC_ERROR_CODES } from '../src/types/ipc.ts'
@@ -8,16 +9,24 @@ import type { PluginThemeSnapshot } from '../src/types/plugin-theme.ts'
 import { layoutPluginPanelView, type PluginPanelInsets, type PluginPanelSize } from './plugin-panel-window.ts'
 import { isPluginId, isUuidV4 } from '../src/types/id-patterns.ts'
 import { isRecord } from './value-guards.ts'
+import { PLUGIN_STORAGE_DIRECTORY_NAMES } from './plugin-storage-directory.ts'
 
 export const PLUGIN_PANEL_PARTITION_PREFIX = 'plugin-ui-'
 export const PLUGIN_PANEL_MESSAGE_MAX_BYTES = PLUGIN_UI_MESSAGE_MAX_BYTES
 
 const PANEL_ENTRY_METHODS: ReadonlySet<string> = new Set(PLUGIN_PANEL_API_METHODS)
 const PANEL_ERROR_CODES: ReadonlySet<string> = new Set(PLUGIN_PANEL_IPC_ERROR_CODES)
+// 面板頁呼叫的參數個數是固定的；沒列在這裡的方法不檢查個數。
+const PANEL_ARG_COUNTS: Readonly<Record<string, number>> = {
+  'ui.postMessage': 1, 'links.openExternal': 2, 'ports.openInBrowser': 2, 'ports.terminate': 2, 'ports.list': 0,
+}
 
 export interface PluginPanelViewDescriptor {
   pluginId: string
   entry: string
+  /** `pluginStorageDirectoryName(manifest)`：面板分割區與儲存目錄同一個鍵，能列出連接埠的版本與能連網的版本不共用瀏覽器儲存。 */
+  storageDirectory: string
+  revision: string
   openToken: number
   bounds: { x: number; y: number; width: number; height: number }
 }
@@ -49,10 +58,12 @@ export interface PluginPanelViewSession {
   }
   setPermissionRequestHandler: (handler: (contents: unknown, permission: string, callback: (allowed: boolean) => void) => void) => void
   setPermissionCheckHandler: (handler: (...args: unknown[]) => boolean) => void
+  setProxy: (config: PluginNoEgressProxy) => Promise<void>
   on: (event: 'will-download', listener: (event: PluginPanelViewCancelableEvent) => void) => void
 }
 
 export interface PluginPanelViewWebContents {
+  setWebRTCIPHandlingPolicy: (policy: typeof PLUGIN_WEBRTC_IP_HANDLING_POLICY) => void
   setWindowOpenHandler: (handler: () => { action: 'deny' }) => void
   on: (event: string, listener: (event?: PluginPanelViewCancelableEvent) => void) => void
   loadURL: (url: string) => Promise<void>
@@ -94,6 +105,7 @@ export interface PluginPanelViewControllerOptions {
 
 interface ActivePanelView {
   pluginId: string
+  revision: string
   token: string
   parent: PluginPanelViewParent
   view: PluginPanelNativeView
@@ -149,15 +161,25 @@ function errorResult(error: string): { ok: false; error: string } {
   return { ok: false, error: isIpcErrorCode(error) && PANEL_ERROR_CODES.has(error) ? error : 'invalid_request' }
 }
 
+export function pluginPanelPartition(pluginId: string, storageDirectory: string): string {
+  return `${PLUGIN_PANEL_PARTITION_PREFIX}${pluginId}/${storageDirectory}`
+}
+
+function isPluginStorageDirectory(value: unknown): value is string {
+  return typeof value === 'string' && PLUGIN_STORAGE_DIRECTORY_NAMES.includes(value)
+}
+
 export function isPluginPanelResourceAllowed(url: string, token: string | null, method = 'GET'): boolean {
   return method === 'GET' && safePanelUrl(url, token)
 }
 
 export class PluginPanelViewController {
   private readonly options: PluginPanelViewControllerOptions
-  private readonly configuredPartitions = new Set<string>()
+  private readonly sessionSetups = new Map<string, Promise<void>>()
+  private readonly registered = new Set<string>()
   private readonly activeTokens = new Map<string, string>()
   private active: ActivePanelView | null = null
+  private generation = 0
   private lastOpenToken = 0
   private requestSequence = 0
 
@@ -167,7 +189,8 @@ export class PluginPanelViewController {
 
   async open(descriptor: PluginPanelViewDescriptor): Promise<{ ok: true; value: { opened: true; openToken: number } } | { ok: false; error: string }> {
     if (!isRecord(descriptor) || !isPluginId(descriptor.pluginId)
-      || !isPanelEntry(descriptor.entry) || !Number.isSafeInteger(descriptor.openToken)
+      || !isPanelEntry(descriptor.entry) || !isPluginStorageDirectory(descriptor.storageDirectory)
+      || typeof descriptor.revision !== 'string' || !Number.isSafeInteger(descriptor.openToken)
       || (descriptor.openToken as number) <= this.lastOpenToken || !isValidBounds(descriptor.bounds)) return errorResult('invalid_request')
     const parent = this.options.getParentWindow()
     if (!parent || parent.isDestroyed()) return errorResult('disabled')
@@ -175,8 +198,17 @@ export class PluginPanelViewController {
     const openToken = descriptor.openToken as number
     this.lastOpenToken = openToken
     this.close('replaced')
+    const generation = this.generation
 
     const pluginId = descriptor.pluginId
+    const partition = pluginPanelPartition(pluginId, descriptor.storageDirectory)
+    try {
+      await this.sessionSetup(partition, pluginId)
+    } catch {
+      return errorResult('disabled')
+    }
+    if (generation !== this.generation) return errorResult('disabled')
+
     let token: string
     try { token = this.options.createToken(pluginId) } catch { return errorResult('disabled') }
     if (!isUuidV4(token)) {
@@ -184,11 +216,8 @@ export class PluginPanelViewController {
       return errorResult('disabled')
     }
 
-    const partition = `${PLUGIN_PANEL_PARTITION_PREFIX}${pluginId}`
     let view: PluginPanelNativeView | null = null
     try {
-      const pluginSession = this.options.createSession(partition)
-      this.configureSession(pluginId, pluginSession)
       this.activeTokens.set(pluginId, token)
       view = this.options.createView({
         webPreferences: {
@@ -203,7 +232,7 @@ export class PluginPanelViewController {
         },
       })
       const active: ActivePanelView = {
-        pluginId, token, parent, view, openToken, attached: false, acknowledged: false, ackTimeout: null, insets: null,
+        pluginId, revision: descriptor.revision, token, parent, view, openToken, attached: false, acknowledged: false, ackTimeout: null, insets: null,
       }
       this.active = active
       view.setBounds(descriptor.bounds)
@@ -234,6 +263,7 @@ export class PluginPanelViewController {
   }
 
   close(reason: PluginPanelViewCloseReason = 'closed', openToken?: number): void {
+    if (openToken === undefined || openToken === this.lastOpenToken) this.generation += 1
     const active = this.active
     if (!active || (openToken !== undefined && active.openToken !== openToken)) return
     this.active = null
@@ -315,8 +345,8 @@ export class PluginPanelViewController {
     this.close('renderer_unavailable')
   }
 
-  closeIfNotAllowed(isAllowed: (pluginId: string) => boolean): void {
-    if (this.active && !isAllowed(this.active.pluginId)) this.close('disabled')
+  closeIfNotAllowed(isAllowed: (pluginId: string, revision: string) => boolean): void {
+    if (this.active && !isAllowed(this.active.pluginId, this.active.revision)) this.close('disabled')
   }
 
   closeForPlugin(pluginId: string): void {
@@ -362,8 +392,8 @@ export class PluginPanelViewController {
     if (!active || active.view.webContents !== sender || active.view.webContents.isDestroyed()) return errorResult('not_permitted')
     if (typeof method !== 'string' || !PANEL_ENTRY_METHODS.has(method)
       || !Array.isArray(args) || args.length > 32 || !isJsonValue(args)) return errorResult('not_permitted')
-    if (method === 'ui.postMessage' && args.length !== 1) return errorResult('invalid_request')
-    if (method === 'links.openExternal' && args.length !== 2) return errorResult('invalid_request')
+    const expectedArgs = PANEL_ARG_COUNTS[method]
+    if (expectedArgs !== undefined && args.length !== expectedArgs) return errorResult('invalid_request')
     let serialized: string
     try { serialized = JSON.stringify(method === 'ui.postMessage' ? args[0] : args) } catch { return errorResult('invalid_request') }
     if (Buffer.byteLength(serialized, 'utf8') > PLUGIN_PANEL_MESSAGE_MAX_BYTES) return errorResult('too_large')
@@ -385,8 +415,22 @@ export class PluginPanelViewController {
     }, timeoutMs)
   }
 
-  private configureSession(pluginId: string, pluginSession: PluginPanelViewSession): void {
-    if (this.configuredPartitions.has(pluginId)) return
+  // 每個分割區只註冊一次 protocol；Electron 對同一個 scheme 的第二次註冊會丟錯。只有註冊前（setProxy）失敗才允許重試。
+  private sessionSetup(partition: string, pluginId: string): Promise<void> {
+    const existing = this.sessionSetups.get(partition)
+    if (existing) return existing
+    const setup = this.configureSession(partition, pluginId)
+    this.sessionSetups.set(partition, setup)
+    setup.catch(() => {
+      if (this.sessionSetups.get(partition) === setup && !this.registered.has(partition)) this.sessionSetups.delete(partition)
+    })
+    return setup
+  }
+
+  private async configureSession(partition: string, pluginId: string): Promise<void> {
+    const pluginSession = this.options.createSession(partition)
+    await pluginSession.setProxy(await pluginNoEgressProxy())
+    this.registered.add(partition)
     const protocolHandler = createPluginPanelProtocolHandler({
       pluginRootForToken: this.options.pluginRootForToken,
       tokensCss: this.options.tokensCss,
@@ -405,11 +449,11 @@ export class PluginPanelViewController {
       }
       callback({ cancel: blocked })
     })
-    this.configuredPartitions.add(pluginId)
   }
 
   private configureWebContents(active: ActivePanelView): void {
     const contents = active.view.webContents
+    contents.setWebRTCIPHandlingPolicy(PLUGIN_WEBRTC_IP_HANDLING_POLICY)
     contents.setWindowOpenHandler(() => ({ action: 'deny' }))
     for (const eventName of ['will-navigate', 'will-redirect', 'will-attach-webview'] as const) {
       contents.on(eventName, event => event?.preventDefault())

@@ -3,7 +3,7 @@ export class StatementCache<Statement> {
   private readonly statements = new Map<string, Statement>()
   private readonly prepare: (sql: string) => Statement
 
-  // 不用 parameter property：測試以 Node strip-types 直接執行，不支援該語法。
+  // 不用 parameter property：測試以 Node 內建的型別剝除直接執行，不支援該語法。
   constructor(prepare: (sql: string) => Statement) {
     this.prepare = prepare
   }

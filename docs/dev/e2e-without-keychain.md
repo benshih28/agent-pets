@@ -27,7 +27,7 @@
 ```bash
 pnpm exec vite build
 node scripts/e2e-isolated-electron.mjs   # 記下啟動日誌 READY 那行的 home
-node --experimental-strip-types scripts/e2e-real-hook.mts --home <home> [--pet-pack] [--rounds N]
+node scripts/e2e-real-hook.mts --home <home> [--pet-pack] [--rounds N]
 ```
 
 加上 `--pet-pack` 會先放一個刻意混入不合法值的寵物包，驗證主程序的 `behaviorManifest` 清理與畫面端回退。`--rounds N` 會把整組 14 個事件（含 `PreCompact`／`PostCompact` 與帶 `notification_type` 的 `Notification`）重複 N 輪，每輪用新的 session，只印出不符合預期的事件和總結。任何一個事件不符合預期，腳本就以非 0 結束。
@@ -37,10 +37,19 @@ node --experimental-strip-types scripts/e2e-real-hook.mts --home <home> [--pet-p
 冷啟動：先結束隔離 app，再執行
 
 ```bash
-node --experimental-strip-types scripts/e2e-real-hook.mts --home <home> --cold-start 150 [--interval 40]
+node scripts/e2e-real-hook.mts --home <home> --cold-start 150 [--interval 40]
 ```
 
 腳本會用 `e2e-isolated-electron.mjs --reuse-root` 以同一個 HOME 重新啟動 app，從啟動那一刻起每 `--interval` ms 對一個新 session 送一個 `Stop`，最後分開列出主程序收到幾個、寵物畫面收到幾個，以及 Electron 建立、載入 main.js、寫入啟動標記、事件埠監聽的時間點。app 啟動時會把部署的 hook 換回送往 17373 的版本，所以冷啟動改用 `~/.desktop-pet-e2e/` 裡不會被覆寫的副本，事件不會送到正式版。埠已被佔用時腳本拒絕執行。
+
+## 範例插件驗收（port-manager）
+
+```bash
+pnpm exec vite build
+node scripts/e2e-port-manager.mjs      # 一律螢幕外、showInactive；結束時刪除暫存 root
+```
+
+在隔離 app 裡以開發者模式安裝 `docs/plugins/examples/port-manager`、啟用，並只對腳本自己啟動的 `node:http` server 動作：驗證面板列出的連接埠、pid 與程序名稱，程式化點擊被 `denied`，`webContents.sendInputEvent` 的可信任點擊讓 `shell.openExternal` 只收到 `http://127.0.0.1:<port>/`，Worker 對新出現的 server 送出純文字通知，並在面板頁嘗試 fetch、WebSocket、WebRTC（STUN／TURN，UDP 與 TCP）、form、prefetch、img、sendBeacon，以本機 HTTP／UDP／TCP sink 與 CDP Network 事件確認沒有東西離開。啟動器把 `shell.openExternal` 與 `dialog.showMessageBox` 換成記錄用的假實作，不會開啟真實瀏覽器或對話框。`--webrtc-policy <值>` 只用於實驗某個 WebRTC 政策對 sink 的影響。
 
 ## CI 冒煙測試
 
@@ -71,4 +80,4 @@ Linux 的 Chromium sandbox：Ubuntu 24.04 的 AppArmor 預設禁止 unprivileged
 Linux 的 `safeStorage` 與插件機密：e2e 的假 `safeStorage` 只假造 `isEncryptionAvailable`、`encryptString`、`decryptString`，**沒有**假造 `getSelectedStorageBackend()`。App 在 Linux 上透過 `createSafeStorageEncryption`（`electron/plugin-secrets.ts`）判斷插件機密能否儲存，除了 `isEncryptionAvailable()` 還會要求 `getSelectedStorageBackend()` 不是 `basic_text` 或 `unknown`。所以 Linux 的 e2e 與冒煙測試裡，這個函式回報「不可用」（CI runner 沒有 keyring，真實的 backend 是 `basic_text`），插件機密會被拒絕儲存，測試**不會**走到插件機密儲存的路徑；macOS 與 Windows 因為只看 `isEncryptionAvailable()`，假的實作會被用到。需要在 Linux 驗證插件機密時，要在有 gnome-keyring／KWallet 的桌面實機上測試，或另外補假造 backend 的 e2e（目前沒有做）。
 
 單元測試（`pnpm test:unit`）完全不啟動 Electron。想縮短迭代可用 `pnpm test:unit:watch`，或
-`node --test --experimental-strip-types tests/<file>.test.mts --test-name-pattern "<名稱>"`。
+`node --test tests/<file>.test.mts --test-name-pattern "<名稱>"`。

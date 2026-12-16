@@ -36,9 +36,9 @@
 
 ## 面板 API
 
-面板頁透過 `window.agentPetsPlugin` 取得 API。可用方法為 `feed.notify`、`pet.status`、`storage.get/set/remove`、`settings.get`、`log.info/warn/error`、`net.fetch`、`links.openExternal`、`ui.postMessage/onMessage`、`theme.get/onDidChange`。面板頁沒有 `secrets.get` 或 `net.requestHost`。`links.openExternal` 需要宣告精確 HTTPS 網域，且必須有目前這次可信任的點擊或 Enter／Space 操作；它只把網址交給系統瀏覽器，不會給面板導覽權。直接網路 API（例如 `fetch`、`XMLHttpRequest`、`WebSocket`）會被封鎖；`net.fetch` 仍受插件宣告或使用者核准的 HTTPS 網域限制。
+面板頁透過 `window.agentPetsPlugin` 取得 API。可用方法為 `feed.notify`、`pet.status`、`storage.get/set/remove`、`settings.get`、`log.info/warn/error`、`net.fetch`、`links.openExternal`、`ports.list`、`ports.openInBrowser`、`ports.terminate`、`ui.postMessage/onMessage`、`theme.get/onDidChange`。面板頁沒有 `secrets.get` 或 `net.requestHost`。`links.openExternal` 需要宣告精確 HTTPS 網域，且必須有目前這次可信任的點擊或 Enter／Space 操作；它只把網址交給系統瀏覽器，不會給面板導覽權。`ports.openInBrowser(id)` 同樣需要可信任的操作，且只接受 `ports.list()` 取得的 `id`，loopback 位址由宿主自行組出。`ports.terminate(id)` 同樣需要可信任的操作、只接受 `id`，且每次都由宿主顯示確認對話框。顯示程序名稱時請用 `textContent`，不要用 `innerHTML`，因為任何程式都能自取名稱。直接網路 API（例如 `fetch`、`XMLHttpRequest`、`WebSocket`）會被封鎖；`net.fetch` 仍受插件宣告或使用者核准的 HTTPS 網域限制。
 
-呼叫成功時直接回傳值。失敗時會 reject 一個帶有 `code` 的 `Error`，例如 `not_permitted`、`host_not_allowed`、`rate_limited`、`too_large` 或 `disabled`。
+呼叫成功時直接回傳值。失敗時會 reject 一個帶有 `code` 的 `Error`，例如 `not_permitted`、`host_not_allowed`、`rate_limited`、`too_large` 或 `disabled`。面板頁收到的是在頁面自己的 world 建立、帶有 `code` 的 `Error`（`message` 等於錯誤碼），所以直接讀 `error.code` 即可。
 
 ### 與 Worker 互傳訊息
 

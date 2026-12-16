@@ -25,6 +25,10 @@ Host API 與 IPC 結果錯誤碼分別定義於 `src/types/plugin.ts` 和 `src/t
 | `schedule_invalid` | 排程設定無效。 |
 | `agent_status_unavailable` | 插件無法讀取 Agent 狀態。 |
 | `denied` | 使用者拒絕了所要求的授權。 |
+| `port_inventory_unavailable` | 此平台無法列出本機連接埠，或系統工具失敗、逾時。 |
+| `entry_stale` | 連接埠項目的 id 已過期、屬於其他插件，或其背後的程序已換人。 |
+| `not_openable` | 此連接埠項目不能在瀏覽器開啟。 |
+| `process_protected` | 此連接埠項目背後的程式受保護，不能結束。 |
 
 ## IPC 結果錯誤碼
 
@@ -49,6 +53,10 @@ Host API 與 IPC 結果錯誤碼分別定義於 `src/types/plugin.ts` 和 `src/t
 | `schedule_invalid` | 排程設定無效。 |
 | `agent_status_unavailable` | 插件無法讀取 Agent 狀態。 |
 | `denied` | 使用者拒絕了所要求的授權。 |
+| `port_inventory_unavailable` | 此平台無法列出本機連接埠，或系統工具失敗、逾時。 |
+| `entry_stale` | 連接埠項目的 id 已過期、屬於其他插件，或其背後的程序已換人。 |
+| `not_openable` | 此連接埠項目不能在瀏覽器開啟。 |
+| `process_protected` | 此連接埠項目背後的程式受保護，不能結束。 |
 | `archive_too_large` | 插件封裝超過大小上限。 |
 | `invalid_archive` | 插件封裝格式錯誤或不安全。 |
 | `invalid_manifest` | 插件 manifest 無效。 |

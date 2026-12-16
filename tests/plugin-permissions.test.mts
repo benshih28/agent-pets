@@ -53,6 +53,11 @@ test('high-risk install changes require acknowledgement and default focus to can
     installAcknowledgementReasons({ ...base, signatureChange: 'unchanged', requiresReconsent: true, addedPermissions: ['network:x.example', 'secrets:t'] }),
     ['added-network', 'added-secrets'],
   )
+  assert.deepEqual(
+    installAcknowledgementReasons({ ...base, kind: 'new', signatureChange: 'unchanged', addedPermissions: ['localPorts:list', 'localPorts:terminate'] }),
+    ['added-terminate'],
+  )
+  assert.deepEqual(installAcknowledgementReasons({ ...base, signatureChange: 'unchanged', addedPermissions: ['localPorts:list'] }), [])
   assert.equal(shouldFocusCancelOnInstall({ ...base, signatureChange: 'unchanged', requiresReconsent: true, addedPermissions: ['contributes:badge'] }), false)
   assert.equal(shouldFocusCancelOnInstall({ ...base, signatureChange: 'key-changed', requiresSignatureConfirmation: true }), true)
   assert.deepEqual(installAcknowledgementReasons({ kind: 'incompatible', addedPermissions: [], requiresReconsent: false }), [])
