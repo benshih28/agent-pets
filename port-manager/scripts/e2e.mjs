@@ -201,7 +201,7 @@ async function launch() {
 
 // webContents.sendInputEvent 走與真實滑鼠相同的輸入管線，事件的 isTrusted 為 true；程式化的 element.click() 則不是。
 async function trustedClick(view, selector) {
-  const rect = await view.evaluate(`(() => { const node = document.querySelector(${JSON.stringify(selector)}); node.scrollIntoView(); const r = node.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
+  const rect = await view.evaluate(`(() => { const node = document.querySelector(${JSON.stringify(selector)}); node.scrollIntoView({ block: 'center' }); const r = node.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
   await mainEval(`(() => {
     const wc = process.mainModule.require('electron').webContents.getAllWebContents()
       .find(item => !item.isDestroyed() && item.getURL().startsWith('agent-pets://plugin/') && !item.getURL().includes('/_shared/'))
@@ -273,6 +273,7 @@ async function main() {
     return null
   })
 
+  await expandAllGroups(view)
   const rowText = port => view.evaluate(`document.querySelector('.port-row[data-port="${port}"]')?.textContent ?? null`)
   const text = await waitFor('row for the test server', () => rowText(fixture.port))
   check('row shows our pid', text.includes(`pid ${process.pid}`), text)
@@ -427,6 +428,12 @@ function reloadPluginView() {
 })()`)
 }
 
+// 面板每組只先顯示前 20 列；測試的 server 用高位連接埠，所以先展開全部分組。
+const expandAllGroups = view => view.evaluate(`(() => {
+  for (const more of document.querySelectorAll('.show-more')) if (!more.hidden && /\\d/.test(more.textContent)) more.click()
+  return true
+})()`)
+
 async function storageFileWith(predicate) {
   return waitFor('storage.json on disk', () => {
     const match = fs.readdirSync(root, { recursive: true }).map(String)
@@ -442,10 +449,10 @@ async function phase2Scenarios(view, panel, fixture, second) {
   const ev = expression => view.evaluate(expression)
   const row = port => `.port-row[data-port="${port}"]`
   check('P2 toolbar has search, four filters and three grouping options',
-    await ev(`!!document.querySelector('#search') && document.querySelectorAll('[data-filter]').length === 4 && document.querySelectorAll('#group-by option').length === 3`))
+    await ev(`!!document.querySelector('#search') && document.querySelectorAll('[data-filter]').length === 4 && document.querySelectorAll('#group-by [role="radio"]').length === 3`))
 
-  await waitFor('fixture row', () => ev(`!!document.querySelector('${row(fixture.port)} .more-toggle')`), 60_000)
-  await ev(`document.querySelector('${row(fixture.port)} .more-toggle').click(); document.querySelector('${row(fixture.port)} button[data-action="pin"][data-kind="port"]').click(); true`)
+  await waitFor('fixture row', () => ev(`!!document.querySelector('${row(fixture.port)} .details-toggle')`), 60_000)
+  await ev(`document.querySelector('${row(fixture.port)} .details-toggle').click(); document.querySelector('${row(fixture.port)} button[data-action="pin"][data-kind="port"]').click(); true`)
   await waitFor('pinned row', () => ev(`!!document.querySelector('section[data-group="pinned"] ${row(fixture.port)}')`))
   check('P2 pinning moves the row into the pinned group', true)
   const saved = await storageFileWith(values => JSON.stringify(values).includes(`"port":${fixture.port}`))
@@ -454,8 +461,26 @@ async function phase2Scenarios(view, panel, fixture, second) {
 
   await reloadPluginView()
   await sleep(1_500)
+  await expandAllGroups(view)
   await waitFor('pinned row after reload', () => ev(`!!document.querySelector('section[data-group="pinned"] ${row(fixture.port)}')`), 60_000)
   check('P2 the pin survives reopening the panel page', true)
+
+  check('P2 ports are grouped by program by default and the system group starts collapsed',
+    await ev(`(() => { const toggle = document.querySelector('section[data-group="system"] .group-toggle'); return document.querySelector('#group-by [data-value="process"]').getAttribute('aria-checked') === 'true' && (toggle === null || (toggle.getAttribute('aria-expanded') === 'false' && document.querySelector('#groups > section:last-child')?.dataset.group === 'system')) })()`))
+  const pinnedToggle = 'section[data-group="pinned"] .group-toggle'
+  await ev(`document.querySelector('${pinnedToggle}').click(); true`)
+  check('P2 a group header collapses its rows',
+    await ev(`document.querySelector('${pinnedToggle}').getAttribute('aria-expanded') === 'false' && document.querySelector('section[data-group="pinned"] .rows').hidden`))
+  await storageFileWith(values => /"collapsed":\[[^\]]*"pinned"/.test(JSON.stringify(values)))
+  await reloadPluginView()
+  await sleep(1_500)
+  await expandAllGroups(view)
+  await waitFor('pinned group after reload', () => ev(`!!document.querySelector('${pinnedToggle}')`), 60_000)
+  check('P2 a collapsed group stays collapsed after reopening the panel page',
+    await ev(`document.querySelector('${pinnedToggle}').getAttribute('aria-expanded') === 'false'`))
+  await ev(`document.querySelector('${pinnedToggle}').click(); true`)
+  check('P2 the filter panel starts closed and opens from its toggle',
+    await ev(`(() => { const panel = document.querySelector('#filters-panel'); const was = panel.hidden; document.querySelector('#filters-toggle').click(); return was && !panel.hidden && document.querySelector('#filters-toggle').getAttribute('aria-expanded') === 'true' })()`))
 
   await ev(`(() => { const s = document.querySelector('#search'); s.value = '${fixture.port}'; s.dispatchEvent(new Event('input')); return true })()`)
   await sleep(400)
@@ -465,8 +490,8 @@ async function phase2Scenarios(view, panel, fixture, second) {
   const restored = await ev(`document.querySelector('#search').value === '' && document.querySelectorAll('.port-row').length > 1`)
   check('P2 Escape clears the search', restored)
 
-  await waitFor('second row', () => ev(`!!document.querySelector('${row(second.port)} .more-toggle')`), 60_000)
-  await ev(`document.querySelector('${row(second.port)} .more-toggle').click(); document.querySelector('${row(second.port)} button[data-action="ignore"][data-kind="port"]').click(); true`)
+  await waitFor('second row', () => ev(`!!document.querySelector('${row(second.port)} .details-toggle')`), 60_000)
+  await ev(`document.querySelector('${row(second.port)} .details-toggle').click(); document.querySelector('${row(second.port)} button[data-action="ignore"][data-kind="port"]').click(); true`)
   const ignoredState = await waitFor('ignored row hidden', () => ev(`(() => {
     if (document.querySelector('${row(second.port)}')) return null
     return { rules: [...document.querySelectorAll('#ignored-list .rule-label')].map(node => node.textContent), summary: document.querySelector('#summary').textContent, focus: document.activeElement?.id }
@@ -517,7 +542,7 @@ async function screenshots(view, panel) {
     fs.writeFileSync(join(screenshotDirectory, `${name}.png`), Buffer.from(data, 'base64'))
   }
   await view.send('Emulation.setDeviceMetricsOverride', { width: 560, height: 900, deviceScaleFactor: 1, mobile: false })
-  await view.evaluate(`document.querySelector('.port-row .more-toggle')?.click(); true`)
+  await view.evaluate(`document.querySelector('.port-row .details-toggle')?.click(); true`)
   for (const mode of ['dark', 'light']) {
     await panel(`window.electronAPI.setPanelThemeAppearance({ mode: '${mode}', forcedColors: false }); return true`)
     await shoot(`panel-${mode}`)

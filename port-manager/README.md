@@ -7,7 +7,8 @@ Agent Pets 插件：列出這台電腦上正在監聽的 TCP 連接埠，在瀏�
 - **面板**：每 10 秒自動更新的連接埠清單，顯示程式名稱、pid、綁定位址（僅本機、所有網路介面、特定位址）與啟動時間。綁在所有網路介面的服務會提示「區網可連線」。
 - **在瀏覽器開啟**：只開 `http://127.0.0.1:<port>/`（或 `[::1]`）首頁，網址由 Agent Pets 組出，插件不能指定。
 - **結束程式**：每次都由 Agent Pets 跳出確認視窗；沒在 3 秒內結束時會再問一次是否強制結束。系統、容器與其他使用者的程式不能結束。
-- **搜尋、篩選、分組**：搜尋連接埠、程式名稱或 pid；篩選「只看我的」「只看區網可連線」「只看可開啟的」「隱藏系統與轉發」；依程式或狀態分組。
+- **搜尋、篩選、分組**：搜尋連接埠、程式名稱或 pid；篩選「只看我的」「只看區網可連線」「只看可開啟的」「隱藏系統與轉發」；依程式（預設）或狀態分組；依程式分組時，系統服務、容器／WSL 轉送與其他使用者的程式集中在最後的「系統與其他使用者」，預設收合。篩選與分組收在「篩選」按鈕裡，捲動時標題列與搜尋框固定在上方。
+- **收合與精簡列表**：每個分組可以收合，收合狀態會記住；每組先顯示前 20 個，其餘按「顯示其餘 N 個」展開。每列只顯示連接埠、程式、綁定與「開啟」「結束」，區網說明與釘選、忽略收在列右側的展開按鈕裡。
 - **釘選與忽略**：可以針對連接埠、程式，或程式＋連接埠。釘選的服務一律排在最上面，沒在執行時顯示「未在執行」；被忽略的服務不顯示也不通知，可在「忽略規則」逐條取消。
 - **通知**：有新的本機服務、或釘選的服務停止時通知。錯誤訊息都是白話說明，不顯示錯誤碼。
 - **Tray 與徽章**：Tray 的插件子選單有「暫停通知 1 小時」與「恢復通知」。寵物旁的徽章顯示停止的釘選服務數（「停 N」），或在開啟設定後顯示你自己程式中區網可連線的數量（「區網 N」）。
@@ -18,7 +19,7 @@ Agent Pets 插件：列出這台電腦上正在監聽的 TCP 連接埠，在瀏�
 |---|---|
 | `localPorts`（list、openInBrowser、terminate） | 列出連接埠、在瀏覽器開啟、結束程式。後兩項只能由你親手點按鈕觸發。 |
 | `schedule` | 定期檢查是否有新服務或釘選的服務停止。 |
-| `storage` | 在本機保存釘選、忽略、篩選與分組。 |
+| `storage` | 在本機保存釘選、忽略、篩選、分組與收合的分組。 |
 
 插件**不能連網**：Agent Pets 不允許 `localPorts` 與 `network`、`links` 同時宣告，面板頁與 Worker 都沒有對外的管道，所以連接埠清單不會離開這台電腦。資料存在只有宣告 `localPorts` 的版本讀得到的目錄。
 
@@ -85,7 +86,8 @@ Local Port Manager is an Agent Pets plugin that lists the TCP ports listening on
 - **Panel**: a port list that refreshes every 10 seconds, with program name, pid, bind address (this computer only, all network interfaces, a specific address) and start time. Servers bound to all interfaces are flagged as reachable from your network.
 - **Open in browser**: opens only the home page `http://127.0.0.1:<port>/` (or `[::1]`). Agent Pets builds the address; the plugin cannot choose it.
 - **End a program**: Agent Pets asks for confirmation every time, and asks again before force-ending a program that did not exit within 3 seconds. System, container and other users' programs cannot be ended.
-- **Search, filters, grouping**: search by port, program name or pid; filter to mine only, network-reachable only, openable only, or hide system and forwarded entries; group by program or by status.
+- **Search, filters, grouping**: search by port, program name or pid; filter to mine only, network-reachable only, openable only, or hide system and forwarded entries; group by program (the default) or by status. When grouped by program, system services, container/WSL forwards and other users' processes share a “System and other users” group at the end, collapsed by default. Filters and grouping live behind the Filters button, and the header and search box stay pinned while you scroll.
+- **Collapsible, compact list**: each group can be collapsed and remembers it; a group shows its first 20 entries, with “Show N more” for the rest. A row shows only the port, program, binding, Open and End; the network warning and pin/ignore options sit behind the row’s expand button.
 - **Pins and ignore rules**: by port, by program, or by program on a port. Pinned services always come first and show "Not running" when stopped; ignored services are hidden and never notify, and each rule can be removed under "Ignore rules".
 - **Notifications**: for new local servers and for pinned services that stop. Errors are explained in plain language instead of error codes.
 - **Tray and badge**: the plugin's tray submenu has "Pause alerts for 1 hour" and "Resume alerts". The badge beside the pet shows the number of stopped pinned services ("Off N"), or, when turned on, the number of your own network-reachable servers ("LAN N").
@@ -96,7 +98,7 @@ Local Port Manager is an Agent Pets plugin that lists the TCP ports listening on
 |---|---|
 | `localPorts` (list, openInBrowser, terminate) | Listing ports, opening in the browser and ending programs. The last two only run after your own click. |
 | `schedule` | Checking regularly for new servers and stopped pins. |
-| `storage` | Saving pins, ignore rules, filters and grouping on this computer. |
+| `storage` | Saving pins, ignore rules, filters, grouping and collapsed groups on this computer. |
 
 The plugin **cannot reach the network**: Agent Pets does not allow `localPorts` together with `network` or `links`, and neither the panel page nor the worker has a way out, so the port list never leaves this computer. Its data is stored in a directory that only versions declaring `localPorts` can read.
 

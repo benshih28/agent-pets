@@ -9,30 +9,42 @@
   </head>
   <body>
     <main>
-      <header>
-        <div class="heading">
-          <h1 id="title"></h1>
-          <p id="updated" class="updated"></p>
-        </div>
-        <button id="refresh" type="button"></button>
-      </header>
-      <section id="toolbar" class="toolbar">
+      <div class="top">
+        <header>
+          <div class="heading">
+            <h1 id="title"></h1>
+            <p id="updated" class="updated"></p>
+          </div>
+          <div class="header-actions">
+            <button id="filters-toggle" class="btn secondary" type="button" aria-expanded="false" aria-controls="filters-panel">
+              <span data-icon="filter"></span><span id="filters-toggle-label" class="btn-label"></span>
+            </button>
+            <button id="refresh" class="btn secondary" type="button">
+              <span data-icon="refresh"></span><span id="refresh-label" class="btn-label"></span>
+            </button>
+          </div>
+        </header>
         <label class="search">
-          <span id="search-label"></span>
+          <span id="search-label" class="visually-hidden"></span>
+          <span data-icon="search"></span>
           <input id="search" type="search" autocomplete="off" spellcheck="false" maxlength="64">
         </label>
-        <fieldset class="filters">
-          <legend id="filters-label"></legend>
-          <label><input type="checkbox" data-filter="mine"> <span data-filter-label="mine"></span></label>
-          <label><input type="checkbox" data-filter="lan"> <span data-filter-label="lan"></span></label>
-          <label><input type="checkbox" data-filter="openable"> <span data-filter-label="openable"></span></label>
-          <label><input type="checkbox" data-filter="hideForwarded"> <span data-filter-label="hideForwarded"></span></label>
-        </fieldset>
-        <label class="group-by">
-          <span id="group-label"></span>
-          <select id="group-by"></select>
-        </label>
-      </section>
+        <div id="filters-panel" class="filters-panel" hidden>
+          <div class="field">
+            <span id="filters-label" class="field-label"></span>
+            <div class="chips" role="group" aria-labelledby="filters-label">
+              <button class="chip-toggle" type="button" data-filter="mine" aria-pressed="false"><span data-icon="check"></span><span data-filter-label="mine"></span></button>
+              <button class="chip-toggle" type="button" data-filter="lan" aria-pressed="false"><span data-icon="check"></span><span data-filter-label="lan"></span></button>
+              <button class="chip-toggle" type="button" data-filter="openable" aria-pressed="false"><span data-icon="check"></span><span data-filter-label="openable"></span></button>
+              <button class="chip-toggle" type="button" data-filter="hideForwarded" aria-pressed="false"><span data-icon="check"></span><span data-filter-label="hideForwarded"></span></button>
+            </div>
+          </div>
+          <div class="field">
+            <span id="group-label" class="field-label"></span>
+            <div id="group-by" class="segmented" role="radiogroup" aria-labelledby="group-label"></div>
+          </div>
+        </div>
+      </div>
       <p id="snooze" class="status" role="status" hidden></p>
       <p id="status" class="status" role="status" hidden></p>
       <p id="notice" class="notice" role="status" hidden></p>

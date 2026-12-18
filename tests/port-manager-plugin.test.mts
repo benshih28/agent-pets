@@ -66,7 +66,7 @@ test('manifest is valid, keeps the id apart from the upstream example and declar
   const parsed = parsePluginManifest(manifest)
   assert.equal(parsed.ok, true, parsed.ok ? '' : parsed.error)
   assert.equal(manifest.id, 'local-port-manager')
-  assert.equal(manifest.version, '0.3.2')
+  assert.equal(manifest.version, '0.4.0')
   assert.deepEqual(Object.keys(manifest.permissions).sort(), ['localPorts', 'schedule', 'storage'])
   assert.equal(manifest.permissions.storage, true)
   assert.deepEqual(manifest.permissions.localPorts, { list: true, openInBrowser: true, terminate: true })
@@ -399,9 +399,10 @@ test('long process names shrink with an ellipsis instead of pushing the controls
 
 const core = await import('../port-manager/plugin/dist/core.js')
 const { sanitizePrefs, serializePrefs, defaultPrefs, organize, addRule, removeRules, ruleKey, rulesFor, entryRuleKeys, createPrefsWriter,
-  MAX_PINS, MAX_IGNORES, PREFS_MAX_BYTES, PREFS_SCHEMA_VERSION } = core
+  MAX_PINS, MAX_IGNORES, PREFS_MAX_BYTES, PREFS_SCHEMA_VERSION, MAX_COLLAPSED, MAX_GROUP_ID, toggleCollapsed } = core
 
-const prefsWith = (overrides: Record<string, unknown> = {}) => ({ ...defaultPrefs(), ...overrides })
+const flatPrefs = () => ({ ...defaultPrefs(), view: { ...defaultPrefs().view, groupBy: 'none' } })
+const prefsWith = (overrides: Record<string, unknown> = {}) => ({ ...flatPrefs(), ...overrides })
 
 test('prefs: missing data gives defaults; a newer schema is read-only; a wrong version or shape is repaired', () => {
   assert.deepEqual(sanitizePrefs(undefined), { prefs: defaultPrefs(), dropped: 0, readOnly: false })
@@ -427,7 +428,7 @@ test('prefs: invalid, duplicate and excess rules are dropped and counted; valid 
   const { prefs, dropped } = sanitizePrefs(raw)
   assert.deepEqual(prefs.pins, [{ kind: 'port', port: 3000 }, { kind: 'process', name: 'Node.EXE' }, { kind: 'processPort', name: name64, port: 80 }])
   assert.equal(prefs.ignores.length, MAX_IGNORES)
-  assert.deepEqual(prefs.view, { mine: true, lan: false, openable: false, hideForwarded: false, groupBy: 'process' })
+  assert.deepEqual(prefs.view, { mine: true, lan: false, openable: false, hideForwarded: false, groupBy: 'process', collapsed: [] })
   assert.equal(dropped, 12 + 5 + 1)
 })
 
@@ -435,7 +436,7 @@ test('prefs: __proto__ and extra keys in stored JSON never reach the result or O
   const raw = JSON.parse('{"schemaVersion":1,"__proto__":{"polluted":true},"pins":[{"kind":"port","port":1,"__proto__":{"polluted":true}}],"view":{"__proto__":{"groupBy":"status"}}}')
   const { prefs } = sanitizePrefs(raw)
   assert.deepEqual(prefs.pins, [{ kind: 'port', port: 1 }])
-  assert.equal(prefs.view.groupBy, 'none')
+  assert.equal(prefs.view.groupBy, 'process')
   assert.equal(({} as Record<string, unknown>).polluted, undefined)
   assert.equal(Object.getPrototypeOf(prefs.pins[0]), Object.prototype)
 })
@@ -444,10 +445,33 @@ test('prefs: a round trip is lossless and the largest allowed prefs fit the byte
   const full = prefsWith({
     pins: Array.from({ length: MAX_PINS }, (_, index) => ({ kind: 'processPort', name: '漢'.repeat(64), port: 1000 + index })),
     ignores: Array.from({ length: MAX_IGNORES }, (_, index) => ({ kind: 'processPort', name: '漢'.repeat(64), port: 20000 + index })),
+    view: { ...defaultPrefs().view, collapsed: Array.from({ length: MAX_COLLAPSED }, (_, index) => `${index}`.padEnd(MAX_GROUP_ID, '😀')) },
   })
   const { value, bytes } = serializePrefs(full)
   assert.ok(bytes <= PREFS_MAX_BYTES, String(bytes))
   assert.deepEqual(sanitizePrefs(value), { prefs: full, dropped: 0, readOnly: false })
+})
+
+test('prefs: collapsed groups keep only valid, unique ids up to the cap', () => {
+  const tooLong = 'x'.repeat(MAX_GROUP_ID + 1)
+  const ids = Array.from({ length: MAX_COLLAPSED + 2 }, (_, index) => `process:p${index}`)
+  const { prefs, dropped } = sanitizePrefs({ schemaVersion: 1, pins: [], ignores: [], view: { collapsed: ['pinned', 'pinned', '', 7, tooLong, 'a\u0000b', ...ids] } })
+  assert.deepEqual(prefs.view.collapsed, ids.slice(-MAX_COLLAPSED))
+  assert.equal(dropped, 24 - MAX_COLLAPSED)
+  assert.equal(sanitizePrefs({ schemaVersion: 1, view: { collapsed: 'pinned' } }).dropped, 1)
+})
+
+test('prefs: toggling a group collapses and expands it, drops the oldest past the cap, and skips ids that cannot be stored', () => {
+  let prefs = defaultPrefs()
+  prefs = toggleCollapsed(prefs, 'pinned')
+  assert.deepEqual(prefs.view.collapsed, ['pinned'])
+  prefs = toggleCollapsed(prefs, 'pinned')
+  assert.deepEqual(prefs.view.collapsed, [])
+  for (let index = 0; index <= MAX_COLLAPSED; index += 1) prefs = toggleCollapsed(prefs, `g${index}`)
+  assert.equal(prefs.view.collapsed.length, MAX_COLLAPSED)
+  assert.equal(prefs.view.collapsed[0], 'g1')
+  const before = prefs.view.collapsed
+  assert.equal(toggleCollapsed(prefs, 'y'.repeat(MAX_GROUP_ID + 1)).view.collapsed, before)
 })
 
 test('rules: names match case-insensitively without .exe; nameless entries only offer a port rule', () => {
@@ -468,7 +492,7 @@ test('rules: adding is idempotent and capped; removing by key only drops the nam
   assert.equal(prefs.pins.length, 1, 'inputs are not mutated')
 })
 
-const view = (overrides: Record<string, unknown>) => ({ ...defaultPrefs().view, ...overrides })
+const view = (overrides: Record<string, unknown>) => ({ ...flatPrefs().view, ...overrides })
 const flat = (result: { groups: Array<{ id: string; items: Array<{ type: string; key: string }> }> }) =>
   result.groups.map(group => `${group.id}[${group.items.map(item => item.key).join(',')}]`).join(' ')
 
@@ -528,7 +552,7 @@ test('LAN: the filter lists every server open to the network, the badge counts o
     entry(3000, { bind: 'all' }), entry(5000, { bind: 'all', ownedByCurrentUser: false, pid: null, processName: null }),
     entry(6000, { bind: 'all', via: 'container' }), entry(7000, { bind: 'all', knownService: 'airplay-receiver' }), entry(8000),
   ]
-  const filtered = organize(entries, prefsWith({ view: { ...defaultPrefs().view, lan: true } }), '', 'zh-TW')
+  const filtered = organize(entries, prefsWith({ view: view({ lan: true }) }), '', 'zh-TW')
   assert.deepEqual(filtered.groups.flatMap(group => group.items).map(item => item.entry.port), [3000, 5000, 6000, 7000])
   assert.deepEqual(entries.filter(core.isLanReachable).map(item => item.port), [3000, 5000, 6000, 7000])
   assert.deepEqual(entries.filter(core.isOwnLanService).map(item => item.port), [3000])
@@ -538,9 +562,24 @@ test('LAN: the filter lists every server open to the network, the badge counts o
 test('organize: grouping by program and by status', () => {
   const list = [entry(1, { processName: 'vite' }), entry(2, { processName: 'node' }), entry(3, { processName: 'Node' }), entry(4, { processName: null, pid: null, ownedByCurrentUser: false, bind: 'all' })]
   const byProcess = organize(list, prefsWith({ view: view({ groupBy: 'process' }) }), '', 'en-US')
-  assert.deepEqual(byProcess.groups.map(group => [group.title, group.items.length]), [['Another user or system process', 1], ['node', 2], ['vite', 1]])
+  assert.deepEqual(byProcess.groups.map(group => [group.title, group.items.length]), [['node', 2], ['vite', 1], ['System and other users', 1]])
   const byStatus = organize(list, prefsWith({ view: view({ groupBy: 'status' }) }), '', 'en-US')
   assert.deepEqual(byStatus.groups.map(group => [group.id, group.items.length]), [['lan', 1], ['other', 3]])
+})
+
+test('organize: by default ports are grouped by program and system, forwarded and other users\' ports share one collapsed group at the end', () => {
+  assert.equal(defaultPrefs().view.groupBy, 'process')
+  const list = [
+    entry(1, { processName: 'node' }), entry(2, { processName: null, pid: null, ownedByCurrentUser: false }),
+    entry(3, { processName: 'com.docker.backend', via: 'container' }), entry(4, { processName: 'ControlCenter', knownService: 'airplay-receiver' }),
+  ]
+  const result = organize(list, { ...defaultPrefs(), pins: [{ kind: 'port', port: 4 }] }, '', 'en-US')
+  assert.deepEqual(result.groups.map(group => [group.id, group.items.map((item: { key: string }) => item.key.split(':')[1])]), [['pinned', ['4']], ['process:node', ['1']], ['system', ['2', '3']]])
+  assert.equal(core.isGroupCollapsed(defaultPrefs(), 'system'), true)
+  assert.equal(core.isGroupCollapsed(defaultPrefs(), 'pinned'), false)
+  const expanded = toggleCollapsed(defaultPrefs(), 'system')
+  assert.equal(core.isGroupCollapsed(expanded, 'system'), false)
+  assert.equal(core.isGroupCollapsed(toggleCollapsed(expanded, 'system'), 'system'), true)
 })
 
 test('organize handles the 512-entry maximum with the maximum rule counts in linear time', () => {

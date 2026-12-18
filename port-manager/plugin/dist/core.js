@@ -43,6 +43,7 @@ export const TEXT = deepFreeze({
     neverUpdated: '尚未更新',
     empty: '目前沒有正在監聽的連接埠。',
     open: '在瀏覽器開啟',
+    openShort: '開啟',
     end: '結束',
     experimental: '實驗性支援（Linux）：結果可能不完整。',
     lan: '區網可連線：同一個網路的人都連得到這個服務。建議改綁 127.0.0.1。',
@@ -83,7 +84,17 @@ export const TEXT = deepFreeze({
       pinnedGroup: '釘選',
       lanGroup: '區網可連線',
       otherGroup: '其他',
-      more: '釘選或忽略',
+      systemGroup: '系統與其他使用者',
+      more: '詳細與釘選',
+      moreFor: port => `:${port} 的詳細與釘選`,
+      lanShort: '區網可連線',
+      pinAs: '釘選',
+      ignoreAs: '忽略',
+      ruleShort: { port: '連接埠', process: '程式', processPort: '程式＋連接埠' },
+      activeFilters: count => `篩選（${count}）`,
+      groupCount: count => `${count} 個`,
+      showAll: count => `顯示其餘 ${count} 個`,
+      showLess: '收起',
       pin: { port: '釘選這個連接埠', process: '釘選這個程式', processPort: '釘選這個程式的這個連接埠' },
       ignore: { port: '忽略這個連接埠', process: '忽略這個程式', processPort: '忽略這個程式的這個連接埠' },
       unpin: '取消釘選',
@@ -111,6 +122,7 @@ export const TEXT = deepFreeze({
     neverUpdated: 'Not updated yet',
     empty: 'Nothing is listening right now.',
     open: 'Open in browser',
+    openShort: 'Open',
     end: 'End',
     experimental: 'Experimental support (Linux): the list may be incomplete.',
     lan: 'Reachable from your network: anyone on the same network can connect. Consider binding to 127.0.0.1.',
@@ -151,7 +163,17 @@ export const TEXT = deepFreeze({
       pinnedGroup: 'Pinned',
       lanGroup: 'Reachable from your network',
       otherGroup: 'Other',
-      more: 'Pin or ignore',
+      systemGroup: 'System and other users',
+      more: 'Details and pinning',
+      moreFor: port => `Details and pinning for :${port}`,
+      lanShort: 'Network-reachable',
+      pinAs: 'Pin',
+      ignoreAs: 'Ignore',
+      ruleShort: { port: 'Port', process: 'Program', processPort: 'Program + port' },
+      activeFilters: count => `Filters (${count})`,
+      groupCount: count => `${count}`,
+      showAll: count => `Show ${count} more`,
+      showLess: 'Show fewer',
       pin: { port: 'Pin this port', process: 'Pin this program', processPort: 'Pin this program on this port' },
       ignore: { port: 'Ignore this port', process: 'Ignore this program', processPort: 'Ignore this program on this port' },
       unpin: 'Unpin',
@@ -421,14 +443,33 @@ export const PREFS_MAX_BYTES = 64 * 1024
 export const RULE_KINDS = Object.freeze(['port', 'process', 'processPort'])
 export const GROUP_BY = Object.freeze(['none', 'process', 'status'])
 export const VIEW_FILTERS = Object.freeze(['mine', 'lan', 'openable', 'hideForwarded'])
+export const MAX_COLLAPSED = 16
+export const MAX_GROUP_ID = 72
+export const GROUP_ROW_LIMIT = 20
+/** 預設收合的分組；它們在 view.collapsed 裡代表「使用者展開了」。 */
+export const DEFAULT_COLLAPSED = Object.freeze(['system'])
 
 export function defaultPrefs() {
   return {
     schemaVersion: PREFS_SCHEMA_VERSION,
     pins: [],
     ignores: [],
-    view: { mine: false, lan: false, openable: false, hideForwarded: false, groupBy: 'none' },
+    view: { mine: false, lan: false, openable: false, hideForwarded: false, groupBy: 'process', collapsed: [] },
   }
+}
+
+const isGroupId = value => typeof value === 'string' && value.length > 0 && Array.from(value).length <= MAX_GROUP_ID
+  && !/[\u0000-\u001f\u007f]/.test(value)
+
+export const isGroupCollapsed = (prefs, groupId) => DEFAULT_COLLAPSED.includes(groupId) !== prefs.view.collapsed.includes(groupId)
+
+/** 切換分組的收合；超過上限時丟掉最早收合的，id 太長的分組只在這次開啟期間收合、不存。 */
+export function toggleCollapsed(prefs, groupId) {
+  const current = prefs.view.collapsed
+  const collapsed = current.includes(groupId)
+    ? current.filter(id => id !== groupId)
+    : isGroupId(groupId) ? [...current, groupId].slice(-MAX_COLLAPSED) : current
+  return { ...prefs, view: { ...prefs.view, collapsed } }
 }
 
 // 比照宿主的受保護名單：不分大小寫、去掉 Windows 的 .exe。
@@ -526,6 +567,14 @@ export function sanitizePrefs(raw) {
       if (Object.hasOwn(view, 'groupBy')) {
         if (GROUP_BY.includes(view.groupBy)) prefs.view.groupBy = view.groupBy
         else dropped += 1
+      }
+      if (Object.hasOwn(view, 'collapsed')) {
+        if (!Array.isArray(view.collapsed)) dropped += 1
+        else {
+          const kept = [...new Set(view.collapsed.filter(isGroupId))].slice(-MAX_COLLAPSED)
+          dropped += view.collapsed.length - kept.length
+          prefs.view.collapsed = kept
+        }
       }
     }
   }
@@ -631,13 +680,19 @@ export function organize(entries, prefs, rawQuery, locale) {
   switch (prefs.view.groupBy) {
     case 'process': {
       const byName = new Map()
+      const system = []
       for (const item of rest) {
+        if (!item.entry.ownedByCurrentUser || isForwardedOrService(item.entry)) {
+          system.push(item)
+          continue
+        }
         const name = item.entry.processName
         const id = name === null ? 'process:-' : `process:${normalizeName(name)}`
         if (!byName.has(id)) byName.set(id, { id, title: name ?? (TEXT[locale] ?? TEXT[DEFAULT_LOCALE]).unknownProcess, items: [] })
         byName.get(id).items.push(item)
       }
       groups.push(...[...byName.values()].sort((a, b) => a.title.localeCompare(b.title, locale)))
+      if (system.length > 0) groups.push({ id: 'system', title: text.systemGroup, items: system })
       break
     }
     case 'status': {
