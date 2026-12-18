@@ -45,6 +45,7 @@ Agent Pets 插件：列出這台電腦上正在監聽的 TCP 連接埠，在瀏�
 - 改了語言設定後，要重新開啟面板才會套用。
 - 徽章的「區網 N」只算你自己、可以處理的程式；面板的「只看區網可連線」則列出所有綁在全部網路介面上的服務，包含系統服務與容器／WSL 轉送，所以兩者數字可能不同。
 - 只在 macOS 實機驗證過；Windows 與 Linux（實驗性）只有 Agent Pets 的服務層測試。
+- Windows 上按「結束」跳出確認視窗時，Agent Pets 的面板可能會被收起。這是 Agent Pets 本身的問題，修正已送出（[agent-pets#62](https://github.com/Ponpon55837/agent-pets/pull/62)），要等 App 發布新版才會生效。
 
 ## 回報問題
 
@@ -124,6 +125,7 @@ Change them in Settings → Plugins → Local Port Manager → Settings.
 - A language change applies the next time the panel opens.
 - The "LAN N" badge counts only your own programs that you can act on, while the panel's "Network-reachable only" filter lists every server bound to all interfaces, including system services and container or WSL forwards, so the two numbers can differ.
 - Only verified on a real macOS machine; Windows and Linux (experimental) are covered by the Agent Pets service tests only.
+- On Windows, the Agent Pets panel may close when the End confirmation appears. This is an Agent Pets issue; a fix has been submitted ([agent-pets#62](https://github.com/Ponpon55837/agent-pets/pull/62)) and takes effect once the app ships it.
 
 ### Reporting issues
 
