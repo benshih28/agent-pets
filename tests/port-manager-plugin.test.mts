@@ -970,7 +970,7 @@ test('pack: the same content gives the same SHA-256 in any time zone', () => {
     const source = sourceCopy(directory)
     const hashes = ['UTC', 'Asia/Taipei', 'America/Los_Angeles'].map(zone => {
       const out = path.join(directory, zone.replace('/', '-'))
-      const run = spawnSync(process.execPath, ['--experimental-strip-types', '--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', '--input-type=module', '-e',
+      const run = spawnSync(process.execPath, ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', '--input-type=module', '-e',
         `import { packPlugin } from ${JSON.stringify(path.resolve('port-manager/scripts/pack-plugin.mts'))}; packPlugin({ sourceDirectory: ${JSON.stringify(source)}, keyPath: ${JSON.stringify(keyPath)}, outDirectory: ${JSON.stringify(out)} })`],
       { env: { ...process.env, TZ: zone }, encoding: 'utf8' })
       assert.equal(run.status, 0, run.stderr)

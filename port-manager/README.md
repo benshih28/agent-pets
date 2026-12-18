@@ -55,7 +55,7 @@ Agent Pets 插件：列出這台電腦上正在監聽的 TCP 連接埠，在瀏�
 
 ```bash
 # 單元測試
-node --test --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/port-manager-plugin.test.mts
+node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/port-manager-plugin.test.mts
 
 # 真實 Electron 驗收（先建置 App；在螢幕外執行，會攔截瀏覽器與確認視窗）
 pnpm exec vite build
@@ -68,7 +68,7 @@ node port-manager/scripts/e2e.mjs
 2. 在 repo 根目錄執行：
 
    ```bash
-   node --experimental-strip-types port-manager/scripts/pack-plugin.mts
+   node port-manager/scripts/pack-plugin.mts
    ```
 
    腳本用 `~/.config/agent-pets/plugin-signing/local-port-manager-ed25519-private.pem` 簽章（可用 `--key` 指定），以 Agent Pets 的簽章驗證與安裝檢查確認成品，輸出到 `port-manager/release/`（git 已忽略），並印出可貼進插件商店 `index.json` 的版本項目。相同內容在任何時區都產生相同的 SHA-256。
@@ -133,7 +133,7 @@ Install from source: turn on Settings → Plugins → Advanced → Developer mod
 
 ```bash
 # Unit tests
-node --test --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/port-manager-plugin.test.mts
+node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/port-manager-plugin.test.mts
 
 # Real Electron acceptance run (build the app first; runs off screen and intercepts the browser and dialogs)
 pnpm exec vite build
@@ -146,7 +146,7 @@ node port-manager/scripts/e2e.mjs
 2. From the repository root run:
 
    ```bash
-   node --experimental-strip-types port-manager/scripts/pack-plugin.mts
+   node port-manager/scripts/pack-plugin.mts
    ```
 
    The script signs with `~/.config/agent-pets/plugin-signing/local-port-manager-ed25519-private.pem` (override with `--key`), checks the result with the Agent Pets signature verifier and install planner, writes it to `port-manager/release/` (ignored by git), and prints the version entry for the plugin store `index.json`. The same content gives the same SHA-256 in any time zone.

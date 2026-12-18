@@ -1,6 +1,6 @@
 // 打包並簽署 port-manager/plugin，再用 App 自己的簽章驗證與安裝檢查確認成品。
 // 用法（在 repo 根目錄）：
-//   node --experimental-strip-types port-manager/scripts/pack-plugin.mts [--key <私鑰.pem>] [--out <目錄>]
+//   node port-manager/scripts/pack-plugin.mts [--key <私鑰.pem>] [--out <目錄>]
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
