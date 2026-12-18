@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
-import type { App, BrowserWindow, Dialog, IpcMain, IpcMainEvent, IpcMainInvokeEvent, MessageBoxOptions, MessageBoxReturnValue, NativeTheme, SafeStorage, Session, Shell, WebContentsView } from 'electron'
+import type { App, BrowserWindow, Dialog, IpcMain, IpcMainEvent, IpcMainInvokeEvent, NativeTheme, SafeStorage, Session, Shell, WebContentsView } from 'electron'
 import { IPC_CHANNELS } from '../ipc/channels.ts'
+import { createHostMessageBox } from './host-message-box.ts'
 import { registerPluginFeedIpc } from '../ipc/plugin-feed.ts'
 import { registerPluginPanelUiIpc } from '../ipc/plugin-panel-ui.ts'
 import { registerPluginSettingsIpc } from '../ipc/plugin-settings.ts'
@@ -131,11 +132,12 @@ export function createPluginRuntime(deps: PluginRuntimeDeps): PluginRuntime {
   const appUserDataPaths = deps.userDataPaths
   const t = deps.translate
 
-  function showHostDialog(options: MessageBoxOptions): Promise<MessageBoxReturnValue> {
-    const parent = mainState.panelWindow && !mainState.panelWindow.isDestroyed() ? mainState.panelWindow
-      : mainState.petWindow && !mainState.petWindow.isDestroyed() ? mainState.petWindow : undefined
-    return parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options)
-  }
+  const showHostDialog = createHostMessageBox({
+    dialog,
+    parent: () => mainState.panelWindow && !mainState.panelWindow.isDestroyed() ? mainState.panelWindow
+      : mainState.petWindow && !mainState.petWindow.isDestroyed() ? mainState.petWindow : undefined,
+    setDialogOpen: open => { mainState.dialogOpen = open },
+  })
 
   async function confirmPortTerminate(request: TerminateConfirmRequest): Promise<boolean> {
     const name = mainState.pluginRuntimeContexts.get(request.pluginId)?.manifest.name[locale.value] ?? request.pluginId
