@@ -3,6 +3,7 @@ dist
 # Plugin fixtures and examples ship a prebuilt dist/main.js entry.
 !tests/fixtures/plugins/*/dist/
 !docs/plugins/examples/*/dist/
+!port-manager/plugin/dist/
 dist-electron
 release
 *.log

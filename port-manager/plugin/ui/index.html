@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-TW">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="stylesheet" href="agent-pets://plugin/_shared/tokens.css">
+    <link rel="stylesheet" href="./panel.css">
+    <title>本機連接埠</title>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="heading">
+          <h1 id="title"></h1>
+          <p id="updated" class="updated"></p>
+        </div>
+        <button id="refresh" type="button"></button>
+      </header>
+      <section id="toolbar" class="toolbar">
+        <label class="search">
+          <span id="search-label"></span>
+          <input id="search" type="search" autocomplete="off" spellcheck="false" maxlength="64">
+        </label>
+        <fieldset class="filters">
+          <legend id="filters-label"></legend>
+          <label><input type="checkbox" data-filter="mine"> <span data-filter-label="mine"></span></label>
+          <label><input type="checkbox" data-filter="lan"> <span data-filter-label="lan"></span></label>
+          <label><input type="checkbox" data-filter="openable"> <span data-filter-label="openable"></span></label>
+          <label><input type="checkbox" data-filter="hideForwarded"> <span data-filter-label="hideForwarded"></span></label>
+        </fieldset>
+        <label class="group-by">
+          <span id="group-label"></span>
+          <select id="group-by"></select>
+        </label>
+      </section>
+      <p id="snooze" class="status" role="status" hidden></p>
+      <p id="status" class="status" role="status" hidden></p>
+      <p id="notice" class="notice" role="status" hidden></p>
+      <p id="summary" class="summary"></p>
+      <div id="groups"></div>
+      <details id="ignored" class="ignored">
+        <summary id="ignored-summary"></summary>
+        <ul id="ignored-list"></ul>
+      </details>
+    </main>
+    <script type="module" src="./panel.js"></script>
+  </body>
+</html>

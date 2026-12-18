@@ -35,6 +35,9 @@ export default tseslint.config(
   { files: ['src/**/*.ts'], languageOptions: { globals: globals.browser } },
   { files: ['electron/**/*.ts', 'tests/**/*.mts', 'vite.config.mts'], languageOptions: { globals: globals.node } },
   { files: ['*.mjs', 'scripts/**/*.mjs', 'integrations/**/*.mjs'], languageOptions: { globals: globals.node } },
+  { files: ['port-manager/scripts/**/*.mjs'], languageOptions: { globals: globals.node } },
+  { files: ['port-manager/plugin/ui/**/*.js'], languageOptions: { globals: globals.browser } },
+  { files: ['port-manager/plugin/dist/**/*.js'], languageOptions: { globals: globals.worker } },
 
   {
     rules: {
