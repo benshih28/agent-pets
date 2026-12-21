@@ -54,7 +54,7 @@ export interface SessionJumpDependencies {
   // Never "opens": LaunchServices treats document packages (.xcodeproj, .rtfd, ...) as documents and would launch
   // their app with attacker-chosen content.
   revealDirectory(directory: string): void
-  writeClipboard(text: string): void
+  writeClipboard(text: string): Promise<void>
   realpath(target: string): Promise<string>
   stat(target: string): Promise<DirectoryStat>
   exists(target: string): Promise<boolean>
@@ -230,7 +230,7 @@ export class SessionJumpService {
         if (!projectPath || !isShellSafePath(projectPath, this.deps.platform)) return { ok: false, error: 'unavailable' }
         if (!(await verifyProjectDirectory(projectPath, this.deps))) return { ok: false, error: 'unavailable' }
         try {
-          this.deps.writeClipboard(projectPath)
+          await this.deps.writeClipboard(projectPath)
           return { ok: true }
         } catch {
           return { ok: false, error: 'failed' }

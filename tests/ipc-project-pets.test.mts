@@ -16,7 +16,6 @@ test('project pets IPC delegates through injected store and dialog dependencies'
   const petWindow = fakeBrowserWindow({ isDestroyed: () => false })
   const project = { id: 'a'.repeat(32), name: 'sample' }
   let enabled = false
-  let dialogOpen = false
   const store = {
     listProjects: (ids: Set<string>) => { records.push(`list:${ids.size}`); return [project] },
     isEnabled: () => enabled,
@@ -39,8 +38,7 @@ test('project pets IPC delegates through injected store and dialog dependencies'
     getPetWindow: () => petWindow,
     getStore: () => fakeService<ProjectRoutingStore>(store),
     availablePetIds: () => new Set(['sample-pet']),
-    isDialogOpen: () => dialogOpen,
-    setDialogOpen: value => { dialogOpen = value },
+    isDialogOpen: () => false,
     showOpenDialog: async () => ({ canceled: false, filePaths: ['test-project'] }),
     chooseProjectPetTitle: () => 'Choose project',
     chooseProjectPetHelp: () => 'Choose a project folder',
@@ -60,7 +58,6 @@ test('project pets IPC delegates through injected store and dialog dependencies'
   assert.equal(await invoke(IPC_CHANNELS.projectPetsGetEnabled), false)
   assert.equal(await invoke(IPC_CHANNELS.projectPetsSetEnabled, true), true)
   assert.deepEqual(await invoke(IPC_CHANNELS.projectPetsPick), { ok: true, project })
-  assert.equal(dialogOpen, false)
   assert.deepEqual(await invoke(IPC_CHANNELS.projectPetsBind, { projectId: project.id, petId: 'sample-pet' }), { ok: true, project })
   assert.deepEqual(await invoke(IPC_CHANNELS.projectPetsBind, { projectId: 'bad', petId: 'sample-pet' }), { ok: false, error: 'invalid_project' })
   assert.deepEqual(await invoke(IPC_CHANNELS.projectPetsArchive, project.id), { ok: true })
@@ -85,7 +82,6 @@ test('project pets picker fails closed when a dialog is already open', async () 
     getStore: () => fakeService<ProjectRoutingStore>({}),
     availablePetIds: () => new Set(),
     isDialogOpen: () => true,
-    setDialogOpen: () => undefined,
     showOpenDialog: async () => { pickerCalls += 1; return { canceled: true, filePaths: [] } },
     chooseProjectPetTitle: () => 'Choose project',
     chooseProjectPetHelp: () => 'Choose a project folder',

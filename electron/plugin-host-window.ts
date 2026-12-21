@@ -3,7 +3,7 @@ import { pluginNoEgressProxy, PLUGIN_WEBRTC_IP_HANDLING_POLICY } from './plugin-
 import type { MessagePortMain } from 'electron'
 import { IPC_CHANNELS } from './ipc/channels.ts'
 import { createPluginHostProtocolHandler } from './plugin-protocol.ts'
-import { pluginHostAssets } from './plugin-host-assets.ts'
+import { isPluginHostRequestAllowed, pluginHostAssets } from './plugin-host-assets.ts'
 import { PluginHostFailureTracker, pluginHostRetryDelay, shouldRetryPluginHost } from './plugin-host-recovery.ts'
 import { PluginHostMemoryMonitor, pluginHostMemoryMb } from './plugin-host-memory.ts'
 import { dispatchPluginUiMessage, PluginUiMessageGuard, type PluginUiMessageResult } from './plugin-ui-messages.ts'
@@ -44,7 +44,6 @@ interface PluginHostRuntime {
   ready: boolean
 }
 
-const PLUGIN_SCHEME_PREFIX = 'agent-pets://plugin/'
 const PING_INTERVAL_MS = 10_000
 const PONG_TIMEOUT_MS = 30_000
 const MEMORY_POLL_INTERVAL_MS = 30_000
@@ -167,7 +166,7 @@ export class PluginHostWindowController {
     pluginSession.setPermissionCheckHandler(() => false)
     pluginSession.on('will-download', event => event.preventDefault())
     pluginSession.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, (details, callback) => {
-      callback({ cancel: !details.url.startsWith(PLUGIN_SCHEME_PREFIX) })
+      callback({ cancel: !isPluginHostRequestAllowed(details.url) })
     })
 
     const window = new BrowserWindow({

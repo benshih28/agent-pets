@@ -1,7 +1,7 @@
 // 必須是第一個 import：ES 模組依 import 順序執行，啟動標記要在其他大型模組載入前寫好。
 import { hookStartupMarker } from './main/early-hook-startup-marker'
 
-import { app, BrowserWindow, screen, ipcMain, dialog, session, protocol, powerMonitor, Notification, shell, Menu } from 'electron'
+import { app, BrowserWindow, screen, ipcMain, session, protocol, powerMonitor, Notification, shell, Menu } from 'electron'
 
 import { join } from 'path'
 
@@ -70,7 +70,7 @@ import { locale, t } from '../src/i18n'
 import { createPluginSkinPetId } from '../src/utils/pet-id.ts'
 
 import { clampWindowBounds } from './pet-window-mode'
-import { hookScriptDeployPath, installIntegration, uninstallIntegration, refreshInstalledIntegrationScripts, refreshAgentConfigIntegrations, ensurePermissionToken, ensurePresentationToken, ensurePresentationMcpScript, presentationMcpScriptPath, resolveNodeBin } from './setup'
+import { hookScriptDeployPath, installIntegration, uninstallIntegration, refreshInstalledIntegrationScripts, refreshAgentConfigIntegrations, ensurePermissionToken, ensurePresentationToken, ensurePresentationMcpScript, presentationMcpScriptPath, requireNodeBin, resolveNodeBin } from './setup'
 import { parsePetBehaviorManifest } from './pet-behavior-manifest'
 import { shouldDisableDevHardwareAcceleration } from './dev-runtime'
 import { ensureDirectoryWithin, writeFileWithin } from './ipc/pet-assets-fs.ts'
@@ -119,7 +119,7 @@ import { flushMainLog, logMain, teeConsoleToLog } from './diagnostics/main-log'
 import { acquireRunMarker } from './diagnostics/session-marker'
 import type { LocalServerListenStatus } from './local-server-listen'
 import { installChildProcessGoneLogger, installCrashGuard, runStartupStep, type StartupStepResult } from './main/crash-guard'
-import { MAX_PET_IMAGE_BYTES, MAX_PET_JSON_BYTES, MAX_PET_UNCOMPRESSED_BYTES, MAX_PET_ZIP_BYTES, MAX_PET_ZIP_ENTRIES, animateBounds, applyNormalPetBounds, assertTrustedIpcSender, availablePetIds, broadcastDesktopPreferences, broadcastHistoryUpdated, broadcastPowerSaveState, clearEdgeDwell, configureSecureProtocol, createAchievementServices, createDesktopServices, createHistoryServices, createPanelWindow, createPermissionServices, isClaudePermissionRespondEnabled, createPetWindow, createPluginServices, createPresentationServices, createProgressionServices, createProjectRoutingServices, createWindowsFullscreenServices, currentDesktopPreferences, currentHistorySummary, currentPowerSaveState, displayForBounds, enabledPluginRoot, finiteNumber, getPetsJsonPath, hidePetWindow, initializePluginCatalogAutoCheck, appUpdateRuntime, isProgressionPetId, isTrustedIpcSender, normalizeIngressEvent, persistCurrentPetWindowState, persistPetBounds, petModeState, readRegularFileWithin, refreshLocalUsage, rehomePetWindowForDisplayChange, repositionVisiblePanel, safeJoin, sanitizePetId, scheduleEdgeDwell, scheduleShimejiPositionPersist, sendIntegrationTestEvent, setActiveProgressionPet, growth, dbMaintenance, historyRuntime, localPorts, petWindowModes, pluginCatalogRuntime, pluginRuntime, reloadPetRenderers, registerRuntimeDiagnostics, exportDiagnostics, serverHealthTracker, setPetWindowMode, showPanelWindow, showPetWindow, syncPluginHost, syncWindowsFullscreenTargets, unregisterPermissionHotkeys, updateDesktopPreferences, waitForIntegrationTestReceipt, scheduleEdgeRedock, listPermissionAuditEntries, clearPermissionAuditLog, toggleMiniMode, requestPanelMinimum, resetPanelSize } from './main/runtime'
+import { MAX_PET_IMAGE_BYTES, MAX_PET_JSON_BYTES, MAX_PET_UNCOMPRESSED_BYTES, MAX_PET_ZIP_BYTES, MAX_PET_ZIP_ENTRIES, animateBounds, applyNormalPetBounds, assertTrustedIpcSender, availablePetIds, broadcastDesktopPreferences, broadcastHistoryUpdated, broadcastPowerSaveState, clearEdgeDwell, configureSecureProtocol, createAchievementServices, createDesktopServices, createHistoryServices, createPanelWindow, createPermissionServices, isClaudePermissionRespondEnabled, createPetWindow, createPluginServices, createPresentationServices, createProgressionServices, createProjectRoutingServices, createWindowsFullscreenServices, currentDesktopPreferences, currentHistorySummary, currentPowerSaveState, displayForBounds, enabledPluginRoot, finiteNumber, getPetsJsonPath, hidePetWindow, initializePluginCatalogAutoCheck, appUpdateRuntime, isProgressionPetId, isTrustedIpcSender, normalizeIngressEvent, persistCurrentPetWindowState, persistPetBounds, petModeState, readRegularFileWithin, refreshLocalUsage, rehomePetWindowForDisplayChange, repositionVisiblePanel, safeJoin, sanitizePetId, scheduleEdgeDwell, scheduleShimejiPositionPersist, sendIntegrationTestEvent, setActiveProgressionPet, growth, dbMaintenance, historyRuntime, localPorts, nativeDialogs, petWindowModes, pluginCatalogRuntime, pluginRuntime, reloadPetRenderers, registerRuntimeDiagnostics, exportDiagnostics, serverHealthTracker, setPetWindowMode, showPanelWindow, showPetWindow, syncPluginHost, syncWindowsFullscreenTargets, unregisterPermissionHotkeys, updateDesktopPreferences, waitForIntegrationTestReceipt, scheduleEdgeRedock, listPermissionAuditEntries, clearPermissionAuditLog, toggleMiniMode, requestPanelMinimum, resetPanelSize } from './main/runtime'
 
 
 
@@ -304,7 +304,7 @@ const startupStep = async (name: string, fn: () => void | Promise<void>) => {
 async function showCrashEscalationDialog(): Promise<void> {
   try {
     if (!app.isReady()) return
-    const { response } = await dialog.showMessageBox({
+    const { response } = await nativeDialogs.showMessageBox(null, {
       type: 'warning',
       title: t('reliability.crash.escalateTitle'),
       message: t('reliability.crash.escalateMessage'),
@@ -322,7 +322,7 @@ async function showCrashEscalationDialog(): Promise<void> {
 
 async function showStartupFailureDialog(): Promise<void> {
   try {
-    const { response } = await dialog.showMessageBox({
+    const { response } = await nativeDialogs.showMessageBox(null, {
       type: 'error',
       title: t('reliability.startup.failedTitle'),
       message: t('reliability.startup.failedMessage'),
@@ -676,9 +676,7 @@ async function bootstrapApp(): Promise<void> {
     onHistoryCleared: () => pruneCorruptCopies(appUserDataPaths().history, 0),
     documentsPath: () => app.getPath('documents'),
     joinPath: join,
-    showSaveDialog: (window, options) => window
-      ? dialog.showSaveDialog(window, options)
-      : dialog.showSaveDialog(options),
+    showSaveDialog: (window, options) => nativeDialogs.showSaveDialog(window, options),
     writeJsonAtomic,
     writeTextFile: (filePath, text) => fs.writeFileSync(filePath, text, { encoding: 'utf8', mode: 0o600 }),
     revealPath: filePath => shell.showItemInFolder(filePath),
@@ -709,9 +707,8 @@ async function bootstrapApp(): Promise<void> {
     getPetWindow: () => mainState.petWindow,
     getStore: () => mainState.projectRoutingStore,
     availablePetIds,
-    isDialogOpen: () => mainState.dialogOpen,
-    setDialogOpen: value => { mainState.dialogOpen = value },
-    showOpenDialog: (window, options) => dialog.showOpenDialog(window, options),
+    isDialogOpen: () => nativeDialogs.isOpen(),
+    showOpenDialog: (window, options) => nativeDialogs.showOpenDialog(window, options),
     chooseProjectPetTitle: () => t('chooseProjectPet'),
     chooseProjectPetHelp: () => t('chooseProjectPetHelp'),
     logError: (message, error) => console.error(message, error),
@@ -729,11 +726,10 @@ async function bootstrapApp(): Promise<void> {
     assertTrustedIpcSender,
     getPanelWindow: () => mainState.panelWindow,
     getPetWindow: () => mainState.petWindow,
-    isDialogOpen: () => mainState.dialogOpen,
-    setDialogOpen: value => { mainState.dialogOpen = value },
-    showOpenDialog: (window, options) => dialog.showOpenDialog(window, options),
+    isDialogOpen: () => nativeDialogs.isOpen(),
+    showOpenDialog: (window, options) => nativeDialogs.showOpenDialog(window, options),
     ensurePresentationMcpScript,
-    installOptions: () => ({ nodeExecutable: resolveNodeBin(), bridgePath: presentationMcpScriptPath() }),
+    installOptions: (write) => ({ nodeExecutable: write ? requireNodeBin() : resolveNodeBin(), bridgePath: presentationMcpScriptPath() }),
     getRegistry: () => mainState.projectMcpRegistry,
     getLocale: () => currentDesktopPreferences().locale,
     installProjectMcp,
@@ -776,8 +772,7 @@ async function bootstrapApp(): Promise<void> {
     assertTrustedIpcSender,
     getPanelWindow: () => mainState.panelWindow,
     getPetWindow: () => mainState.petWindow,
-    setDialogOpen: value => { mainState.dialogOpen = value },
-    showOpenDialog: (window, options) => dialog.showOpenDialog(window, options),
+    showOpenDialog: (window, options) => nativeDialogs.showOpenDialog(window, options),
     customPetsRoot: hookScriptDeployPath,
     safeJoin,
     sanitizePetId,

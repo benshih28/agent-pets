@@ -62,7 +62,6 @@ export const mainState = {
   resizeAnimHandle: null as ReturnType<typeof setInterval> | null,
   dragPollHandle: null as ReturnType<typeof setInterval> | null,
   shimejiPersistHandle: null as ReturnType<typeof setTimeout> | null,
-  dialogOpen: false,
   eventToken: '',
   eventServer: null as Server | null,
   agentAdapterRegistry: null as AgentAdapterRegistry | null,

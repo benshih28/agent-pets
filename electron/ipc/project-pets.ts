@@ -18,7 +18,6 @@ export interface ProjectPetsIpcDependencies {
   getStore(): ProjectRoutingStore | null
   availablePetIds(): Set<string> | Promise<Set<string>>
   isDialogOpen(): boolean
-  setDialogOpen(value: boolean): void
   showOpenDialog(window: BrowserWindow, options: DirectoryDialogOptions): Promise<DirectoryDialogResult>
   chooseProjectPetTitle(): string
   chooseProjectPetHelp(): string
@@ -57,7 +56,6 @@ export function registerProjectPetsIpc(deps: ProjectPetsIpcDependencies): void {
     const owner = deps.getPanelWindow() ?? deps.getPetWindow()
     if (!owner || owner.isDestroyed() || deps.isDialogOpen()) return { ok: false, error: 'unavailable' }
 
-    deps.setDialogOpen(true)
     let result: DirectoryDialogResult
     try {
       result = await deps.showOpenDialog(owner, {
@@ -67,8 +65,6 @@ export function registerProjectPetsIpc(deps: ProjectPetsIpcDependencies): void {
       })
     } catch {
       return { ok: false, error: 'unavailable' }
-    } finally {
-      deps.setDialogOpen(false)
     }
     if (result.canceled || result.filePaths.length === 0) return { ok: false, error: 'cancelled' }
 

@@ -14,7 +14,9 @@ import {
   fileExistsAsync,
   hookScriptDeployPath,
   hookScriptIsCurrent,
+  hookNodeExecutable,
   hookScriptPath,
+  inspectNodeBin,
   installIntegration,
   openCodeCliPluginPath,
   openCodeDesktopPluginPath,
@@ -67,10 +69,11 @@ async function nodeCheck(root: Record<string, unknown> | null) {
   const executable = root ? configuredHookExecutableFromRoot(root) : null
   if (executable === null) return check('node', 'fail', 'No Node.js executable is configured for the hook.')
   // A bare "node" depends on PATH, which GUI-launched agents often lack.
-  const usable = isAbsolute(executable) && await fileExistsAsync(executable)
+  const node = await hookNodeExecutable(executable)
+  const usable = node !== null && isAbsolute(node) && await fileExistsAsync(node) && (await inspectNodeBin(node)).supported
   return check('node', usable ? 'pass' : 'fail', usable
-    ? 'The Node.js executable used by the hook exists.'
-    : 'The Node.js executable used by the hook was not found.')
+    ? 'The Node.js executable used by the hook exists and meets the required version.'
+    : 'The Node.js executable used by the hook was not found or does not meet the required version.')
 }
 
 function agentPresenceCheck(found: boolean) {

@@ -184,7 +184,7 @@ The main-process log is `logs/main.log` inside the app's userData folder (`~/Lib
 | Symptom | What to check |
 |---------|---------------|
 | Pet stays Offline | Press **Wait for real event** and run a prompt. No event: restart the tool (hooks load at start), then **Diagnose**. |
-| Diagnose: Node.js executable missing | Install Node.js 18+, then press **Repair**; it writes the absolute path (a bare `node` fails in apps launched from Finder or the Dock). Switching nvm versions also needs a **Repair**. |
+| Diagnose: Node.js executable missing | Install Node.js 24.24+ (24 line) or 26.15.1+, then press **Repair**; it writes the absolute path (a bare `node` fails in apps launched from Finder or the Dock). Switching to a Node.js at a different path (nvm and the like) needs a **Repair**; upgrading in place needs nothing. |
 | Codex hooks not enabled | **Repair** adds `hooks = true` under `[features]` in `config.toml` inside `CODEX_HOME` (default `~/.codex`). |
 | Card: config folder cannot be used | `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `XDG_CONFIG_HOME` is relative, starts with `~`, or points to a missing folder. Fix it and restart Agent Pets. |
 | Install refused: not valid JSON | `settings.json` / `hooks.json` has comments or a syntax error. Agent Pets leaves it untouched; fix or move the file, then install again. |
@@ -199,7 +199,7 @@ The main-process log is `logs/main.log` inside the app's userData folder (`~/Lib
 
 ## Development
 
-Requires Node.js 24.15+ and pnpm 12 (pinned by `packageManager`).
+Requires Node.js 24.24+ (24 line) or 26.15.1+, enforced through `engines` in `package.json`, and pnpm 12 (pinned by `packageManager`).
 
 ```bash
 git clone https://github.com/Ponpon55837/agent-pets.git

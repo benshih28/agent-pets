@@ -21,7 +21,6 @@ export interface PetAssetIpcDependencies {
   assertTrustedIpcSender(event: IpcMainInvokeEvent, requiredWindow?: BrowserWindow | null): void
   getPanelWindow(): BrowserWindow | null
   getPetWindow(): BrowserWindow | null
-  setDialogOpen(value: boolean): void
   showOpenDialog(window: BrowserWindow, options: OpenDialogOptions): Promise<OpenDialogResult>
   customPetsRoot(): string
   safeJoin(base: string, ...parts: string[]): string | null
@@ -122,17 +121,11 @@ export function registerPetAssetIpc(deps: PetAssetIpcDependencies): void {
     const owner = deps.getPanelWindow() ?? deps.getPetWindow()
     if (!owner) return { ok: false, error: 'No window available' }
 
-    deps.setDialogOpen(true)
-    let result: OpenDialogResult
-    try {
-      result = await deps.showOpenDialog(owner, {
-        title: translate('pet.importZipTitle'),
-        filters: [{ name: 'Pet sprite kit', extensions: ['zip'] }],
-        properties: ['openFile'],
-      })
-    } finally {
-      deps.setDialogOpen(false)
-    }
+    const result = await deps.showOpenDialog(owner, {
+      title: translate('pet.importZipTitle'),
+      filters: [{ name: 'Pet sprite kit', extensions: ['zip'] }],
+      properties: ['openFile'],
+    })
     if (result.canceled || result.filePaths.length === 0) return { ok: false, error: 'cancelled' }
 
     try {
@@ -180,13 +173,11 @@ export function registerPetAssetIpc(deps: PetAssetIpcDependencies): void {
     const safeId = deps.sanitizePetId(petId)
     const owner = deps.getPanelWindow() ?? deps.getPetWindow()
     if (!safeId || !owner) return null
-    deps.setDialogOpen(true)
     const result = await deps.showOpenDialog(owner, {
       title: translate('pet.importSpriteTitle'),
       filters: [{ name: 'Images', extensions: ['webp', 'png', 'jpg'] }],
       properties: ['openFile'],
     })
-    deps.setDialogOpen(false)
     if (result.canceled || result.filePaths.length === 0) return null
     const src = result.filePaths[0]
     const sourceStat = await deps.fs.lstat(src)

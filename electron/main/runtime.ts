@@ -83,6 +83,7 @@ import { createPetWindowModeService } from './pet-window-mode-service'
 import { createHistoryRuntimeService } from './history-runtime-service'
 import { createPluginCatalogRuntime, decodeCatalogBase64 } from './plugin-catalog-runtime'
 import { createAppUpdateRuntime } from './app-update-runtime'
+import { createNativeDialogs } from './native-dialogs'
 import { createPluginRuntime } from './plugin-runtime'
 import { EMPTY_ATTENTION } from '../attention-tracker'
 import { attachHotkeyInfo, PermissionHotkeys } from '../permission-hotkeys'
@@ -833,12 +834,15 @@ export const appUpdateRuntime = createAppUpdateRuntime({
   openExternal: url => shell.openExternal(url),
 })
 
+export const nativeDialogs = createNativeDialogs(dialog)
+
 export const pluginRuntime = createPluginRuntime({
   state: mainState,
   userDataPaths: appUserDataPaths,
   pluginUiPreloadPath: join(__dirname, 'plugin-ui-preload.js'),
   tokensCss,
-  electron: { ipcMain, session, safeStorage, nativeTheme, dialog, shell, app },
+  electron: { ipcMain, session, safeStorage, nativeTheme, shell, app },
+  nativeDialogs,
   agentPetsPorts: () => Object.values(localPorts()),
   createWebContentsView: options => new WebContentsView(options),
   createPluginHostWindow: options => new PluginHostWindowController(options),
@@ -1498,7 +1502,7 @@ export function restoreWindowsHiddenByFullscreen(): void {
 
 function currentPanelBlurState() {
   return {
-    dialogOpen: mainState.dialogOpen,
+    dialogOpen: nativeDialogs.isOpen(),
     petFocused: mainState.petWindow?.isFocused() ?? false,
     pinned: mainState.panelPinned,
     modalOpen: mainState.panelModalOpen,
@@ -2128,12 +2132,11 @@ export async function exportDiagnostics(): Promise<{ ok: boolean; canceled?: boo
     recentLogLines,
     generatedAt: Date.now(),
   })
-  const parent = mainState.panelWindow && !mainState.panelWindow.isDestroyed() ? mainState.panelWindow : undefined
   const options = {
     defaultPath: join(app.getPath('documents'), `agent-pets-diagnostics-${new Date().toISOString().slice(0, 10)}.json`),
     filters: [{ name: 'JSON', extensions: ['json'] }],
   }
-  const result = parent ? await dialog.showSaveDialog(parent, options) : await dialog.showSaveDialog(options)
+  const result = await nativeDialogs.showSaveDialog(mainState.panelWindow, options)
   if (result.canceled || !result.filePath) return { ok: false, canceled: true }
   await fs.promises.writeFile(result.filePath, report, { encoding: 'utf8', mode: 0o600 })
   return { ok: true }

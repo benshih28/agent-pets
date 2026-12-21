@@ -31,7 +31,6 @@ export interface UserPanelThemeIpcDependencies {
   getRuntime(): UserPanelThemeRuntime | null
   getPanelWindow(): BrowserWindow | null
   isDialogOpen(): boolean
-  setDialogOpen(value: boolean): void
   showOpenDialog(window: BrowserWindow, options: OpenDialogOptions): Promise<{ canceled: boolean; filePaths: string[] }>
   showSaveDialog(window: BrowserWindow, options: SaveDialogOptions): Promise<{ canceled: boolean; filePath?: string }>
   translate(key: 'design.themeEditor.importDialogTitle' | 'design.themeEditor.exportDialogTitle' | 'design.themeEditor.fileFilter'): string
@@ -147,13 +146,10 @@ export function registerUserPanelThemeIpc(deps: UserPanelThemeIpcDependencies): 
     const window = deps.getPanelWindow()
     if (!window || window.isDestroyed()) return { ok: false, error: 'plugin_service_unavailable' }
     if (deps.isDialogOpen()) return { ok: false, error: 'dialog_unavailable' }
-    deps.setDialogOpen(true)
     try {
       return await run(window)
     } catch {
       return { ok: false, error: 'dialog_unavailable' }
-    } finally {
-      deps.setDialogOpen(false)
     }
   }
 

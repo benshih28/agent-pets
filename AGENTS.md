@@ -1,7 +1,8 @@
 # Agent Pets agent instructions
 
-Use the project skill at `.agents/skills/pet-skill/SKILL.md` for planning, implementation, review, testing, security checks, documentation, and version updates.
+The project skill is `.agents/skills/pet-skill/SKILL.md`; it says which reference to open for which kind of change. Conventions for `src/**` and `electron/**` code are in `.claude/skills/agent-pets-conventions/SKILL.md`.
 
-Work one roadmap phase at a time. Complete functional validation and security review, then stop for user confirmation before changing the version. Use a patch increment by default and a minor increment for a large architectural, persistent-schema, public-contract, or security-boundary change.
-
-Apply the Liquid Glass rules in `.agents/skills/pet-skill/references/liquid-glass.md` to visual changes. Preserve user-owned work and do not modify the untracked `.claude/` directory unless explicitly requested.
+- Use pnpm, not npm or npx: `pnpm lint`, `pnpm exec vue-tsc --noEmit`, `pnpm test:unit`, `pnpm exec vite build`.
+- Ask the user before changing the version in `package.json`. Merging a new version into `main` publishes a release automatically.
+- Do not use `pnpm build` or a packaged app as a routine check: the build stops any Agent Pets started from this folder, and a packaged app binds the same ports as the one the user is running. Use the isolated Electron scripts in `docs/dev/e2e-without-keychain.md`.
+- Keep user-owned work. In `.claude/`, only `skills/` belongs to the repository; leave local settings and `worktrees/` alone unless asked. The same goes for local and global MCP configs (`.mcp.json`, `opencode.json`, `.codex/config.toml`): they are gitignored, so a diff will not show an accidental change.

@@ -41,7 +41,7 @@ function harness(overrides: Partial<SessionJumpDependencies> = {}) {
     getPreferences: () => preferences,
     activateBundle: async bundleId => { calls.push(['activate', bundleId]) },
     revealDirectory: directory => { calls.push(['reveal', directory]) },
-    writeClipboard: text => { calls.push(['clipboard', text]) },
+    writeClipboard: async text => { calls.push(['clipboard', text]) },
     ...realFs,
     ...overrides,
   })

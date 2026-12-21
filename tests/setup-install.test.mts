@@ -198,7 +198,10 @@ test('full cleanup removes tokens and the deploy folder but never the user confi
 test('install.mjs is a thin wrapper around the same installer', { skip: process.platform === 'win32' }, async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-cli-home-'))
   try {
-    const env = { ...process.env, HOME: home, USERPROFILE: home, SHELL: '/bin/sh' }
+    // The login-shell lookup would find the runner's system Node, which may be older than engines.node; resolve to the Node running this test.
+    const shell = path.join(home, 'shell')
+    fs.writeFileSync(shell, `#!/bin/sh\necho '${process.execPath}'\n`, { mode: 0o755 })
+    const env = { ...process.env, HOME: home, USERPROFILE: home, SHELL: shell }
     const run = (...args: string[]) => execFileSync(process.execPath, [
       '--disable-warning=MODULE_TYPELESS_PACKAGE_JSON',
       path.join(integrations, 'install.mjs'), ...args,
@@ -208,7 +211,6 @@ test('install.mjs is a thin wrapper around the same installer', { skip: process.
     assert.throws(() => run('--claude-code'), /not valid JSON/)
     assert.equal(fs.readFileSync(path.join(home, '.claude', 'settings.json'), 'utf8'), '{ not json')
     fs.writeFileSync(path.join(home, '.claude', 'settings.json'), '{}')
-    // On macOS/Linux install.mjs needs a Node.js it can find; skip the write assertion if none is resolvable here.
     run('--list')
   } finally {
     removeTempTree(home)

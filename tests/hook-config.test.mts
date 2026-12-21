@@ -279,7 +279,7 @@ test('removing Codex hooks leaves Claude Code hooks (shared script) intact', asy
   } finally { removeTempTree(dir) }
 })
 
-import { configuredHookExecutableFromRoot, isCodexHooksFeatureEnabled, leadingExecutable } from '../electron/hook-config.ts'
+import { configuredHookExecutableFromRoot, isCodexHooksFeatureEnabled, leadingExecutable, nodeExecutableFromHookWrapper } from '../electron/hook-config.ts'
 
 test('codex hooks feature requires an explicit hooks = true under [features]', () => {
   assert.equal(isCodexHooksFeatureEnabled(null), false)
@@ -464,4 +464,14 @@ test('Windows Codex hook command launches the wrapper under PowerShell and cmd.e
   } finally {
     removeTempTree(root)
   }
+})
+
+test('nodeExecutableFromHookWrapper reads back the Node path written into agent-hook.cmd', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const template = await readFile(new URL('../integrations/agent-hook.cmd', import.meta.url), 'utf-8')
+  for (const nodePath of ['C:\\Program Files\\nodejs\\node.exe', 'C:\\Users\\a%b c\\node.exe']) {
+    const content = template.replace('__NODE_EXECUTABLE__', () => escapeCmdQuotedPath(nodePath))
+    assert.equal(nodeExecutableFromHookWrapper(content), nodePath)
+  }
+  assert.equal(nodeExecutableFromHookWrapper(template.replace('"__NODE_EXECUTABLE__" ', '')), null)
 })

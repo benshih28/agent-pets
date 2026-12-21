@@ -23,7 +23,6 @@ function fixture() {
   const pendingDeveloperFolders = new Map<string, string>()
   const developerSourceFolders = new Map<string, string>()
   let dialogResult = { canceled: false, filePaths: ['/fixture/plugin.agentpet-plugin'] }
-  let dialogOpen = false
   const plan = { token: 'fixture-plan', kind: 'new', pluginId: 'sample-plugin', version: '1.0.0' }
   const plugin = { id: 'sample-plugin', currentVersion: '1.0.0' }
   const panelPlugin: PluginPanelPlugin = {
@@ -60,8 +59,7 @@ function fixture() {
     getRegistry: () => fakeService<PluginRegistry>(registry),
     getPreferencesStore: () => fakeService<PluginPreferencesStore>(preferences),
     getPanelWindow: () => panelWindow,
-    isDialogOpen: () => dialogOpen,
-    setDialogOpen: value => { dialogOpen = value },
+    isDialogOpen: () => false,
     showOpenDialog: async (_window, options) => {
       calls.push(`dialog:${options.properties.join(',')}`)
       return dialogResult

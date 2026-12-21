@@ -1,3 +1,4 @@
+engineStrict: true
 allowBuilds:
   electron: true
   esbuild: true
@@ -10,3 +11,5 @@ overrides:
   app-builder-lib>tar: ^8.1.8
   node-gyp: ^13.2.0
   electron-builder-squirrel-windows: '-'
+minimumReleaseAgeExclude:
+  - electron@43.10.1 || 45.8.2

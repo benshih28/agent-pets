@@ -26,7 +26,6 @@ function fixture(options: { available?: boolean; dialog?: string[] | null } = {}
     pluginId: 'theme-pack', version: '1.0.0', pluginName: { 'zh-TW': '主題包', 'en-US': 'Theme Pack' }, available: options.available ?? true, themes,
   }]
   const store = new PanelThemeStore(directory)
-  let dialogOpen = false
   const window = { isDestroyed: () => false } as unknown as BrowserWindow
   const deps: PanelThemeIpcDependencies = {
     ipcMain: {
@@ -42,8 +41,7 @@ function fixture(options: { available?: boolean; dialog?: string[] | null } = {}
     getState: () => emptyPanelThemeState(),
     publish: () => { calls.push('publish') },
     getPanelWindow: () => window,
-    isDialogOpen: () => dialogOpen,
-    setDialogOpen: value => { dialogOpen = value; calls.push(`dialog:${value}`) },
+    isDialogOpen: () => false,
     showOpenDialog: async (_window, dialogOptions) => {
       calls.push(`picker:${dialogOptions.filters[0]!.extensions.join(',')}`)
       return options.dialog === null || !options.dialog?.length ? { canceled: true, filePaths: [] } : { canceled: false, filePaths: [options.dialog.shift()!] }
@@ -133,7 +131,7 @@ test('import: image_not_allowed, cancel, invalid bytes, then a JPEG with EXIF ro
   const context = fixture({ dialog: ['/photos/a.gif', '/photos/b.png', '/photos/c.jpg', '/photos/d.jpg'] })
   try {
     assert.deepEqual(await context.invoke(IPC_CHANNELS.panelThemeUserImageImport, REF, 'dark'), { ok: false, error: 'image_not_allowed' })
-    assert.equal(context.calls.includes('dialog:true'), false)
+    assert.equal(context.calls.some(call => call.startsWith('picker:')), false)
     context.files.set('/photos/a.gif', new TextEncoder().encode('GIF89a'))
     assert.deepEqual(await context.invoke(IPC_CHANNELS.panelThemeUserImageImport, REF, 'light'), { ok: false, error: 'image_invalid' })
     context.files.set('/photos/b.png', png(256, 256, { animated: true }))
@@ -151,7 +149,6 @@ test('import: image_not_allowed, cancel, invalid bytes, then a JPEG with EXIF ro
     assert.equal((await context.invoke(IPC_CHANNELS.panelThemeUserImageImport, REF, 'light') as { ok: boolean }).ok, true)
     assert.ok(context.calls.includes(`delete:theme-pack/${stored.file}`))
     assert.deepEqual(await context.invoke(IPC_CHANNELS.panelThemeUserImageImport, REF, 'light'), { ok: false, error: 'cancelled', cancelled: true })
-    assert.equal(context.calls.filter(call => call === 'dialog:false').length, context.calls.filter(call => call === 'dialog:true').length)
   } finally { context.cleanup() }
 })
 

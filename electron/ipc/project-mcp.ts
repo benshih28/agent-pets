@@ -28,13 +28,12 @@ export interface ProjectMcpIpcDependencies {
   getPanelWindow(): BrowserWindow | null
   getPetWindow(): BrowserWindow | null
   isDialogOpen(): boolean
-  setDialogOpen(value: boolean): void
   showOpenDialog(window: BrowserWindow, options: DirectoryDialogOptions): Promise<DirectoryDialogResult>
   ensurePresentationMcpScript(): void
   installProjectMcp: typeof installProjectMcp
   planProjectMcp: typeof planProjectMcp
   removeProjectMcp: typeof removeProjectMcp
-  installOptions(): ProjectMcpInstallOptions
+  installOptions(write?: boolean): ProjectMcpInstallOptions
   getRegistry(): ProjectMcpRegistryStore | null
   getLocale?(): AppLocale
 }
@@ -78,7 +77,6 @@ export function registerProjectMcpIpc(deps: ProjectMcpIpcDependencies): void {
     if (deps.isDialogOpen()) return { ok: false, error: 'Another dialog is already open' }
 
     const english = deps.getLocale?.() === 'en-US'
-    deps.setDialogOpen(true)
     let result: DirectoryDialogResult
     try {
       result = await deps.showOpenDialog(owner, {
@@ -88,8 +86,6 @@ export function registerProjectMcpIpc(deps: ProjectMcpIpcDependencies): void {
       })
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) }
-    } finally {
-      deps.setDialogOpen(false)
     }
 
     if (result.canceled || result.filePaths.length === 0) return { ok: false, cancelled: true }
@@ -119,7 +115,7 @@ export function registerProjectMcpIpc(deps: ProjectMcpIpcDependencies): void {
       if (registry && !alreadyTracked) registry.register(parsed.projectPath)
       let summary: ProjectMcpSetupSummary
       try {
-        summary = deps.installProjectMcp(parsed.projectPath, deps.installOptions(), {
+        summary = deps.installProjectMcp(parsed.projectPath, deps.installOptions(true), {
           clients: parsed.clients,
           localOnly: parsed.localOnly,
           updateStale: parsed.updateStale,
