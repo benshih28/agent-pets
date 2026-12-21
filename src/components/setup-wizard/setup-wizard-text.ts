@@ -1,6 +1,7 @@
 // onboarding-i18n 測試會讀這個檔案，確認每個後端錯誤／檢查碼都有在地化文字。
 import type { AdapterRuntimeStatus, AgentAdapterId, AgentConfigDirIgnoredReason, DiagnosticReport, InstallErrorCode, InstallOutcome } from '@/types/agent-adapter'
 import type { AgentSource } from '@/types/agent'
+import { nodeFloorList } from '@/utils/node-requirement'
 import { t, type TranslationKey } from '@/i18n'
 
 export interface ToolStatus extends AdapterRuntimeStatus {
@@ -32,7 +33,7 @@ export function outcomeText(outcome: InstallOutcome): string {
     const code = outcome.errorCode ?? 'unknown'
     const raw = outcome.errorPath ?? ''
     const isConfigIssue = code.startsWith('config_')
-    return t(INSTALL_ERROR_KEYS[code], { path: isConfigIssue ? raw : raw ? ` (${raw})` : '' })
+    return t(INSTALL_ERROR_KEYS[code], { path: isConfigIssue ? raw : raw ? ` (${raw})` : '', versions: nodeFloorList() })
   }
   return t(`onboarding.outcome.${outcome.action}`, { count: outcome.changedFiles.length })
 }
@@ -118,12 +119,12 @@ const SUMMARY_KEYS: Readonly<Record<string, TranslationKey>> = {
 
 export function checkText(check: { id: string, status: string, code?: string, message: string }): string {
   const key = check.code ? CHECK_KEYS[check.code] : undefined
-  return key ? t(key) : check.message
+  return key ? t(key, { versions: nodeFloorList() }) : check.message
 }
 
 export function checkFix(check: { id: string, status: string }): string {
   const key = check.status === 'pass' ? undefined : FIX_KEYS[check.id]
-  return key ? t(key) : ''
+  return key ? t(key, { versions: nodeFloorList() }) : ''
 }
 
 export function summaryText(tool: ToolStatus): string {

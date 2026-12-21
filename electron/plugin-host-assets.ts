@@ -244,10 +244,17 @@ scope.onmessage = async ({ data }) => {
 }
 `
 
+export const PLUGIN_HOST_WORKER_URL = 'data:text/javascript;charset=utf-8,' + encodeURIComponent(workerBootstrap)
+
+// Electron 45+ routes data: worker scripts through webRequest; the host session admits only its own assets and this one worker.
+export function isPluginHostRequestAllowed(url: string): boolean {
+  return url.startsWith('agent-pets://plugin/') || url === PLUGIN_HOST_WORKER_URL
+}
+
 export const pluginHostAssets: PluginProtocolAssets = {
   'index.html': '<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src agent-pets://plugin; worker-src data:; connect-src \'none\'; img-src agent-pets://plugin; style-src agent-pets://plugin; frame-src \'none\'; object-src \'none\'; base-uri \'none\'; form-action \'none\'"></head><body><script type="module" src="agent-pets://plugin/_host/host.js"></script></body></html>',
   'host.js': String.raw`
-const workerSource = ${JSON.stringify(workerBootstrap)}
+const workerUrl = ${JSON.stringify(PLUGIN_HOST_WORKER_URL)}
 const workers = new Map()
 const terminateTimers = new Set()
 let portAccepted = false
@@ -265,7 +272,7 @@ window.addEventListener('message', (event) => {
         if (!${PLUGIN_ID_PATTERN}.test(pluginId)
           || typeof token !== 'string' || !/^[a-f0-9-]{36}$/.test(token) || workers.has(pluginId)) return
         try {
-          const worker = new Worker('data:text/javascript;charset=utf-8,' + encodeURIComponent(workerSource), { type: 'module', name: pluginId })
+          const worker = new Worker(workerUrl, { type: 'module', name: pluginId })
           workers.set(pluginId, worker)
           worker.onmessage = ({ data: message }) => {
             if (!message || typeof message !== 'object') return

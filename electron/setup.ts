@@ -40,6 +40,7 @@ import {
   codexHookCommand,
   ensureAgentPetsHookEntries,
   escapeCmdQuotedPath,
+  nodeExecutableFromHookWrapper,
   disableCodexHooksFeatureText,
   enableCodexHooksFeatureText,
   fileHasAgentPetsHooksAsync,
@@ -64,27 +65,38 @@ function appDataDir(): string {
 
 const nodeResolver = createNodeResolver()
 
-// May return a bare "node": only for non-install callers (e.g. project MCP).
+// May return a bare "node": only for read-only callers (e.g. listing project MCP); writes use requireNodeBin().
 export function resolveNodeBin(): string {
   return nodeResolver.peek()?.path ?? nodeResolver.resolveSync()?.path ?? 'node'
 }
 
-export async function prepareNodeForInstall(): Promise<NodeInfo> {
-  const fixed = setupEnvironment().nodePath?.()
-  if (fixed) return { path: fixed, version: null, supported: true }
-  const info = await nodeResolver.resolve()
+export function inspectNodeBin(nodePath: string): Promise<NodeInfo> {
+  return nodeResolver.inspect(nodePath)
+}
+
+// The Node a configured hook actually runs: on Windows the hook points at the wrapper, which holds the Node path.
+export async function hookNodeExecutable(executable: string): Promise<string | null> {
+  if (path.resolve(executable).toLowerCase() !== hookWrapperPath().toLowerCase()) return executable
+  try { return nodeExecutableFromHookWrapper(await fsp.readFile(executable, 'utf-8')) } catch { return null }
+}
+
+function assertSupported(info: NodeInfo | null): NodeInfo {
   if (!info) throw new NodeNotFoundError()
   if (!info.supported) throw new NodeUnsupportedError(info.version)
   return info
 }
 
-// prepareNodeForInstall() must have succeeded first.
-function requireNodeBin(): string {
+export async function prepareNodeForInstall(): Promise<NodeInfo> {
   const fixed = setupEnvironment().nodePath?.()
-  if (fixed) return fixed
-  const info = nodeResolver.peek() ?? nodeResolver.resolveSync()
-  if (!info) throw new NodeNotFoundError()
-  return info.path
+  return assertSupported(fixed ? await nodeResolver.inspect(fixed) : await nodeResolver.resolve())
+}
+
+// The Node path written into hooks and MCP bridges; meets engines.node unless `strict` is false (automatic startup refresh).
+export function requireNodeBin(strict = true): string {
+  const fixed = setupEnvironment().nodePath?.()
+  if (fixed && !strict) return fixed
+  const info = fixed ? nodeResolver.inspectSync(fixed) : nodeResolver.peek() ?? nodeResolver.resolveSync()
+  return (strict ? assertSupported(info) : info ?? assertSupported(null)).path
 }
 
 // OpenCode scans "plugin" (singular), not "plugins", and only picks up .js files there, not .mjs.
@@ -483,17 +495,17 @@ async function hookScriptContentAsync(): Promise<string> {
   return fsp.readFile(path.join(integrationsDir(), 'agent-hook.mjs'), 'utf-8')
 }
 
-async function hookWrapperContentAsync(): Promise<string> {
+async function hookWrapperContentAsync(strict: boolean): Promise<string> {
   return (await fsp.readFile(path.join(integrationsDir(), 'agent-hook.cmd'), 'utf-8'))
-    .replace('__NODE_EXECUTABLE__', () => escapeCmdQuotedPath(requireNodeBin()))
+    .replace('__NODE_EXECUTABLE__', () => escapeCmdQuotedPath(requireNodeBin(strict)))
 }
 
-async function installHookScript(): Promise<ConfigWriteResult[]> {
+async function installHookScript(strict = true): Promise<ConfigWriteResult[]> {
   await ensureTokenAsync(eventTokenPath(), 'event')
   await fsp.mkdir(hookScriptDeployPath(), { recursive: true })
   const results = [await writeManagedAsync(hookScriptPath(), await hookScriptContentAsync())]
   if (IS_WIN) {
-    results.push(await writeManagedAsync(hookWrapperPath(), await hookWrapperContentAsync()))
+    results.push(await writeManagedAsync(hookWrapperPath(), await hookWrapperContentAsync(strict)))
   }
   if (!IS_WIN) {
     try { await fsp.chmod(hookScriptPath(), 0o700) } catch {}
@@ -993,10 +1005,13 @@ async function uninstallClaudeCode(): Promise<void> {
 }
 
 // Older Windows builds used Electron's process.execPath as the hook runtime, so their hooks recursively launch the app on every event.
-async function rewriteInstalledAgentPetsHooks(filePath: string, target: 'codex' | 'claude'): Promise<boolean> {
+// `strict` is for a user-pressed Repair; the automatic startup refresh must never fail on Node.
+async function rewriteInstalledAgentPetsHooks(filePath: string, target: 'codex' | 'claude', strict: boolean): Promise<boolean> {
   const hookPath = hookScriptPath()
   const codexCommand = codexHookCommand({ isWindows: true, nodeBin: '', hookScript: hookPath, wrapper: hookWrapperPath() })
-  const nodeBin = target === 'claude' ? ((nodeResolver.peek() ?? await nodeResolver.resolve())?.path ?? '') : ''
+  const node = target === 'claude' ? (nodeResolver.peek() ?? await nodeResolver.resolve()) : null
+  if (strict && target === 'claude') assertSupported(node)
+  const nodeBin = node?.path ?? ''
   if (target === 'claude' && !nodeBin) return false // cannot repair without a real Node path
   return rewriteAgentPetsHookCommands(filePath, (hook) => {
     // Never rewrite user config just because the Node path changed: only repair hooks that run through the Electron executable.
@@ -1023,13 +1038,13 @@ async function rewriteInstalledAgentPetsHooks(filePath: string, target: 'codex' 
   })
 }
 
-async function repairWindowsInstalledHooksUnlocked(): Promise<void> {
+async function repairWindowsInstalledHooksUnlocked(strict = false): Promise<void> {
   if (!IS_WIN) return
 
-  const codexChanged = await rewriteInstalledAgentPetsHooks(codexHooksPath(), 'codex')
-  const claudeChanged = await rewriteInstalledAgentPetsHooks(claudeCodeSettingsPath(), 'claude')
+  const codexChanged = await rewriteInstalledAgentPetsHooks(codexHooksPath(), 'codex', strict)
+  const claudeChanged = await rewriteInstalledAgentPetsHooks(claudeCodeSettingsPath(), 'claude', strict)
 
-  if (codexChanged || claudeChanged) await installHookScript()
+  if (codexChanged || claudeChanged) await installHookScript(strict)
 }
 
 // Token 要在啟動當下同步拿到（事件／權限 server 立刻要用），其餘檔案改寫丟到背景，不阻塞啟動。
@@ -1050,7 +1065,7 @@ function refreshInstalledIntegrationFiles(appVersion?: string, options: { deferA
       console.error('Presentation MCP script refresh skipped', error)
     }
     try {
-      if (await fileExistsAsync(hookScriptPath())) await installHookScript()
+      if (await fileExistsAsync(hookScriptPath())) await installHookScript(false)
       if (await fileExistsAsync(openCodeDesktopPluginPath())) {
         await writeTextAtomicAsync(openCodeDesktopPluginPath(), openCodePluginContent('opencode-desktop'))
       }
@@ -1209,7 +1224,7 @@ function upgradeClaudeCodeHooksOnce(appVersion: string): Promise<ConfigWriteResu
 }
 
 function repairWindowsInstalledHooks(): Promise<void> {
-  return serializeInstaller(repairWindowsInstalledHooksUnlocked)
+  return serializeInstaller(() => repairWindowsInstalledHooksUnlocked(true))
 }
 
 function refreshAgentConfigIntegrations(appVersion?: string): Promise<void> {

@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
-import type { App, BrowserWindow, Dialog, IpcMain, IpcMainEvent, IpcMainInvokeEvent, NativeTheme, SafeStorage, Session, Shell, WebContentsView } from 'electron'
+import type { App, BrowserWindow, IpcMain, IpcMainEvent, IpcMainInvokeEvent, MessageBoxOptions, MessageBoxReturnValue, NativeTheme, SafeStorage, Session, Shell, WebContentsView } from 'electron'
 import { IPC_CHANNELS } from '../ipc/channels.ts'
-import { createHostMessageBox } from './host-message-box.ts'
 import { registerPluginFeedIpc } from '../ipc/plugin-feed.ts'
 import { registerPluginPanelUiIpc } from '../ipc/plugin-panel-ui.ts'
 import { registerPluginSettingsIpc } from '../ipc/plugin-settings.ts'
@@ -50,11 +49,12 @@ import type { PluginSkinFallbackInfo, MainState } from './state.ts'
 import { PanelThemeRuntime } from './panel-theme-runtime.ts'
 import type { LogLevel } from '../diagnostics/logger.ts'
 import type { PluginPanelRect } from '../plugin-panel-window.ts'
+import type { NativeDialogs } from './native-dialogs.ts'
 import type { UserDataPaths } from './user-data-paths.ts'
 import { recordOrEmpty } from '../value-guards.ts'
 
 export type PluginRuntimeState = Pick<MainState,
-  | 'developerSourceFolders' | 'dialogOpen' | 'nextPluginEnableOrder' | 'panelThemeRuntime' | 'panelWindow'
+  | 'developerSourceFolders' | 'nextPluginEnableOrder' | 'panelThemeRuntime' | 'panelWindow'
   | 'pendingDeveloperFolders' | 'pendingPluginPlanIds' | 'pendingPluginSkinFallbacks' | 'petWindow'
   | 'pluginAgentStatusController' | 'pluginBadgeController' | 'pluginBroker' | 'pluginCatalogAutoCheckSchedule'
   | 'pluginCatalogCache' | 'pluginCommandController' | 'pluginDeveloperModeWatcher' | 'pluginEnableOrder'
@@ -77,10 +77,10 @@ export interface PluginRuntimeDeps {
     session: { fromPartition(partition: string): Session }
     safeStorage: SafeStorage
     nativeTheme: Pick<NativeTheme, 'shouldUseDarkColors'>
-    dialog: Pick<Dialog, 'showMessageBox' | 'showOpenDialog' | 'showSaveDialog'>
     shell: Pick<Shell, 'openExternal'>
     app: Pick<App, 'getVersion' | 'getAppMetrics'>
   }
+  nativeDialogs: NativeDialogs
   agentPetsPorts(): number[]
   createWebContentsView(options: ConstructorParameters<typeof WebContentsView>[0]): WebContentsView
   createPluginHostWindow(options: ConstructorParameters<typeof PluginHostWindowController>[0]): PluginHostWindowController
@@ -128,16 +128,15 @@ export function createPluginRuntime(deps: PluginRuntimeDeps): PluginRuntime {
     pluginPanelSnapshot, openPluginPanelViewForPlugin, showPanelWindow, finiteNumber, readPluginPanelRect,
     createMainPluginCatalogGateway, logMain, tokensCss, locale, agentPetsPorts,
   } = deps
-  const { ipcMain, session, safeStorage, nativeTheme, dialog, shell, app } = deps.electron
+  const { ipcMain, session, safeStorage, nativeTheme, shell, app } = deps.electron
+  const { nativeDialogs } = deps
   const appUserDataPaths = deps.userDataPaths
   const t = deps.translate
 
-  const showHostDialog = createHostMessageBox({
-    dialog,
-    parent: () => mainState.panelWindow && !mainState.panelWindow.isDestroyed() ? mainState.panelWindow
-      : mainState.petWindow && !mainState.petWindow.isDestroyed() ? mainState.petWindow : undefined,
-    setDialogOpen: open => { mainState.dialogOpen = open },
-  })
+  function showHostDialog(options: MessageBoxOptions): Promise<MessageBoxReturnValue> {
+    const panel = mainState.panelWindow
+    return nativeDialogs.showMessageBox(panel && !panel.isDestroyed() ? panel : mainState.petWindow, options)
+  }
 
   async function confirmPortTerminate(request: TerminateConfirmRequest): Promise<boolean> {
     const name = mainState.pluginRuntimeContexts.get(request.pluginId)?.manifest.name[locale.value] ?? request.pluginId
@@ -647,9 +646,8 @@ export function createPluginRuntime(deps: PluginRuntimeDeps): PluginRuntime {
       getRegistry: () => mainState.pluginRegistry,
       getPreferencesStore: () => mainState.pluginPreferences,
       getPanelWindow: () => mainState.panelWindow,
-      isDialogOpen: () => mainState.dialogOpen,
-      setDialogOpen: value => { mainState.dialogOpen = value },
-      showOpenDialog: (window, options) => dialog.showOpenDialog(window, options),
+      isDialogOpen: () => nativeDialogs.isOpen(),
+      showOpenDialog: (window, options) => nativeDialogs.showOpenDialog(window, options),
       translate: key => t(key),
       fs: fs.promises,
       maxArchiveBytes: PLUGIN_ARCHIVE_SKIN_MAX_BYTES,
@@ -681,9 +679,8 @@ export function createPluginRuntime(deps: PluginRuntimeDeps): PluginRuntime {
       getState: () => mainState.panelThemeRuntime?.getState() ?? emptyPanelThemeState(),
       publish: () => mainState.panelThemeRuntime?.publish(),
       getPanelWindow: () => mainState.panelWindow,
-      isDialogOpen: () => mainState.dialogOpen,
-      setDialogOpen: value => { mainState.dialogOpen = value },
-      showOpenDialog: (window, options) => dialog.showOpenDialog(window, options),
+      isDialogOpen: () => nativeDialogs.isOpen(),
+      showOpenDialog: (window, options) => nativeDialogs.showOpenDialog(window, options),
       translate: key => t(key),
       readUserImage: readUserImageSource,
       prepareUserImage,
@@ -698,10 +695,9 @@ export function createPluginRuntime(deps: PluginRuntimeDeps): PluginRuntime {
       assertPluginPanelSender,
       getRuntime: () => mainState.panelThemeRuntime,
       getPanelWindow: () => mainState.panelWindow,
-      isDialogOpen: () => mainState.dialogOpen,
-      setDialogOpen: value => { mainState.dialogOpen = value },
-      showOpenDialog: (window, options) => dialog.showOpenDialog(window, options),
-      showSaveDialog: (window, options) => dialog.showSaveDialog(window, options),
+      isDialogOpen: () => nativeDialogs.isOpen(),
+      showOpenDialog: (window, options) => nativeDialogs.showOpenDialog(window, options),
+      showSaveDialog: (window, options) => nativeDialogs.showSaveDialog(window, options),
       translate: key => t(key),
       readImportFile: readUserPanelThemeImportFile,
       writeExportFile: writeUserPanelThemeExportFile,

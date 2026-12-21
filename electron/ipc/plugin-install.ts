@@ -27,7 +27,6 @@ export interface PluginInstallIpcDependencies {
   getPreferencesStore(): PluginPreferencesStore | null
   getPanelWindow(): BrowserWindow | null
   isDialogOpen(): boolean
-  setDialogOpen(value: boolean): void
   showOpenDialog(window: BrowserWindow, options: DialogOptions): Promise<FilePickerResult>
   translate(key: 'pluginNativePickerTitle' | 'pluginDeveloperFolderPickerTitle'): string
   fs: InstallFileSystem
@@ -57,7 +56,6 @@ export function registerPluginInstallIpc(deps: PluginInstallIpcDependencies): vo
       return { ok: false, error: 'plugin_service_unavailable' }
     }
     if (deps.isDialogOpen()) return { ok: false, error: 'dialog_unavailable' }
-    deps.setDialogOpen(true)
     let selection: FilePickerResult
     try {
       selection = await deps.showOpenDialog(panelWindow, {
@@ -67,8 +65,6 @@ export function registerPluginInstallIpc(deps: PluginInstallIpcDependencies): vo
       })
     } catch {
       return { ok: false, error: 'plugin_action_failed' }
-    } finally {
-      deps.setDialogOpen(false)
     }
     if (selection.canceled || selection.filePaths.length === 0) {
       return { ok: false, error: 'cancelled', cancelled: true }
@@ -101,7 +97,6 @@ export function registerPluginInstallIpc(deps: PluginInstallIpcDependencies): vo
     }
     if (preferences.get().developerMode !== true) return { ok: false, error: 'not_permitted' }
     if (deps.isDialogOpen()) return { ok: false, error: 'dialog_unavailable' }
-    deps.setDialogOpen(true)
     let selection: FilePickerResult
     try {
       selection = await deps.showOpenDialog(panelWindow, {
@@ -110,8 +105,6 @@ export function registerPluginInstallIpc(deps: PluginInstallIpcDependencies): vo
       })
     } catch {
       return { ok: false, error: 'plugin_action_failed' }
-    } finally {
-      deps.setDialogOpen(false)
     }
     if (selection.canceled || selection.filePaths.length === 0) {
       return { ok: false, error: 'cancelled', cancelled: true }

@@ -1,77 +1,61 @@
 ---
 name: pet-skill
-description: Project-specific workflow and architecture guide for Agent Pets. Use when an agent plans, implements, reviews, tests, secures, documents, or versions changes in this Electron/Vue desktop-pet repository, especially roadmap phases, hooks and event ingestion, pet UI, Liquid Glass styling, permissions, quota, custom sprites, multi-pet behavior, packaging, or releases.
+description: Architecture boundaries, validation and release rules for Agent Pets, an Electron/Vue desktop pet. Use when planning, implementing, reviewing, testing, securing, documenting or versioning changes in this repository, including hooks and event ingestion, pet and panel UI, permissions, quota, sprites, plugins, packaging and releases.
 ---
 
-# Agent Pets project workflow
+# Agent Pets project guide
 
-Work in Traditional Chinese for user-facing plans, phase reports, and handoffs. Keep code identifiers and established UI copy consistent with the source.
+Write user-facing plans, reports and handoffs in Traditional Chinese. Keep code identifiers and established UI copy as they are in the source.
 
-## Start every task
+## Open only what the task needs
 
-1. Read `git status --short`, `package.json`, the relevant source, and repository instructions before editing.
-2. Preserve user-owned changes. The untracked `.claude/` directory is not part of the skill and must not be modified unless the user explicitly requests it.
-3. Read [project-map.md](references/project-map.md) for source ownership, runtime boundaries, and package-manager rules.
-4. Read the relevant section of [Desktop Pet Architecture v2](../../../docs/architecture/Desktop-Pet-Architecture-v2-Feature-Roadmap.zh-TW.md) for roadmap or architecture work.
-5. For any visual or interaction change, read [liquid-glass.md](references/liquid-glass.md) and [ui-design-system.md](references/ui-design-system.md).
-6. For every roadmap phase, release, security-sensitive change, or version update, read [phase-gates.md](references/phase-gates.md).
-7. For package installation, build, packaging, or environment repair, read [build-environment.md](references/build-environment.md).
+| Task | Read |
+| --- | --- |
+| Finding the owner of a behaviour, or touching a contract, registry, port, storage key or IPC channel | Search [project-map.md](references/project-map.md) for the file or concept; it is long, so read the matching entries rather than all of it |
+| Visual or interaction change | [ui-design-system.md](references/ui-design-system.md); add [liquid-glass.md](references/liquid-glass.md) when a floating surface, blur or window chrome changes |
+| Security boundary, persisted data, phase completion or version change | [phase-gates.md](references/phase-gates.md) |
+| Install, lint, real-app check, packaging, signing or release | [build-environment.md](references/build-environment.md) |
+| Roadmap or architecture work | The relevant section of [Desktop Pet Architecture v2](../../../docs/architecture/Desktop-Pet-Architecture-v2-Feature-Roadmap.zh-TW.md) |
 
-## Preserve architecture boundaries
+A small fix usually needs none of these beyond the code itself. Where a reference and the code disagree, trust the code and correct the reference in the same change.
 
-- Treat hooks and Agent Adapters as observed fact sources; normalize events before product policies consume them.
-- Keep Electron-native operations in the main process and expose only narrow, typed preload methods.
-- Validate every IPC sender and payload in the main process. TypeScript types do not replace runtime checks.
-- Keep permission handling in an isolated Control Plane. Never accept arbitrary callback URLs, commands, ports, or response pipes from generic events or MCP.
-- Keep MCP presentation-only: status, reaction, and speech. Do not add command, file, permission, XP, or achievement mutation tools.
-- Keep mood short-term and XP long-term. Use idempotent ledgers for durable rewards.
-- Extract focused services from `electron/main.ts` incrementally; do not combine a feature with a broad rewrite.
-- Keep per-state data in the agent-state registries, per-source and per-family data in `AGENT_SOURCE_REGISTRY` / `AGENT_FAMILY_REGISTRY`, and per-cue sound data in `src/types/sound.ts`; freeze registries with `deepFreeze` from `src/types/freeze.ts`; do not add a parallel switch, table or source list (see [project-map.md](references/project-map.md)).
-- Treat Traditional Chinese UI copy as a cross-phase acceptance requirement; do not add a new user-visible surface without its Traditional Chinese wording or an explicitly recorded localization gap.
-- Reuse `src/i18n.ts` for renderer and Electron-native user-visible copy; keep canonical status, agent, MCP, and token terms stable when they are part of an external contract.
+## Architecture boundaries
+
+- Hooks and Agent Adapters are observed fact sources; normalize events before product policies consume them.
+- Electron-native operations stay in the main process behind narrow, typed preload methods. Validate every IPC sender and payload there, because TypeScript types do not exist at run time.
+- Permission handling stays in an isolated Control Plane. Generic events and MCP never supply callback URLs, commands, ports or response pipes: any local token holder can send them.
+- MCP is presentation-only (status, reaction, speech). It gets no command, file, permission, XP or achievement mutation tools.
+- Mood is short-term and XP is long-term. Durable rewards go through idempotent ledgers, so a replayed event cannot pay twice.
+- Per-state, per-source, per-family and per-cue data live in the existing registries (see [project-map.md](references/project-map.md)), frozen with `deepFreeze`. A parallel switch, table or source list drifts from them.
+- Fix behaviour for every state and agent that shares the cause, with the differences as registry data rather than branches for one agent.
+- Extract focused services from `electron/main/runtime.ts` incrementally; do not combine a feature with a broad rewrite.
+- New user-visible text goes through the locale files with Traditional Chinese and English wording. Agent states, product names, MCP and token terms stay as they are: they are external contract terms.
 
 ## Keep comments rare
 
-Comments cost every agent that reads the file context without explaining the project. Background, history, and design rationale belong in phase reports, `docs/`, or Work Intelligence Knowledge; look them up there (`work_recall`, Knowledge pages) instead of writing them into code.
+Comments cost every agent that reads the file context without explaining the project. Background, history and design rationale belong in phase reports, `docs/` or the project's work records.
 
-- Default to no comment. Names, types, registries, and test names carry the meaning.
-- Keep a comment only when removing it would likely lead the next reader to break the code: a platform or third-party quirk, an external contract value, an ordering, security, or concurrency invariant, or a deliberate trade-off that looks like a bug. One or two lines; say why, not what.
-- Always keep functional markers: shebangs, `/// <reference …>`, `<!-- raw-control: <理由> -->`, `eslint-disable*`, `@ts-expect-error`, and the reason next to an `as unknown as` cast.
-- On exported plugin, MCP, IPC, or persisted types, keep a short doc comment only for what the type cannot say (units, ranges, who writes it, stability).
-- Delete: comments that restate the code, section banners (`// --- … ---`), change history ("改成…", "原本…", phase or version notes), commented-out code, step-by-step narration in tests, and long design essays.
-- Write any new comment in Traditional Chinese. Do not translate an existing comment just to change its language.
+- Default to no comment. Names, types, registries and test names carry the meaning.
+- Keep a comment only when removing it would likely lead the next reader to break the code: a platform or third-party quirk, an external contract value, an ordering, security or concurrency invariant, or a deliberate trade-off that looks like a bug. One or two lines; say why, not what.
+- Keep functional markers: shebangs, `/// <reference …>`, `<!-- raw-control: <理由> -->`, `eslint-disable*`, `@ts-expect-error`, and the reason next to an `as unknown as` cast.
+- On exported plugin, MCP, IPC or persisted types, keep a short doc comment only for what the type cannot say (units, ranges, who writes it, stability).
+- Leave out section banners, change history, commented-out code and step-by-step narration in tests.
+- Write new comments in Traditional Chinese. Do not translate an existing comment just to change its language.
 
-## Implement one phase at a time
+## Scope and approval
 
-1. Establish the phase baseline and acceptance criteria before editing.
-2. Make the smallest coherent change that satisfies the active phase.
-3. Add or update contract, negative, regression, and runtime tests in proportion to risk.
-4. Run the functional, visual, security, packaging, and diff checks in `phase-gates.md`.
-5. Write a phase report under `docs/phase-reports/` with evidence, residual risks, and a recommended version increment.
-6. Stop for user confirmation after the phase passes. Do not update the version beforehand.
-7. After explicit confirmation, update the patch version by default. Use a minor increment for a large architectural, persistent-schema, public-contract, or security-boundary change. Re-run validation after changing the version.
+- Keep each change to one coherent purpose. For roadmap work that is one phase; a small fix needs no phase report.
+- When the user hands over a whole multi-phase task, continue from phase to phase without asking, and change the version once, after the last phase.
+- Otherwise stop when the phase passes and report the result.
+- Ask before changing the version, and do not create a tag or release by hand: CI does both when a new version reaches `main`.
 
-## Validate the requested surface
+## Evidence
 
-- Do not treat an HTTP 204, static config, type-check, or build as proof of visible behavior.
-- For hooks, verify delivery, canonical mapping, store/projection state, and rendered pet state separately.
-- For desktop UI, verify a real Electron flow, not only a browser component.
-- For transparent windows, test rendered hit targets, click-through, the pet display work area, and multi-monitor/DPI behavior when affected.
-- For packaged Windows hooks, resolve a real `node.exe`; never use the packaged app executable as a Node interpreter.
-- Record untested macOS/Linux behavior as residual risk. Do not infer it from Windows.
+Match the check to what changed; [build-environment.md](references/build-environment.md) has the commands.
 
-## Maintain visual consistency
-
-- Apply Liquid Glass as a restrained functional layer for floating controls, navigation, status pills, popovers, and transient actions.
-- Keep content lists and settings in a stable content layer. Avoid glass-on-glass and repeated nested blur.
-- Prefer the regular, legible treatment. Use a clear treatment only over visually rich content with a tested dimming layer.
-- Provide opaque/high-contrast and reduced-motion fallbacks. Verify light and dark wallpapers and focus states.
-- Preserve the pet and existing visual personality; do not restyle unrelated surfaces in a feature phase.
-- Use the token layer (`src/styles/tokens.css`: colour, type, spacing including the `--space-0-5/1-5/2-5` half steps, `--transition-*`/`--duration-*`/`--ease-*` motion) and the shared primitives (`src/components/ui/`) documented in [ui-design-system.md](references/ui-design-system.md) instead of hand-rolling a new button, card, toggle, dropdown, progress bar, confirmation dialog, or icon. This app ships for both Windows and macOS; a plain-text glyph icon or a `window.confirm()` dialog is a cross-platform bug, not a style choice.
-
-## Package and version
-
-- Use `pnpm` and `pnpm-lock.yaml`; do not introduce `package-lock.json`.
-- Keep `package.json` and `pnpm-lock.yaml` version metadata aligned.
-- Never bump the version merely because implementation started or tests passed. Wait for explicit user approval of the completed phase.
-- Do not create a Git tag, release, or publish artifact unless the user explicitly requests it.
+- An HTTP 204, static config, type-check or build does not prove visible behaviour.
+- For hooks, verify delivery, canonical mapping, store state and the rendered pet separately; each has failed while the others passed.
+- For desktop UI, verify a real Electron flow in the isolated, off-screen app, not only a browser component. Never take focus or open native dialogs in front of the user; if a check needs real focus, ask first.
+- For transparent windows, test hit targets, click-through, the work area and multi-monitor/DPI behaviour when affected.
+- Packaged Windows hooks need a real `node.exe`; the packaged app cannot act as a Node interpreter because the run-as-node fuse is off.
+- Say what was not tested. Windows results do not cover macOS or Linux.

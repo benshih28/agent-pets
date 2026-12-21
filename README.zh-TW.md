@@ -184,7 +184,7 @@ Hook 會附上每次安裝專屬的 `X-Agent-Pets-Token` 標頭（讀自 `~/.des
 | 症狀 | 檢查項目 |
 |------|----------|
 | 寵物一直顯示離線 | 按**等待真實事件**並執行一個提示詞。沒有事件：重新啟動工具（hook 在啟動時載入），再按**診斷**。 |
-| 診斷：找不到 Node.js 執行檔 | 安裝 Node.js 18 以上，然後按**修復**；它會寫入絕對路徑（從 Finder 或 Dock 啟動的 App 找不到單純的 `node`）。切換 nvm 版本後也需要**修復**。 |
+| 診斷：找不到 Node.js 執行檔 | 安裝 Node.js 24.24+（24 系列）或 26.15.1+，然後按**修復**；它會寫入絕對路徑（從 Finder 或 Dock 啟動的 App 找不到單純的 `node`）。切換到不同路徑的 Node.js（如 nvm）後需要**修復**；原地升級則不用。 |
 | Codex hooks 未啟用 | **修復**會在 `CODEX_HOME`（預設 `~/.codex`）內 `config.toml` 的 `[features]` 加入 `hooks = true`。 |
 | 卡片：設定目錄無法使用 | `CLAUDE_CONFIG_DIR`、`CODEX_HOME` 或 `XDG_CONFIG_HOME` 是相對路徑、以 `~` 開頭，或指向不存在的資料夾。修正後重新啟動 Agent Pets。 |
 | 安裝被拒：不是有效的 JSON | `settings.json`／`hooks.json` 含註解或語法錯誤。Agent Pets 不會動它；請修正或移開該檔案後再安裝。 |
@@ -199,7 +199,7 @@ Hook 會附上每次安裝專屬的 `X-Agent-Pets-Token` 標頭（讀自 `~/.des
 
 ## 開發
 
-需要 Node.js 24.15+ 與 pnpm 12（由 `packageManager` 鎖定）。
+需要 Node.js 24.24+（24 系列）或 26.15.1+（由 `package.json` 的 `engines` 強制檢查），以及 pnpm 12（由 `packageManager` 鎖定）。
 
 ```bash
 git clone https://github.com/Ponpon55837/agent-pets.git

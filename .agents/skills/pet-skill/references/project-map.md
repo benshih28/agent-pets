@@ -1,10 +1,11 @@
 # Agent Pets project map
 
+Ownership and contracts by area. Search for the file, constant or concept you are changing; there is no need to read it through. The strings and numbers marked as contracts are used by installed hooks, saved data or plugins, so changing one is a migration.
+
 ## Runtime and tooling
 
-- Stack: Electron 43, Vue 3, Pinia, TypeScript, Vite, electron-builder.
-- Package manager: `pnpm@12.8.1`; authoritative lockfile: `pnpm-lock.yaml`.
-- Current baseline when this reference was written: `0.5.7`. Always re-read `package.json` because this value will change.
+- Stack: Electron, Vue 3, Pinia, TypeScript, Vite, electron-builder; versions, the pnpm pin and the Node floor (`engines.node`) are in `package.json`.
+- The synchronous `safeStorage` methods are deprecated in the installed Electron; check their status before a major upgrade.
 - Renderer entry: `src/main.ts` and `src/App.vue`.
 - Electron composition root: `electron/main.ts`.
 - Main-process runtime: `electron/main/runtime.ts` owns window, desktop, protocol, permission, presentation and event lifecycle helpers and creates one instance of each extracted service; `electron/main/state.ts` owns the shared main-process service/window state. Extracted services take a `Pick<MainState, …>` plus callbacks, never import `runtime.ts` or Electron values, and expose `dispose()` called from `teardownMainServices()` in `main.ts`: `plugin-runtime.ts` (`createPluginRuntime` → `{ start, dispose }`, the plugin controllers, stores and IPC registrars, released in a fixed order), `plugin-catalog-runtime.ts` (catalog gateway and the hourly auto-check), `app-update-runtime.ts` (opt-in GitHub Releases check that only notifies; the URL is a constant in `electron/app-update.ts`, networking reuses `pluginNetworkClient`, and it shares `DailyCheckSchedule` from `electron/daily-check-schedule.ts` with the plugin catalog), `db-maintenance-service.ts` (user-triggered retention prune + `PRAGMA optimize`/`VACUUM` via `electron/sqlite-maintenance.ts`; refuses during a transaction or local usage scan, never runs at startup), `growth-service.ts` (progression and achievement stores, achievement retry, local token ledger, history reconcile, growth reset with its persisted `growth_reset_at` floor, progression/achievement broadcasts and the event hot-path `handleEvent`), `history-runtime-service.ts` (history database, local usage scans and their timers), `pet-window-mode-service.ts` (normal／mini／edge mode, including `restore(saved)` for the initial mode at window creation) and `panel-geometry.ts` (panel size and placement). `tests/main-runtime-lifecycle.test.mts` snapshots the startup step order, the teardown order and each service's `dispose()` order. Keep `main.ts` as the composition root that creates services/windows, wires events, and invokes IPC registrars.
@@ -28,7 +29,9 @@
 - Pet surface: `src/components/DesktopPet.vue` (window size reporting, hit-target and context-menu wiring, layout) with `src/components/desktop-pet/` (`PetStatusLine`, `PetEdgePeekHandle`, `PetBubbleStack`) and `src/components/PetAnimation.vue`; behaviour lives in `src/composables/usePet*.ts` (status lines, plugin badges, pointer interactions, reactions, idle motion, sprite loader, coach mark) and `useShimejiBehavior.ts`. Keep `data-pet-hit-target` / `data-pet-context-target` and the DOM order when moving markup; `tests/pet-hit-test.test.mts` and the source-reading tests name the files they read.
 - Panel/settings surface: `src/components/StatusPanel.vue`, `src/components/SetupWizard.vue` (tool cards and copy tables in `src/components/setup-wizard/`), and the independent `src/components/ProjectMcpPanel.vue`. Permission bubble: `src/components/permission/` (`PermissionBubble.vue`, `PermissionQueueOverview.vue`, keyboard and click-guard composables).
 - Shared UI primitives (Button, Card, ToggleRow, Select, ProgressTrack, ConfirmDialog, Icon): `src/components/ui/`; design tokens (colour/spacing/radius/font/motion, no bare hex or rgba() elsewhere): `src/styles/tokens.css`. See [ui-design-system.md](ui-design-system.md) before adding or editing any panel UI.
-- Shared Traditional Chinese copy: `src/i18n.ts`; renderer and Electron native surfaces should use this layer for user-visible text while preserving canonical technical terms.
+- Native dialogs: `electron/main/native-dialogs.ts` counts open dialogs, and the panel's blur handling reads `nativeDialogs.isOpen()`; on Windows a dialog parented to the panel blurs it, so calling `dialog.show*` directly hides the panel (`lint-main-process.mjs` rejects it).
+- Local ports: `electron/port-inventory*.ts` (read-only inventory, fail-closed ownership) and `electron/plugin-local-ports*.ts` (the `localPorts` plugin API); threat model in `docs/security/plugin-local-ports-threat-model.md`.
+- Shared copy: `src/i18n.ts` (logic) and `src/locales/` (one folder per domain, `zh-TW` and `en-US`); renderer and Electron native surfaces should use this layer for user-visible text while preserving canonical technical terms.
 - Window mode geometry: `electron/pet-window-mode.ts`; shared mode snapshot types: `src/types/pet-window.ts`.
 - Pet window size contract: `src/utils/pet-window-size.ts` (no Electron/Vue imports) owns the base width/height, status-line growth, the unscaled tooltip headroom, the tooltip minimum width, multi-pet cell width, the cold-start size and the 80–1600 dimension limits. `createPetWindow()`, the `pet-resize` IPC, `electron/pet-drag.ts` and `agentStore` all read it; do not write these numbers anywhere else. `--pet-bubble-headroom` in `tokens.css` must equal `QUOTA_TOOLTIP_HEADROOM_H` (tested). Shared numeric helpers such as `clamp` live in `src/utils/number.ts`.
 - Opaque identifiers (`[A-Za-z0-9._:-]`, 64／128／256 characters) are `OPAQUE_ID_*_PATTERN` / `isOpaqueId64|128|256` in `src/types/id-patterns.ts`; pick the guard whose limit matches the existing contract instead of writing a new regex. `integrations/agent-hook.mjs` keeps a literal copy that `tests/id-patterns.test.mts` compares.
@@ -96,14 +99,10 @@
 
 1. Implement the adapter contract in `electron/agent-adapter.ts` and provide any platform install or diagnostic operation through `electron/agent-adapter-operations.ts`.
 2. Register the adapter in the central adapter registry; the Setup Wizard and ingress resolver consume that registry.
-3. Add adapter contract and capability tests in `tests/agent-adapter.test.mts` and `tests/agent-adapter-operations.test.mts`.
+3. Add adapter contract and capability tests in `tests/agent-adapter.test.mts`.
 
-## Working rules
+## Keep in sync
 
-- Keep unrelated `.claude/`, local MCP configs, build output, and user settings untouched.
-- Before packaging, `pnpm build` and `pnpm electron:build` run `scripts/stop-agent-pets.mjs`. It identifies processes by executable path and only closes this project's unpacked/portable Agent Pets or workspace Electron process; do not terminate other Agent Pets installations or unrelated Electron processes.
-- Prefer narrow feature modules over adding more policy directly to `electron/main.ts`.
-- Keep `electron/preload.ts` and `src/env.d.ts` synchronized when IPC changes.
-- Update both English and Traditional Chinese README sections when user-visible behavior changes.
-- Traditional Chinese UI copy is required for new user-visible settings, Tray items, notifications, HUD, errors, and onboarding. Record any remaining localization gap in the phase report.
-- Inspect the final diff and distinguish pre-existing warnings or failures from phase regressions.
+- `electron/preload.ts` and `src/env.d.ts` when IPC changes.
+- The English and Traditional Chinese READMEs when user-visible behaviour changes (`tests/readme-parity.test.mts`).
+- This file when an owner or contract it names moves.

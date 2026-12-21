@@ -3,12 +3,14 @@ import * as path from 'node:path'
 
 const pathWin32 = path.win32
 import { execFile, execFileSync } from 'node:child_process'
+import semver from 'semver'
+import { NODE_RANGE } from '../src/utils/node-requirement.ts'
 
 // GUI apps launched from Finder/Dock get a minimal PATH, so a bare "node" silently fails.
 // The non-interactive shell is tried first so rc-file prompts cannot hang us.
-export const MIN_NODE_MAJOR = 18
 const CACHE_TTL_MS = 10 * 60 * 1000
 const SHELL_TIMEOUT_MS = 2_000
+const VERSION_TIMEOUT_MS = 10_000
 
 export class NodeNotFoundError extends Error {
   constructor() {
@@ -20,7 +22,7 @@ export class NodeNotFoundError extends Error {
 export class NodeUnsupportedError extends Error {
   readonly version: string | null
   constructor(version: string | null) {
-    super(`Node.js ${version ?? ''} is older than the required ${MIN_NODE_MAJOR}.`.replace('  ', ' '))
+    super(`Node.js ${version ?? ''} does not satisfy ${NODE_RANGE}.`.replace('  ', ' '))
     this.name = 'NodeUnsupportedError'
     this.version = version
   }
@@ -29,7 +31,7 @@ export class NodeUnsupportedError extends Error {
 export interface NodeInfo {
   path: string
   version: string | null
-  /** An unknown version counts as supported. */
+  /** False when the version is unknown or does not satisfy engines.node. */
   supported: boolean
 }
 
@@ -57,9 +59,10 @@ export function defaultNodeResolverDeps(): NodeResolverDeps {
   }
 }
 
-export function parseNodeMajor(version: string | null): number | null {
-  const match = version ? /^v?(\d+)\./.exec(version.trim()) : null
-  return match ? Number(match[1]) : null
+/** The one place a Node version is judged. An unknown version is not supported. */
+export function isSupportedNode(version: string | null): boolean {
+  const clean = version ? semver.clean(version) : null
+  return clean !== null && semver.satisfies(clean, NODE_RANGE)
 }
 
 function windowsCandidates(env: NodeJS.ProcessEnv): string[] {
@@ -91,8 +94,7 @@ export function createNodeResolver(deps: NodeResolverDeps = defaultNodeResolverD
   }
 
   const remember = (nodePath: string, version: string | null): NodeInfo => {
-    const major = parseNodeMajor(version)
-    const info: NodeInfo = { path: nodePath, version, supported: major === null || major >= MIN_NODE_MAJOR }
+    const info: NodeInfo = { path: nodePath, version, supported: isSupportedNode(version) }
     cached = { info, at: deps.now() }
     return info
   }
@@ -128,6 +130,14 @@ export function createNodeResolver(deps: NodeResolverDeps = defaultNodeResolverD
       && !(deps.platform === 'win32' && isUntrustedWindowsLocation(candidate))) ?? null
   }
 
+  const versionSync = (nodePath: string): string | null => {
+    try { return lastLine(deps.runSync(nodePath, ['--version'], VERSION_TIMEOUT_MS)) } catch { return null }
+  }
+
+  const version = async (nodePath: string): Promise<string | null> => {
+    try { return lastLine(await deps.run(nodePath, ['--version'], VERSION_TIMEOUT_MS)) } catch { return null }
+  }
+
   return {
     peek(): NodeInfo | null {
       return fresh()
@@ -139,11 +149,21 @@ export function createNodeResolver(deps: NodeResolverDeps = defaultNodeResolverD
       for (const [file, args, cwd] of shellInvocations()) {
         try {
           const found = pickFromOutput(deps.runSync(file, args, SHELL_TIMEOUT_MS, cwd))
-          if (found) return remember(found, null)
+          if (found) return remember(found, versionSync(found))
         } catch { /* try the next strategy */ }
       }
       const known = knownLocations()[0]
-      return known ? remember(known, null) : null
+      return known ? remember(known, versionSync(known)) : null
+    },
+
+    async inspect(nodePath: string): Promise<NodeInfo> {
+      const found = await version(nodePath)
+      return { path: nodePath, version: found, supported: isSupportedNode(found) }
+    },
+
+    inspectSync(nodePath: string): NodeInfo {
+      const version = versionSync(nodePath)
+      return { path: nodePath, version, supported: isSupportedNode(version) }
     },
 
     async resolve(): Promise<NodeInfo | null> {
@@ -160,9 +180,7 @@ export function createNodeResolver(deps: NodeResolverDeps = defaultNodeResolverD
       }
       found ??= knownLocations()[0] ?? null
       if (!found) return null
-      let version: string | null = null
-      try { version = lastLine(await deps.run(found, ['--version'], SHELL_TIMEOUT_MS)) } catch { /* version unknown */ }
-      return remember(found, version)
+      return remember(found, await version(found))
     },
 
     invalidate(): void {

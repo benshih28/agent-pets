@@ -19,7 +19,7 @@ try {
   setup = await import('../electron/setup.ts')
 } catch (error) {
   console.error('Could not load the Agent Pets installer.')
-  console.error('Run this from a repository checkout with Node.js 24.15+.')
+  console.error('Run this from a repository checkout with a Node.js version that satisfies engines.node in package.json.')
   console.error(String(error && error.message ? error.message : error))
   process.exit(1)
 }

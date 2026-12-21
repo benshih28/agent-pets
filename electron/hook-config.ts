@@ -481,3 +481,9 @@ export function escapeCmdQuotedPath(value: string): string {
   if (/["\r\n\0]/.test(value)) throw new Error('Path contains characters that cannot be used in a Windows batch file')
   return value.replace(/%/g, '%%')
 }
+
+// Inverse of the __NODE_EXECUTABLE__ substitution in integrations/agent-hook.cmd.
+export function nodeExecutableFromHookWrapper(content: string): string | null {
+  const match = /^"([^"\r\n]+)" "%SCRIPT_DIR%agent-hook\.mjs"/m.exec(content)
+  return match ? match[1]!.replace(/%%/g, '%') : null
+}

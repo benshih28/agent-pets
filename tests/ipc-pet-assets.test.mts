@@ -30,7 +30,6 @@ test('pet asset IPC uses injected paths, archive helpers, and renderer sender ch
     assertTrustedIpcSender: (event, window) => trusted.push({ event, window }),
     getPanelWindow: () => panelWindow,
     getPetWindow: () => null,
-    setDialogOpen: () => undefined,
     showOpenDialog: async () => ({ canceled: true, filePaths: [] }),
     customPetsRoot: () => 'test-pets-root',
     safeJoin: (base, ...parts) => base.includes('..') || parts.some(part => part.includes('..'))

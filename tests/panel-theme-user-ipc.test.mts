@@ -53,7 +53,6 @@ function setup(dialog: { open?: string[]; save?: string } = {}) {
     on: (channel: string, handler: (...args: unknown[]) => unknown) => { handlers.set(channel, handler) },
   }
   const window = { isDestroyed: () => false } as unknown as BrowserWindow
-  let dialogOpen = false
   const dialogFilters: string[] = []
   const assertPanel = (event: unknown) => { if (event !== 'panel') throw new Error('Unauthorized plugin panel IPC sender') }
   registerUserPanelThemeIpc({
@@ -61,8 +60,7 @@ function setup(dialog: { open?: string[]; save?: string } = {}) {
     assertPluginPanelSender: assertPanel,
     getRuntime: () => runtime,
     getPanelWindow: () => window,
-    isDialogOpen: () => dialogOpen,
-    setDialogOpen: value => { dialogOpen = value },
+    isDialogOpen: () => false,
     showOpenDialog: async (_window, options) => {
       dialogFilters.push(...options.filters.map(filter => filter.name))
       return dialog.open?.length ? { canceled: false, filePaths: [dialog.open.shift()!] } : { canceled: true, filePaths: [] }
@@ -87,8 +85,7 @@ function setup(dialog: { open?: string[]; save?: string } = {}) {
     getState: () => runtime.getState(),
     publish: () => runtime.publish(),
     getPanelWindow: () => window,
-    isDialogOpen: () => dialogOpen,
-    setDialogOpen: value => { dialogOpen = value },
+    isDialogOpen: () => false,
     showOpenDialog: async (_window, options) => {
       dialogFilters.push(...options.filters.map(filter => filter.name))
       return dialog.open?.length ? { canceled: false, filePaths: [dialog.open.shift()!] } : { canceled: true, filePaths: [] }

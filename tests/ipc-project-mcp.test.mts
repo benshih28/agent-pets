@@ -25,7 +25,6 @@ test('project MCP IPC preserves setup, list, remove, and forget contracts throug
     getPanelWindow: () => panelWindow,
     getPetWindow: () => null,
     isDialogOpen: () => false,
-    setDialogOpen: () => undefined,
     showOpenDialog: async () => ({ canceled: false, filePaths: ['test-project'] }),
     ensurePresentationMcpScript: () => calls.push('ensure'),
     installOptions: () => ({ nodeExecutable: 'node', bridgePath: 'bridge-script' }),

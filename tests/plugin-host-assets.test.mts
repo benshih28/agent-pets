@@ -1,20 +1,31 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import vm from 'node:vm'
-import { pluginHostAssets } from '../electron/plugin-host-assets.ts'
+import { isPluginHostRequestAllowed, PLUGIN_HOST_WORKER_URL, pluginHostAssets } from '../electron/plugin-host-assets.ts'
 
 const TOKEN = '123e4567-e89b-42d3-a456-426614174000'
 
 test('plugin workers are created only from a data: URL of the embedded bootstrap, so each one gets its own opaque origin', () => {
   const host = pluginHostAssets['host.js']
   assert.equal(host.match(/new Worker\(/g)?.length, 1)
-  assert.match(host, /new Worker\('data:text\/javascript;charset=utf-8,' \+ encodeURIComponent\(workerSource\)/)
-  assert.ok(!/new Worker\('agent-pets/.test(host))
-  const embedded = /const workerSource = ("(?:[^"\\]|\\.)*")/.exec(host)
+  assert.match(host, /new Worker\(workerUrl, /)
+  const embedded = /const workerUrl = ("(?:[^"\\]|\\.)*")/.exec(host)
   assert.ok(embedded)
-  assert.equal(JSON.parse(embedded[1]!), pluginHostAssets['worker-bootstrap.js'])
+  assert.equal(JSON.parse(embedded[1]!), PLUGIN_HOST_WORKER_URL)
+  const prefix = 'data:text/javascript;charset=utf-8,'
+  assert.ok(PLUGIN_HOST_WORKER_URL.startsWith(prefix))
+  assert.equal(decodeURIComponent(PLUGIN_HOST_WORKER_URL.slice(prefix.length)), pluginHostAssets['worker-bootstrap.js'])
   assert.match(pluginHostAssets['index.html'], /worker-src data:;/)
   assert.ok(!/worker-src[^;]*agent-pets/.test(pluginHostAssets['index.html']))
+})
+
+test('the host session admits only plugin assets and its own worker bootstrap', () => {
+  assert.equal(isPluginHostRequestAllowed(PLUGIN_HOST_WORKER_URL), true)
+  assert.equal(isPluginHostRequestAllowed('agent-pets://plugin/_host/host.js'), true)
+  assert.equal(isPluginHostRequestAllowed('data:text/javascript;charset=utf-8,postMessage(1)'), false)
+  assert.equal(isPluginHostRequestAllowed(PLUGIN_HOST_WORKER_URL + '%20'), false)
+  assert.equal(isPluginHostRequestAllowed('agent-pets://app/index.html'), false)
+  assert.equal(isPluginHostRequestAllowed('https://example.com/'), false)
 })
 
 function activate(origin: string) {

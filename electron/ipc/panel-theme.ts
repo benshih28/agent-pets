@@ -30,7 +30,6 @@ export interface PanelThemeIpcDependencies {
   publish(): void
   getPanelWindow(): BrowserWindow | null
   isDialogOpen(): boolean
-  setDialogOpen(value: boolean): void
   showOpenDialog(window: BrowserWindow, options: DialogOptions): Promise<FilePickerResult>
   translate(key: 'design.panelTheme.image.dialogTitle' | 'design.panelTheme.image.fileFilter'): string
   readUserImage(filePath: string): Promise<{ ok: true; bytes: Uint8Array } | { ok: false; error: UserImageReadError }>
@@ -94,7 +93,6 @@ export function registerPanelThemeIpc(deps: PanelThemeIpcDependencies): void {
     if (!resolved) return { ok: false, error: 'theme_unavailable' }
     if (!resolved.userImage) return { ok: false, error: 'image_not_allowed' }
     if (deps.isDialogOpen()) return { ok: false, error: 'dialog_unavailable' }
-    deps.setDialogOpen(true)
     let selection: FilePickerResult
     try {
       selection = await deps.showOpenDialog(panelWindow, {
@@ -104,8 +102,6 @@ export function registerPanelThemeIpc(deps: PanelThemeIpcDependencies): void {
       })
     } catch {
       return { ok: false, error: 'dialog_unavailable' }
-    } finally {
-      deps.setDialogOpen(false)
     }
     if (selection.canceled || selection.filePaths.length === 0 || typeof selection.filePaths[0] !== 'string') {
       return { ok: false, error: 'cancelled', cancelled: true }
