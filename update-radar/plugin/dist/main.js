@@ -19,6 +19,8 @@ const MAX_KNOWN_IDS = 800
 const STATE_MESSAGE_BUDGET_BYTES = 230 * 1024
 const MAX_CONVERSATION_LOOKUPS = 5
 const RETRY_DELAYS_SECONDS = Object.freeze([300, 900, 1800, 3600])
+// X 要求登入不是暫時性錯誤，頻繁重試只會多打 X；手動重試仍會立刻讀取。
+const X_LOGIN_REQUIRED_RETRY_SECONDS = 6 * 60 * 60
 const SOURCE_BY_ID = new Map(SOURCE_DEFINITIONS.map(source => [source.id, source]))
 const CODEX_RESET_STATUS_URL = 'https://codex-resets.com/api/v1/status'
 const OBSERVED_RESET_DEDUPE_MS = 12 * 60 * 60 * 1000
@@ -663,7 +665,9 @@ export function createUpdateRadarRuntime(api, options = {}) {
         const retryAfterSeconds = error?.code === 'source_rate_limited'
           ? retryAfterDelaySeconds(error.retryAfter, now())
           : null
-        const retrySeconds = retryAfterSeconds ?? RETRY_DELAYS_SECONDS[Math.min(failures - 1, RETRY_DELAYS_SECONDS.length - 1)]
+        const retrySeconds = retryAfterSeconds
+          ?? (errorCode(error) === 'x_login_required' ? X_LOGIN_REQUIRED_RETRY_SECONDS : null)
+          ?? RETRY_DELAYS_SECONDS[Math.min(failures - 1, RETRY_DELAYS_SECONDS.length - 1)]
         const retryBase = retryAfterSeconds === null ? Date.parse(checkedAt) : now()
         const validators = errorCode(error) === 'source_cache_missing' ? null : previous.validators
         nextSources[sourceIndex] = {

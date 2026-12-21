@@ -1605,11 +1605,71 @@ test('Codex reset page shows reset facts and a single data source line', () => {
   assert.match(spotlight, /讀取失敗，顯示上次的資料。/)
   assert.match(spotlight, /無法讀取 Codex 重設資料，請稍後再試。/)
   assert.ok(panelFunctionSource('renderSpotlightSkeleton').includes("for (const width of ['78%', '54%', '36%'])"))
-  assert.doesNotMatch(spotlight, /最新狀態|已排定重設|公告|renderXPost|findResetPost|disclosure/)
+  assert.match(spotlight, /main\.append\(facts\)\s*appendCodexResetAnnouncement\(main, latestReset\)/)
+  assert.doesNotMatch(spotlight, /最新狀態|已排定重設|renderXPost|findResetPost|disclosure/)
   assert.doesNotMatch(panelSource, /findResetPost|renderCodexResetPost|appendCodexSourceDisclosure|查看 Codex 重設|message-reset-action/)
   assert.doesNotMatch(styles, /spotlight-flag|codex-reset-post|codex-reset-disclosure|message-reset-action/)
   assert.match(styles, /.codex-reset-source-line[^}]*font-size: 12px/)
   assert.match(styles, /\.codex-reset-source-error[^}]*color: var\(--radar-danger\)/)
+})
+
+test('Codex reset card shows the latest announcement as an X post from codex-resets.com', () => {
+  type MockNode = { tagName: string, className: string, children: MockNode[], attributes: Map<string, string>, setAttribute(name: string, value: string): void, append(...nodes: MockNode[]): void }
+  const createNode = (tagName: string, className: string): MockNode => ({
+    tagName, className, children: [], attributes: new Map(),
+    setAttribute(name, value) { this.attributes.set(name, value) },
+    append(...nodes) { this.children.push(...nodes) },
+  })
+  const posts: Array<{ update: Record<string, unknown>, role: string, options: Record<string, unknown> }> = []
+  const context: Record<string, unknown> = {
+    appendText: (parent: MockNode, tagName: string, className: string) => {
+      const node = createNode(tagName, className)
+      parent.children.push(node)
+      return node
+    },
+    renderXPost: (update: Record<string, unknown>, role: string, options: Record<string, unknown>) => {
+      posts.push({ update: { ...update }, role, options: { ...options } })
+      return createNode('div', 'message-row provider-x')
+    },
+  }
+  context.announcementText = runInNewContext(`(${panelFunctionSource('announcementText')})`, context)
+  const appendAnnouncement = runInNewContext(`(${panelFunctionSource('appendCodexResetAnnouncement')})`, context) as
+    (parent: MockNode, latestReset: unknown) => void
+
+  const parent = createNode('div', '')
+  appendAnnouncement(parent, {
+    text: '  Back to 100%. What will you do this weekend? https://t.co/gjEoQM5ZWq  ', announcedAt: '2026-12-19T22:21:11.000Z',
+    sourceUrl: 'https://x.com/thsottiaux/status/2134413765903069224',
+  })
+  const section = parent.children[0]
+  assert.equal(section?.className, 'codex-reset-announcement')
+  assert.equal(section?.attributes.get('aria-label'), '最近一則重設公告')
+  assert.equal(section?.children[0]?.className, 'message-row provider-x')
+  assert.deepEqual(posts, [{
+    update: {
+      provider: 'x', summary: 'Back to 100%. What will you do this weekend?', publishedAtTime: '2026-12-19T22:21:11.000Z',
+      sourceUrl: 'https://x.com/thsottiaux/status/2134413765903069224',
+    },
+    role: 'root',
+    options: { showUnavailableLink: false, typeLabel: '重設公告' },
+  }])
+
+  const empty = createNode('div', '')
+  appendAnnouncement(empty, { text: '   ', announcedAt: '2026-12-19T22:21:11.000Z' })
+  appendAnnouncement(empty, { text: 'https://t.co/OX5wriCWkq https://t.co/ShlqcmZSAj', announcedAt: '2026-12-19T22:21:11.000Z' })
+  appendAnnouncement(empty, null)
+  assert.equal(empty.children.length, 0)
+  assert.equal(posts.length, 1)
+
+  const announcementText = context.announcementText as (value: unknown) => string
+  assert.equal(announcementText('Happy GPT-6.3 Astra day. Reset landed. https://t.co/OX5wriCWkq https://t.co/ShlqcmZSAj'), 'Happy GPT-6.3 Astra day. Reset landed.')
+  assert.equal(announcementText('Line one https://t.co/abc\nLine two'), 'Line one\nLine two')
+  assert.equal(announcementText('See https://example.com/docs'), 'See https://example.com/docs', 'only t.co short links are removed')
+  assert.equal(announcementText(42), '')
+
+  assert.match(panelFunctionSource('renderXPost'), /typeLabel = role === 'self-reply' \? '續文' : '貼文'/)
+  const styles = fs.readFileSync(path.join(pluginRoot, 'ui/panel.css'), 'utf8')
+  assert.match(styles, /\.codex-reset-announcement\s*\{[^}]*border-top: 1px solid var\(--radar-border-soft\)/)
 })
 
 test('Codex summary and @thsottiaux today are independent overview rows', () => {
@@ -2168,6 +2228,36 @@ test('invalid Retry-After uses the existing retry backoff', async () => {
   const source = runtime.getState().sources.find(item => item.id === 'openai-api') as any
   assert.equal(source.error, 'source_rate_limited')
   assert.equal(source.nextAttemptAt, '2026-10-28T08:05:00.000Z')
+})
+
+const X_LOGIN_WALL_HTML = '<!doctype html><html><head><title>X</title></head><body><noscript><h1>JavaScript is not available.</h1>'
+  + '<p>We’ve detected that JavaScript is disabled in this browser.</p></noscript></body></html>'
+
+test('X profile login wall is reported as x_login_required, other pages without the account stay x_profile_invalid', () => {
+  assert.throws(() => parseXProfile(X_LOGIN_WALL_HTML, { now: FIXED_NOW }), /^Error: x_login_required$/)
+  assert.throws(() => parseXProfile('<html><body>Something went wrong.</body></html>', { now: FIXED_NOW }), /^Error: x_profile_invalid$/)
+})
+
+test('X login wall marks the source and waits six hours before the next automatic retry', async () => {
+  const fixture = createApiFixture()
+  fixture.setXProfileBody(X_LOGIN_WALL_HTML)
+  const runtime = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+  await runtime.start()
+  const source = runtime.getState().sources.find(item => item.id === 'x-thsottiaux')
+  assert.equal(source?.status, 'error')
+  assert.equal((source as { error?: string } | undefined)?.error, 'x_login_required')
+  assert.equal(source?.nextAttemptAt, '2026-10-28T14:00:00.000Z')
+  const codex = runtime.getState().sources.find(item => item.id === 'codex-resets')
+  assert.equal(codex?.status, 'ok')
+})
+
+test('panel explains the X login wall in the source row and the @thsottiaux today row', () => {
+  const loginRequired = panelFunctionSource('isXLoginRequired')
+  assert.match(loginRequired, /source\.error === 'x_login_required'/)
+  const sources = panelFunctionSource('renderSources')
+  assert.match(sources, /isXLoginRequired\(source\)\s*\?\s*`X 目前要登入才能讀取，Codex 重設改看 codex-resets\.com/)
+  assert.match(sources, /isXLoginRequired\(source\) \? '需要登入'/)
+  assert.match(panelFunctionSource('renderOverview'), /isXLoginRequired\(\)\s*\?\s*`\$\{xProfileLabel\(\)\} · X 目前要登入才能讀取/)
 })
 
 test('X profile 304 reuses today posts and conversation requests never carry validators', async () => {

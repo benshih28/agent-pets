@@ -400,6 +400,10 @@ function xProfileLabel() {
   return username ? `@${username}` : 'X'
 }
 
+function isXLoginRequired(source = xProfileSource()) {
+  return source?.provider === 'x' && ['stale', 'error'].includes(source.status) && source.error === 'x_login_required'
+}
+
 function renderXProfileLabels() {
   const label = xProfileLabel()
   elements.xSummarySection?.setAttribute('aria-label', `${label} 今日`)
@@ -741,7 +745,7 @@ function syncTabLifecycles() {
   }
 }
 
-function renderXPost(update, role = '', { showUnavailableLink = true } = {}) {
+function renderXPost(update, role = '', { showUnavailableLink = true, typeLabel = role === 'self-reply' ? '續文' : '貼文' } = {}) {
   const row = document.createElement('div')
   row.className = `message-row provider-x${role ? ` message-${role}` : ''}`
   const avatar = appendText(row, 'span', 'source-avatar', (xProfileUsername()[0] ?? 'X').toUpperCase())
@@ -752,7 +756,6 @@ function renderXPost(update, role = '', { showUnavailableLink = true } = {}) {
   const meta = document.createElement('div')
   meta.className = 'message-meta'
   const dateTime = update.publishedAtTime ?? update.publishedAt ?? ''
-  const typeLabel = role === 'self-reply' ? '續文' : '貼文'
   appendText(meta, 'span', 'message-source-label', xProfileLabel())
   appendText(meta, 'span', 'message-type-chip', typeLabel)
   const time = appendText(meta, 'time', 'message-time', formatUpdateTime(update))
@@ -1393,9 +1396,28 @@ function renderSpotlight(target) {
     facts.append(row)
   }
   main.append(facts)
+  appendCodexResetAnnouncement(main, latestReset)
   card.append(main)
   appendCodexSourceLine(card, source)
   target.replaceChildren(...(staleWarning ? [staleWarning, card] : [card]))
+}
+
+// X 要登入才能讀取後，Codex 卡片改顯示 codex-resets.com 附帶的最近一則重設公告；連結仍只接受 safeSourceUrl 認可的 x.com 貼文。
+function appendCodexResetAnnouncement(parent, latestReset) {
+  const text = announcementText(latestReset?.text)
+  if (!text) return
+  const section = appendText(parent, 'section', 'codex-reset-announcement', '')
+  section.setAttribute('aria-label', '最近一則重設公告')
+  // 與更新動態的 X 貼文共用同一個樣式：頭像、帳號、類型標籤、時間與小型「查看 X 原文」。
+  section.append(renderXPost({
+    provider: 'x', summary: text, publishedAtTime: latestReset.announcedAt, sourceUrl: latestReset.sourceUrl,
+  }, 'root', { showUnavailableLink: false, typeLabel: '重設公告' }))
+}
+
+// X 會把附圖與連結換成 t.co 短網址附在內文；短網址看不出指向，面板已有「查看 X 原文」，所以拿掉。
+function announcementText(value) {
+  if (typeof value !== 'string') return ''
+  return value.replace(/https:\/\/t\.co\/[A-Za-z0-9]+/gu, '').replace(/[ \t]+$/gmu, '').trim()
 }
 
 function appendCodexSourceLine(parent, source) {
@@ -1838,6 +1860,8 @@ function renderSources(target = elements.sources, sourceList = currentSources())
         ? (source.id === 'codex-resets' && source.fetchedAt ? `正在讀取 · 上次讀取 ${lastRead}` : '正在讀取公開來源…')
         : status === 'ok'
         ? `${source.itemCount} 筆 · ${lastRead}`
+        : isXLoginRequired(source)
+          ? `X 目前要登入才能讀取，Codex 重設改看 codex-resets.com${source.nextAttemptAt ? ` · 將於 ${formatDateTime(source.nextAttemptAt)} 重試` : ''}`
         : ['stale', 'error'].includes(status)
           ? `${source.itemCount} 筆 · 上次讀取 ${lastRead}${source.nextAttemptAt ? ` · 將於 ${formatDateTime(source.nextAttemptAt)} 重試` : ''}`
           : source.nextAttemptAt ? `${source.itemCount} 筆 · 將於 ${formatDateTime(source.nextAttemptAt)} 重試` : `${source.itemCount} 筆`
@@ -1848,7 +1872,7 @@ function renderSources(target = elements.sources, sourceList = currentSources())
     if (!pendingRetry || !['stale', 'error'].includes(status)) {
       const statusText = appendText(actions, 'span', `source-status-text status-${displayStatus}`, '')
       appendText(statusText, 'span', 'source-status-dot', '').setAttribute('aria-hidden', 'true')
-      appendText(statusText, 'span', '', labels.status[displayStatus] ?? '未知')
+      appendText(statusText, 'span', '', displayStatus !== 'loading' && isXLoginRequired(source) ? '需要登入' : labels.status[displayStatus] ?? '未知')
     }
     if (['stale', 'error'].includes(status)) createSourceRetryButton(actions, source)
     row.append(actions)
@@ -2076,7 +2100,9 @@ function renderOverview() {
   const selfReplies = todayXPosts.filter(update => update.postKind === 'self-reply').length
   elements.xSummaryText.textContent = todayXPosts.length
     ? `今天 ${xProfileLabel()} 貼文 ${todayXPosts.length} 則（貼文 ${originalPosts}、續文 ${selfReplies}）`
-    : `今天 ${xProfileLabel()} 尚無新貼文`
+    : isXLoginRequired()
+      ? `${xProfileLabel()} · X 目前要登入才能讀取，Codex 重設改看 codex-resets.com`
+      : `今天 ${xProfileLabel()} 尚無新貼文`
 }
 
 function renderUpdatesTab() {

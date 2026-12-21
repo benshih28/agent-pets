@@ -49,6 +49,7 @@ const MONTHS = Object.freeze({
 const POST_TEXT_PATTERN = /<div[^>]*class="[^"]*whitespace-pre-wrap[^"]*wrap-(?:break-word|anywhere)[^"]*"[^>]*>([\s\S]*?)<\/div>/
 const POST_TIMESTAMP_PATTERN = /"timestamp":(\d{13})/
 const EMBEDDED_VALUE_PATTERN = /value:("(?:\\.|[^"\\])*")/g
+const X_LOGIN_WALL_PATTERN = /JavaScript is not available/
 const MAX_FUTURE_SKEW_MS = 5 * 60 * 1000
 
 export function truncate(value, maxLength) {
@@ -416,7 +417,11 @@ function normalizedXUpdate({ id, text, createdAt, timeZone, postKind, replyToId 
 
 export function parseXProfile(html, options = {}) {
   const definition = SOURCE_DEFINITIONS.find(source => source.kind === 'x-public-profile')
-  if (!definition || typeof html !== 'string' || !html.includes(`@${definition.username}`)) throw new Error('x_profile_invalid')
+  if (!definition || typeof html !== 'string') throw new Error('x_profile_invalid')
+  if (!html.includes(`@${definition.username}`)) {
+    // 2026-12 起 x.com 對未登入的訪客只回這個要求啟用 JavaScript 的空殼頁面，不再附帶貼文。
+    throw new Error(X_LOGIN_WALL_PATTERN.test(html) ? 'x_login_required' : 'x_profile_invalid')
+  }
   const now = options.now instanceof Date ? options.now : new Date(options.now ?? Date.now())
   if (!Number.isFinite(now.getTime())) throw new Error('x_profile_invalid')
   const today = localDateKey(now, options.timeZone)

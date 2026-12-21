@@ -195,7 +195,7 @@ Codex 重設
 資料來源：codex-resets.com                  （12px muted 連結；讀取失敗時同一行加 danger「讀取失敗」與「立即重試」）
 ```
 
-- 不顯示狀態徽章、公告、貼文、收合區。
+- 不顯示狀態徽章、收合區。最近一則重設公告的內文與連結自 2026-12-21 起顯示（見 2.3.4）。
 - 更新動態與總覽不再把任何 X 貼文標成 Codex 重設；總覽的 Codex 列與 X 貼文列分開。
 - 來源失敗仍要在總覽警示列出現（V6），Codex 頁的失敗只在資料來源那一行。
 
@@ -210,6 +210,19 @@ X 貼文來源從 @ajambrosino 改回 @thsottiaux（Tibo）。行為與 2.3.1 �
 #### 2.3.3 X 帳號單一來源（2026-12-11 外掛庫審查意見，0.4.3）
 
 外掛內只有 `dist/core.js` 的 `X_PROFILE_USERNAME` 寫帳號，其餘一律推導：來源 id `x-<username>`、label `@<username>`、url／publicUrl `https://x.com/<username>`。`main.js` 以 `kind === 'x-public-profile'` 判斷 X 貼文，通知標題用 `${label} 發了新貼文／新續文`；送給面板的來源資料多帶 `username`。面板從收到的狀態取得 `username`／`label`（username 不符合 `^[A-Za-z0-9_]{1,15}$` 時視為沒有，顯示 `X`，且不接受任何 x.com 連結），頭像字母為 `username[0]` 大寫；`index.html` 不寫帳號，總覽 aria-label 與篩選選項由面板依 label 填入。之後換帳號只改 `X_PROFILE_USERNAME`，測試會確認打包內容只出現這一處。
+
+#### 2.3.4 Codex 卡片顯示最近一則重設公告（2026-12-21 使用者決策：「在 Codex 重設卡片顯示最近一則公告的文字和連結」）
+
+2026-12 起 x.com 對未登入訪客只回要求啟用 JavaScript 的空殼頁面，X 來源改記 `x_login_required`（來源列顯示「X 目前要登入才能讀取，Codex 重設改看 codex-resets.com」、狀態「需要登入」，自動重試 6 小時一次）。Codex 重設頁在事實列下方加一段最近一則公告，資料只用 codex-resets.com 已回傳的 `latestReset`，不新增請求：
+
+```
+（T）@thsottiaux [重設公告]                 昨天  [𝕏 查看 X 原文]
+     Back to 100%. What will you do this weekend?
+```
+
+- 直接用更新動態的 X 貼文元件 `renderXPost`（頭像、帳號、類型標籤、相對／絕對時間、36px 的小型「查看 X 原文」），類型標籤為「重設公告」；不另做引用區塊或第二套按鈕。窄版（容器 < 330px）按鈕換到內文下方，與更新動態相同。
+- 內文拿掉 `https://t.co/…` 短網址（看不出指向，原文由按鈕開啟）；拿掉後為空時整段不顯示；沒有 `sourceUrl`（observed 重設）時只顯示文字。
+- 只顯示這一則；歷史仍不實作。總覽的 Codex 狀態列不變。
 
 **歷史紀錄**：依使用者決策暫不實作，不修改 worker 或資料格式，也不留空殼或「即將推出」文字。
 

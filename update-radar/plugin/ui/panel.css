@@ -492,6 +492,7 @@ h1 { overflow: hidden; margin: 0; font-size: 16px; font-weight: 600; line-height
 .codex-source-link:focus-visible { outline: 3px solid var(--radar-accent); outline-offset: 2px; border-radius: 6px; }
 .codex-source-note { color: var(--radar-secondary); font-size: var(--radar-font-small); }
 .codex-reset-card .source-note { display: inline-flex; align-items: center; gap: var(--radar-gap-1); }
+.codex-reset-announcement { min-width: 0; padding-block: var(--radar-gap-3) var(--radar-gap-1); border-top: 1px solid var(--radar-border-soft); }
 .codex-reset-source-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--radar-muted); font-size: 12px; }
 .codex-reset-source-error { display: inline-flex; align-items: center; gap: 4px; color: var(--radar-danger); }
 .codex-reset-source-error-icon { width: 14px; height: 14px; flex: 0 0 auto; }
