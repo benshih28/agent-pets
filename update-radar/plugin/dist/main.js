@@ -929,9 +929,14 @@ export function createUpdateRadarRuntime(api, options = {}) {
     const next = aiSettingsFrom(settings)
     // 關掉後又打開的 AI 也算重新打開：進行中的同步沒抓它（或捨棄了讀到的結果），要立即補抓、只當基準。
     const reenabled = [...new Set([...state.disabledAi, ...turnedOffSinceApply])].filter(id => !next.disabledAi.includes(id))
-    // 記錄要等套用結果寫進主存檔後才清（見 persist）。
+    // 記錄要等套用結果寫進主存檔後才清（見 persist）。這次才關掉的 AI 也記下：啟動時或重讀設定才得知關掉的，
+    // 沒經過 onSettingsChange；主存檔寫不進去時，重啟後只剩這份記錄能說明它關過。
+    const before = appliedNotPersisted.size
     for (const id of turnedOffSinceApply) appliedNotPersisted.add(id)
+    for (const id of next.disabledAi) if (!state.disabledAi.includes(id)) appliedNotPersisted.add(id)
+    const recordChanged = turnedOffSinceApply.size > 0 || appliedNotPersisted.size !== before
     turnedOffSinceApply.clear()
+    if (recordChanged) void saveTurnedOff()
     settingsKnown = true
     const sourceIds = SOURCE_DEFINITIONS.filter(definition => reenabled.includes(definition.ai)).map(definition => definition.id)
     const changed = sourceIds.length > 0

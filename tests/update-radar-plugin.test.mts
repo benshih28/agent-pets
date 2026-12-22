@@ -3533,6 +3533,46 @@ test('the turned-off record is kept when the main state cannot be saved, so a re
   assert.deepEqual(fixture.storage.get('radar-turned-off'), [], 'cleared once the state is saved')
 })
 
+test('an AI found turned off when settings are read again or at startup is recorded even when the main state cannot be saved', async () => {
+  const newGeminiRelease = JSON.stringify([
+    geminiRelease('v0.3.0', '2026-10-28T20:00:00Z', ['feat(cli): add a new command by @a in https://github.com/google-gemini/gemini-cli/pull/10']),
+    ...JSON.parse(geminiCliReleases),
+  ])
+  for (const settingsReadable of [false, true]) {
+    const fixture = createApiFixture()
+    const first = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+    await first.start()
+    // 外掛沒在執行時宿主把 Gemini 關掉；這次啟動 radar-state 寫不進去（儲存上限調低），小的記錄寫得進去。
+    fixture.setSettings({ showGemini: false })
+    const set = fixture.api.storage.set
+    fixture.api.storage.set = async (key, value) => {
+      if (key === 'radar-state') throw new Error('too_large')
+      return set(key, value)
+    }
+    const get = fixture.api.settings.get
+    if (!settingsReadable) fixture.api.settings.get = async () => { throw new Error('disabled') }
+    const second = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+    await second.start()
+    // 讀不到設定時，下一次同步前重讀才知道 Gemini 已關掉；讀得到時在啟動時就套用。
+    fixture.api.settings.get = get
+    await second.refresh({ force: true })
+    assert.deepEqual([...(second.getState() as { disabledAi: string[] }).disabledAi], ['google'], `${settingsReadable}`)
+    assert.deepEqual(fixture.storage.get('radar-turned-off'), ['google'], `${settingsReadable}: recorded although radar-state was not saved`)
+
+    // 之後在外掛沒執行時重新打開 Gemini，期間出了新版；這次存得進去。
+    fixture.api.storage.set = set
+    fixture.setSettings({ showGemini: true })
+    fixture.setGeminiCliBody(newGeminiRelease)
+    const third = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+    await third.start()
+    await third.refresh({ force: true })
+    assert.deepEqual(fixture.notifications.map(item => item.title), [], `${settingsReadable}: reopened silently`)
+    const state = third.getState() as { updates: Array<{ sourceId: string, version?: string }> }
+    assert.ok(state.updates.some(update => update.sourceId === 'gemini-cli' && update.version === 'v0.3.0'), `${settingsReadable}`)
+    assert.deepEqual(fixture.storage.get('radar-turned-off'), [], `${settingsReadable}: cleared once the state is saved`)
+  }
+})
+
 test('a reopened AI whose catch-up fetch was interrupted is fetched right away after a restart', async () => {
   const fixture = createApiFixture()
   const first = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
