@@ -3,6 +3,7 @@ import {
   AI_GROUPS,
   SOURCE_DEFINITIONS,
   compareVersions,
+  isGithubReleasePath,
   MAX_RETIREMENTS,
   localDateKey,
   packUpdates,
@@ -182,7 +183,7 @@ function isSafeSourceUrl(definition, value) {
       const username = definition.username.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
       return url.hostname === 'x.com' && !url.port && new RegExp(`^/${username}/status/\\d{1,19}$`).test(url.pathname) && !url.search
     }
-    if (definition.kind === 'github-releases') return url.hostname === 'github.com' && url.pathname.startsWith(`/${definition.repo}/releases`)
+    if (definition.kind === 'github-releases') return url.hostname === 'github.com' && isGithubReleasePath(definition.repo, url.pathname)
     const expected = new URL(definition.publicUrl)
     return url.hostname === expected.hostname && url.pathname.startsWith(expected.pathname)
   } catch {

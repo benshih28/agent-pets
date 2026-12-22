@@ -1,8 +1,8 @@
-import { SOURCE_DEFINITIONS, unpackUpdates } from '../dist/core.js'
+import { SOURCE_DEFINITIONS, isGithubReleasePath, unpackUpdates } from '../dist/core.js'
 
 const SOURCE_BY_ID = new Map(SOURCE_DEFINITIONS.map(source => [source.id, source]))
-// 「查看原文」可開的 GitHub 頁面：各 GitHub releases 來源的 releases 頁。
-const GITHUB_RELEASE_PATHS = Object.freeze(SOURCE_DEFINITIONS.filter(source => source.repo).map(source => `/${source.repo}/releases`))
+// 「查看原文」可開的 GitHub 頁面：各 GitHub releases 來源的 releases 頁（規則與 worker 共用 isGithubReleasePath）。
+const GITHUB_RELEASE_REPOS = Object.freeze(SOURCE_DEFINITIONS.filter(source => source.repo).map(source => source.repo))
 
 const api = window.agentPetsPlugin
 const overviewDesktopQuery = window.matchMedia('(min-width: 900px)')
@@ -636,7 +636,7 @@ function safeSourceUrl(value) {
     if (url.hostname === 'platform.claude.com') return url.pathname.startsWith('/docs/en/') ? url.toString() : null
     if (url.hostname === 'aistudio.google.com') return url.pathname.startsWith('/docs/') ? url.toString() : null
     if (url.hostname === 'github.com') {
-      return GITHUB_RELEASE_PATHS.some(prefix => url.pathname === prefix || url.pathname.startsWith(`${prefix}/`)) ? url.toString() : null
+      return GITHUB_RELEASE_REPOS.some(repo => isGithubReleasePath(repo, url.pathname)) ? url.toString() : null
     }
     const username = xProfileUsername()
     if (url.origin === 'https://x.com') return username && new RegExp(`^/${username}/status/\\d{1,19}$`).test(url.pathname) && !url.port && !url.search ? url.toString() : null
@@ -889,17 +889,15 @@ function renderOfficialUpdate(update, unitKey, now = Date.now()) {
 // --- 合併卡片：版本（Claude Code、Gemini CLI）、日期（Claude Platform、Gemini API） ----------
 // 一個版本常有上百條變更、同一天常公布好幾項；面板依版本／日期合併成一張卡，
 // 儲存仍保留逐條資料，篩選與搜尋照常作用在每一條。規則與 notificationEntries 相同：
-// GitHub releases 來源以版本合併，splitBullets 來源以日期合併。Claude 的卡片沿用原本不帶來源的鍵。
+// GitHub releases 來源以版本合併，splitBullets 來源以日期合併。鍵只存在面板記憶體（展開、詳情頁），沒有存檔要相容，一律帶來源。
 const CHANGE_SECTION_ORDER = Object.freeze(['added', 'improved', 'fixed', 'deprecated', 'removed'])
-const UNPREFIXED_GROUP_SOURCES = new Set(['claude-code', 'anthropic-platform'])
 
 function groupKey(update) {
   const sourceId = update?.sourceId
   const definition = SOURCE_BY_ID.get(sourceId)
   if (!definition) return null
-  const prefix = UNPREFIXED_GROUP_SOURCES.has(sourceId) ? '' : `${sourceId}:`
-  if (definition.kind === 'github-releases' && update.version) return `release:${prefix}${update.version}`
-  if (definition.splitBullets && update.publishedAt) return `day:${prefix}${update.publishedAt}`
+  if (definition.kind === 'github-releases' && update.version) return `release:${sourceId}:${update.version}`
+  if (definition.splitBullets && update.publishedAt) return `day:${sourceId}:${update.publishedAt}`
   return null
 }
 
@@ -929,7 +927,7 @@ function overviewHighlights(units, now = Date.now(), limit = 3) {
     .filter(timestamp => Number.isFinite(timestamp) && timestamp >= today && timestamp <= cutoff))
   const latestTimestamp = unit => Math.max(...unit.map(updateTimestamp))
   const unitPosition = unit => Math.min(...unit.map(update => Number.isFinite(update.position) ? update.position : Number.MAX_SAFE_INTEGER))
-  return units
+  const sorted = units
     .filter(unit => Array.isArray(unit) && unit.length > 0 && !unit.some(isXPost))
     .slice()
     .sort((left, right) => {
@@ -941,9 +939,20 @@ function overviewHighlights(units, now = Date.now(), limit = 3) {
       if (timeOrder) return timeOrder
       return unitPosition(left) - unitPosition(right)
     })
-    // 一個來源最多佔一格：Claude Code 收多版後，每版常有幾條小的 Removed，否則三格都會是 Claude Code，
-    // 其他 AI 的停用公告就被擠出總覽。同來源的其他卡片仍在「更新動態」。
-    .filter((unit, index, sorted) => sorted.findIndex(other => other[0].sourceId === unit[0].sourceId) === index)
+  // 每個來源的第一張先排：Claude Code 收多版後，每版常有幾條小的 Removed，否則三格都會是 Claude Code，
+  // 其他 AI 的停用公告就被擠出總覽。只是往後排、不濾掉，只開一個 AI 時仍以同來源的其他卡片補滿，
+  // 需留意的卡片也一律排在一般卡片前面。
+  const seenSources = new Set()
+  const rank = new Map(sorted.map((unit) => {
+    const sourceId = unit[0].sourceId
+    const firstOfSource = !seenSources.has(sourceId)
+    seenSources.add(sourceId)
+    return [unit, (unitNeedsAttention(unit, now) ? 0 : 2) + (firstOfSource ? 0 : 1)]
+  }))
+  return sorted
+    .map((unit, index) => ({ unit, index }))
+    .sort((left, right) => rank.get(left.unit) - rank.get(right.unit) || left.index - right.index)
+    .map(entry => entry.unit)
     .slice(0, Math.max(0, Math.floor(limit)))
 }
 

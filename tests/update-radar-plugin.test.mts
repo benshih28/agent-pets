@@ -25,6 +25,7 @@ import {
   parseXProfile,
   parseXSelfReplies,
   withVersionComparisons,
+  isGithubReleasePath,
 } from '../update-radar/plugin/dist/core.js'
 import plugin, {
   compareVersions,
@@ -49,13 +50,13 @@ function panelFunctionSource(name: string) {
   const end = source.indexOf('\n}\n', start)
   assert.notEqual(end, -1, `unterminated panel function ${name}`)
   const body = source.slice(start, end + 2)
-  // groupKey、safeSourceUrl 依來源定義判斷；面板從 dist/core.js 匯入，這裡帶進同一份定義與面板上推算的常數。
-  const derived = { groupKey: 'UNPREFIXED_GROUP_SOURCES', safeSourceUrl: 'GITHUB_RELEASE_PATHS' }[name]
-  if (!derived) return body
-  const line = source.match(new RegExp(`^const ${derived} = .*$`, 'm'))?.[0]
-  assert.ok(line, `missing ${derived}`)
+  // groupKey、safeSourceUrl 依來源定義判斷；面板從 dist/core.js 匯入，這裡帶進同一份定義、共用的判斷與面板上推算的常數。
+  if (name !== 'groupKey' && name !== 'safeSourceUrl') return body
   const definitions = `const SOURCE_DEFINITIONS = ${JSON.stringify(SOURCE_DEFINITIONS)}\nconst SOURCE_BY_ID = new Map(SOURCE_DEFINITIONS.map(source => [source.id, source]))`
-  return `${definitions}\n${line}\n${body}`
+  if (name === 'groupKey') return `${definitions}\n${body}`
+  const line = source.match(/^const GITHUB_RELEASE_REPOS = .*$/m)?.[0]
+  assert.ok(line, 'missing GITHUB_RELEASE_REPOS')
+  return `${definitions}\n${isGithubReleasePath.toString()}\n${line}\n${body}`
 }
 
 function codexResetPayload(options: {
@@ -892,7 +893,7 @@ test('sorting a thousand releases does not create a date formatter per compariso
   assert.ok(created <= 2, `created ${created} formatters`)
 })
 
-test('retrying another source keeps the previous version of the oldest Claude Code release left after the message budget', async () => {
+test('the oldest Claude Code release left after the message budget keeps its previous version on retry, 304 and restart', async () => {
   const fixture = createApiFixture()
   const runtime = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
   // 每版多條長說明，放不進訊息預算時整版捨棄最舊的版本。
@@ -911,6 +912,22 @@ test('retrying another source keeps the previous version of the oldest Claude Co
   const after = (runtime.getState().updates as Array<{ sourceId: string, version?: string, previousVersion?: string }>).filter(update => update.sourceId === 'claude-code' && update.version === oldest)
   assert.ok(after.length > 0)
   assert.ok(after.every(update => update.previousVersion === expectedPrevious), `${oldest} still shows ${expectedPrevious}`)
+
+  // 上游回 304：沿用快取，以裁切過的清單重算時不能把上一版算掉。
+  const claudeUrl = SOURCE_DEFINITIONS.find(definition => definition.id === 'claude-code')!.url
+  fixture.setResponse(claudeUrl, { status: 304 })
+  const previousOf = (target: { getState(): { updates: unknown[] } }) => [...new Set((target.getState().updates as Array<{ sourceId: string, version?: string, previousVersion?: string }>)
+    .filter(update => update.sourceId === 'claude-code' && update.version === oldest).map(update => update.previousVersion))]
+  await fixture.getPanelHandler()?.({ type: 'radar:retry-source', sourceId: 'claude-code' })
+  assert.ok(fixture.fetchCalls.filter(call => call.url === claudeUrl).length >= 2, 'Claude Code was requested again')
+  assert.deepEqual(previousOf(runtime), [expectedPrevious], 'after 304')
+
+  // 重啟：從精簡格式存檔讀回後重算，上一版仍在；重啟後再回 304 也一樣。
+  const restarted = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+  await restarted.start()
+  assert.deepEqual(previousOf(restarted), [expectedPrevious], 'after restart')
+  await fixture.getPanelHandler()?.({ type: 'radar:refresh' })
+  assert.deepEqual(previousOf(restarted), [expectedPrevious], 'after restart and 304')
 })
 
 test('OpenAI changelog parser reads h4 day headings under a Full changelog section with the same ids', () => {
@@ -1683,7 +1700,7 @@ test('Update Radar overview highlights sort attention, near retirements, time, a
   assert.deepEqual(overviewHighlights([], now), [])
 })
 
-test('overview highlights show at most one card per source so several Claude Code versions do not push out other AIs', () => {
+test('overview highlights put each source first so several Claude Code versions do not push out other AIs, then fill the rest', () => {
   const source = [
     'updateDate', 'updateTimestamp', 'isXPost', 'groupKey', 'isCriticalChange', 'attentionSignal',
     'unitNeedsAttention', 'overviewHighlights',
@@ -1704,7 +1721,30 @@ test('overview highlights show at most one card per source so several Claude Cod
   }]
   const units = [release('v2.1.354', 1), release('v2.1.353', 4), release('v2.1.352', 5), shutdown, fineTuning]
   assert.deepEqual(overviewHighlights(units, now).map(unit => unit[0].id), ['cc-v2.1.354', 'gemini-shutdown', 'openai-shutdown'])
-  assert.deepEqual(overviewHighlights(units.slice(0, 3), now).map(unit => unit[0].id), ['cc-v2.1.354'])
+  // 只開 Claude：以同來源的其他版本補滿，不空格。
+  assert.deepEqual(overviewHighlights(units.slice(0, 3), now).map(unit => unit[0].id), ['cc-v2.1.354', 'cc-v2.1.353', 'cc-v2.1.352'])
+  // 只開一個 AI 時，需留意的卡片不能被一般卡片擠掉（審查實例：只開 Gemini 原本 3 則需留意，只開 OpenAI 原本 2 則需留意加 1 則一般）。
+  const card = (id: string, sourceId: string, changeType: string, daysAgo: number) => [{
+    id, provider: 'google', sourceId, changeType, position: 0,
+    publishedAtTime: new Date(now - daysAgo * 86_400_000).toISOString(),
+  }]
+  const geminiOnly = [
+    card('cli-fixed', 'gemini-cli', 'fixed', 0.5),
+    card('api-shutdown-1', 'gemini-api', 'deprecated', 2),
+    card('api-shutdown-2', 'gemini-api', 'removed', 3),
+    card('api-shutdown-3', 'gemini-api', 'deprecated', 4),
+  ]
+  assert.deepEqual(overviewHighlights(geminiOnly, now).map(unit => unit[0].id), ['api-shutdown-1', 'api-shutdown-2', 'api-shutdown-3'])
+  const openAiOnly = [
+    card('api-new', 'openai-api', 'added', 0.5),
+    card('api-retire', 'openai-api', 'deprecated', 2),
+    card('deprecation', 'openai-deprecations', 'deprecated', 3),
+    card('api-older', 'openai-api', 'improved', 4),
+  ]
+  assert.deepEqual(overviewHighlights(openAiOnly, now).map(unit => unit[0].id), ['api-retire', 'deprecation', 'api-new'])
+  // 需留意的第二張仍排在別的來源的一般卡片前面。
+  const mixed = [release('v2.1.354', 1), release('v2.1.353', 4), card('cli-fixed', 'gemini-cli', 'fixed', 0.5)]
+  assert.deepEqual(overviewHighlights(mixed, now).map(unit => unit[0].id), ['cc-v2.1.354', 'cc-v2.1.353', 'cli-fixed'])
 })
 
 test('overview ranking and attention-only filtering share the same current-card decision', () => {
@@ -2052,7 +2092,7 @@ test('Update Radar expanded unit keys survive redraws and are pruned only when d
   const receiveStateEnd = panelSource.indexOf('\n}\n', receiveStateStart)
   const receiveStateSource = panelSource.slice(receiveStateStart, receiveStateEnd + 2)
   const source = ['isXPost', 'findThreadRootId', 'groupKey', 'byPosition', 'groupUpdates'].map(panelFunctionSource).join('\n') + `\n${receiveStateSource}`
-  const state = { expanded: new Set(['release:v2.1.316', 'update:keep', 'update:gone']) }
+  const state = { expanded: new Set(['release:claude-code:v2.1.316', 'update:keep', 'update:gone']) }
   const receiveState = runInNewContext(`(() => { ${source}\nreturn receiveState })()`, {
     state,
     tabController: { receiveState: (radar: unknown) => radar },
@@ -2068,7 +2108,7 @@ test('Update Radar expanded unit keys survive redraws and are pruned only when d
     { id: 'keep', sourceId: 'openai-api', position: 1 },
   ] }
   assert.equal(receiveState(radar), radar)
-  assert.deepEqual([...state.expanded].sort(), ['release:v2.1.316', 'update:keep'])
+  assert.deepEqual([...state.expanded].sort(), ['release:claude-code:v2.1.316', 'update:keep'])
 })
 
 test('Update Radar heatmap disclosure is collapsed by default and reflects a selected day', () => {
@@ -2430,6 +2470,34 @@ test('Codex Resets 304 retains the reset and does not repeat its notification', 
   assert.equal(source.fetchedAt, '2026-10-28T08:02:00.000Z')
   assert.deepEqual(source.validators, { etag: '"codex-v1"' })
   assert.equal(fixture.notifications.length, 1)
+})
+
+test('the worker checks GitHub source links with the same rule as the panel', async () => {
+  const first = createApiFixture()
+  const seed = createUpdateRadarRuntime(first.api, { now: first.now })
+  await seed.start()
+  const sample = (seed.getState().updates as Array<Record<string, unknown>>).find(update => update.sourceId === 'claude-code')
+  assert.ok(sample)
+  const fixture = createApiFixture()
+  fixture.storage.set('radar-state', {
+    schemaVersion: 4,
+    sources: [],
+    updates: [
+      { ...sample, id: 'release-other', sourceUrl: 'https://github.com/anthropics/claude-code/releases-other' },
+      { ...sample, id: 'release-page', sourceUrl: 'https://github.com/anthropics/claude-code/releases' },
+      { ...sample, id: 'release-tag', sourceUrl: 'https://github.com/anthropics/claude-code/releases/tag/v9.9.9' },
+    ],
+    codexReset: null, knownIds: [], baselineSourceIds: [], lastCheckedAt: null, lastSuccessAt: null,
+  })
+  // Claude Code 讀取失敗時保留存檔裡的項目，才看得到啟動時的檢查結果。
+  for (const url of first.fetchCalls.map(call => call.url).filter(url => url.startsWith('https://api.github.com/repos/anthropics/'))) fixture.failures.add(url)
+  const runtime = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+  await runtime.start()
+  const ids = (runtime.getState().updates as Array<{ id: string }>).map(update => update.id)
+  assert.equal(ids.includes('release-other'), false, 'a path that only shares the prefix is rejected')
+  assert.equal(ids.includes('release-page'), true)
+  assert.equal(ids.includes('release-tag'), true)
+  assert.equal(isGithubReleasePath('anthropics/claude-code', '/anthropics/claude-code/releases-other'), false)
 })
 
 test('validators are not sent when a source has no cached data', async () => {
@@ -3733,9 +3801,9 @@ test('Gemini CLI versions and Gemini API days notify separately from Claude', ()
 
 test('panel merges Gemini CLI versions and Gemini API days without colliding with Claude cards', () => {
   const groupKey = runInNewContext(`(() => { ${panelFunctionSource('groupKey')}; return groupKey })()`) as (update: unknown) => string | null
-  assert.equal(groupKey({ sourceId: 'claude-code', version: 'v2.1.0' }), 'release:v2.1.0')
+  assert.equal(groupKey({ sourceId: 'claude-code', version: 'v2.1.0' }), 'release:claude-code:v2.1.0')
   assert.equal(groupKey({ sourceId: 'gemini-cli', version: 'v2.1.0' }), 'release:gemini-cli:v2.1.0')
-  assert.equal(groupKey({ sourceId: 'anthropic-platform', publishedAt: '2026-10-27' }), 'day:2026-10-27')
+  assert.equal(groupKey({ sourceId: 'anthropic-platform', publishedAt: '2026-10-27' }), 'day:anthropic-platform:2026-10-27')
   assert.equal(groupKey({ sourceId: 'gemini-api', publishedAt: '2026-10-27' }), 'day:gemini-api:2026-10-27')
   assert.equal(groupKey({ sourceId: 'openai-api', publishedAt: '2026-10-27' }), null)
   const safeSourceUrl = runInNewContext(`(() => { ${panelFunctionSource('safeSourceUrl')}; return safeSourceUrl })()`, { xProfileUsername: () => 'thsottiaux', URL }) as (value: string) => string | null
@@ -3787,7 +3855,7 @@ test('packed updates round-trip exactly and repeated values are stored once', ()
 
 test('the panel restores packed updates with the worker\'s own unpackUpdates', () => {
   const panelSource = fs.readFileSync(path.join(pluginRoot, 'ui/panel.js'), 'utf8')
-  assert.match(panelSource, /^import \{ SOURCE_DEFINITIONS, unpackUpdates \} from '\.\.\/dist\/core\.js'\n/)
+  assert.match(panelSource, /^import \{ SOURCE_DEFINITIONS, isGithubReleasePath, unpackUpdates \} from '\.\.\/dist\/core\.js'\n/)
   assert.doesNotMatch(panelSource, /function unpackUpdates\(|PACKED_UPDATES_VERSION|PACKED_VALUE_FIELDS/, 'only dist/core.js defines the packed format')
   const expand = runInNewContext(`(${panelFunctionSource('expandRadarState')})`, { unpackUpdates }) as (radar: unknown) => { updates: unknown[] }
   const packed = JSON.parse(JSON.stringify(packUpdates(packingSamples)))
