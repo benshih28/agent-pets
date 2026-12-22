@@ -29,12 +29,12 @@
   - 「來源狀態」說明文字補「要隱藏某個 AI，到插件設定調整。」；`aiSettingsAllOff` 時總覽警示列加「插件設定把 AI 全部關掉了，先全部顯示」。面板不畫開關（初版曾在來源狀態收合區內自畫開關，依 UI 規範改到宿主設定頁）。
 - `ui/panel.css`：`.overview-alert-notice`（沒有箭頭的警示列）。
 - Gemini（`dist/core.js`、`dist/main.js`、`ui/panel.js`、`ui/index.html`）
-  - `AI_GROUPS` 加 `google`（Gemini）；來源 `gemini-api`（`https://ai.google.dev/gemini-api/docs/changelog.md.txt`，條列、`boldLeadTitles`、最多 24 筆、摘要 320 字）與 `gemini-cli`（`google-gemini/gemini-cli` GitHub releases，`per_page=30`、`stableOnly`、`pullRequestTitles`、最多 60 筆）。
+  - `AI_GROUPS` 加 `google`（Gemini）；來源 `gemini-api`（`https://aistudio.google.com/docs/changelog.md`，條列、`boldLeadTitles`、最多 24 筆、摘要 320 字）與 `gemini-cli`（`google-gemini/gemini-cli` GitHub releases，`per_page=30`、`stableOnly`、`pullRequestTitles`、最多 60 筆）。
   - 日期標題去掉 `{#12-18-2026}` 錨點；`boldLeadTitles` 以 `**標題**:` 當標題並由 `inferBoldTitleChangeType` 依標題判斷類型（例如「Lyria 4 … GA」內文提到其他模型下線，仍判為新增）。只對 Gemini API 生效，其他來源標題與識別碼不變。
   - `parseGithubReleases` 依 `definition.repo` 檢查 release 網址；`pullRequestEntries` 只取 What's Changed、拿掉 `by @user in …/pull/N`、去掉 `feat(x):` 前綴並依前綴給類型，cherry-pick 修補改寫成「Patch release: cherry-picked <sha>.」；維護項目全部被濾掉時保留原清單。
   - `notificationEntries`：版本通知與同日通知改為依來源分組（任何 `github-releases` 來源、任何 `splitBullets` 來源），標題用來源名稱；Claude Code 的 dedupe key 不變。`isSafeSourceUrl` 對 GitHub 來源用 `repo` 判斷。
-  - 面板：`groupKey` 支援 Gemini CLI 版本卡與 Gemini API 日期卡（加來源前綴，Claude 的鍵不變）；`safeSourceUrl` 允許 `ai.google.dev/gemini-api/docs/` 與 `google-gemini/gemini-cli/releases`；來源標籤、供應商「Google」與篩選選項。
-  - 權限：`network.hosts`、`links.hosts` 新增 `ai.google.dev`（Gemini CLI 用既有的 `api.github.com`、`github.com`）。
+  - 面板：`groupKey` 支援 Gemini CLI 版本卡與 Gemini API 日期卡（加來源前綴，Claude 的鍵不變）；`safeSourceUrl` 允許 `aistudio.google.com/docs/` 與 `google-gemini/gemini-cli/releases`；來源標籤、供應商「Google」與篩選選項。
+  - 權限：`network.hosts`、`links.hosts` 新增 `aistudio.google.com`（Gemini CLI 用既有的 `api.github.com`、`github.com`）。原本用 `ai.google.dev/gemini-api/docs/changelog.md.txt`，但它會 301 轉址到 `aistudio.google.com/docs/changelog.md.txt` 再到 `.md`，宿主擋下未宣告的主機而回 `host_not_allowed`；改成直接讀最終網址。
 - `plugin.json`：0.4.5。
 - `UI_DESIGN_SPEC.md`：新增 2.3.5。
 
@@ -51,7 +51,8 @@
 | `git diff --check` | 通過 |
 | 實際頁面 | 以實際下載的 `changelog.md` 解析出 48 則，與使用者 storage 中 48 則的 id 比對，只有 12/21 GPT-6.2 Cyber 一則是新的，舊項目不會重發通知 |
 | 畫面 | headless Chromium 載入面板與使用者實際的 `radar-state`：423 寬全開、關 Claude、關 OpenAI · Codex（淺色與深色）、278 寬，隱藏行為正確、無溢出；加入實際抓到的 Gemini 資料後，Gemini API 日期卡與 Gemini CLI 版本卡（含上一版）顯示正常；改為插件設定後，來源狀態的設定提示與全關說明列顯示正常 |
-| Gemini 實際資料 | `changelog.md.txt`（93 KB）解析出 48 天份條目中的前 24 筆，標題為粗體開頭；Gemini CLI 前 10 筆 releases 只有 v0.74.0、v0.74.1 兩個正式版 |
+| 宿主網路實測 | 以 `electron/plugin-net.ts` 的 `PluginNetworkClient` 搭配 manifest 的主機清單實際請求：舊網址在只允許 `ai.google.dev` 時重現 `host_not_allowed`；新網址 `aistudio.google.com/docs/changelog.md` 回 200（93 KB）解析出 24 筆，Gemini CLI 回 200 解析出 19 筆 |
+| Gemini 實際資料 | `changelog.md`（93 KB）解析出 48 天份條目中的前 24 筆，標題為粗體開頭；Gemini CLI 前 10 筆 releases 只有 v0.74.0、v0.74.1 兩個正式版 |
 | 訊息大小 | 使用者目前狀態 226 KB（上限預算 230 KB）。加入 Gemini 後模擬 `fitStateToMessageBudget`：捨棄 17 筆最舊的停用公告（OpenAI 13、Claude 4），生效日都已過去；仍在未來生效的項目沒有被捨棄 |
 
 ## 已知限制
@@ -61,4 +62,4 @@
 - 設定表單擋不住全部關掉，只能事後以全部顯示加說明處理。
 - 狀態訊息已接近 256 KB 上限，加入 Gemini 後最舊的停用公告會先被捨棄。
 - 不讀 Gemini 停用頁（HTML 表格），停用資訊以變更紀錄裡的公告為準。
-- 從本資料夾執行的開發版已載入新程式：Gemini CLI 已讀到資料，Gemini API 因為尚未授權 `ai.google.dev` 而回 `host_not_allowed`，需要重新同意新權限。
+- 轉址修正前，從本資料夾執行的開發版 Gemini API 一直回 `host_not_allowed`（Gemini CLI 正常）；修正後需在實際 App 內確認讀取成功。

@@ -255,11 +255,11 @@ function createApiFixture() {
         if (gate) await gate
         if (responses.has(url)) return structuredClone(responses.get(url))
         if (failures.has(url)) return { status: 503, headers: {}, body: 'unavailable' }
+        if (url === 'https://aistudio.google.com/docs/changelog.md') return { status: 200, headers: structuredClone(responseHeaders.get(url) ?? {}), body: geminiApiBody }
         if (url.endsWith('/changelog.md')) return { status: 200, headers: structuredClone(responseHeaders.get(url) ?? {}), body: openAiBody }
         if (url.endsWith('/deprecations.md')) return { status: 200, headers: structuredClone(responseHeaders.get(url) ?? {}), body: baselineMarkdown }
         if (url.includes('release-notes/overview.md')) return { status: 200, headers: structuredClone(responseHeaders.get(url) ?? {}), body: anthropicMarkdown }
         if (url.includes('model-deprecations.md')) return { status: 200, headers: structuredClone(responseHeaders.get(url) ?? {}), body: anthropicMarkdown }
-        if (url === 'https://ai.google.dev/gemini-api/docs/changelog.md.txt') return { status: 200, headers: structuredClone(responseHeaders.get(url) ?? {}), body: geminiApiBody }
         if (url.startsWith('https://api.github.com/repos/google-gemini/gemini-cli/')) return { status: 200, headers: structuredClone(responseHeaders.get(url) ?? {}), body: geminiCliBody }
         if (url.startsWith('https://api.github.com/')) return { status: 200, headers: structuredClone(responseHeaders.get(url) ?? {}), body: githubBody }
         if (url === 'https://codex-resets.com/api/v1/status') return { status: 200, headers: structuredClone(responseHeaders.get(url) ?? {}), body: JSON.stringify(codexStatus) }
@@ -354,10 +354,10 @@ test('Update Radar complete manifest passes validation with least-privilege host
   const parsed = parsePluginManifest(manifest)
   assert.equal(parsed.ok, true, parsed.ok ? '' : parsed.error)
   assert.deepEqual(parsed.ok ? parsed.manifest.permissions.network?.hosts : [], [
-    'ai.google.dev', 'api.github.com', 'codex-resets.com', 'developers.openai.com', 'platform.claude.com', 'x.com',
+    'aistudio.google.com', 'api.github.com', 'codex-resets.com', 'developers.openai.com', 'platform.claude.com', 'x.com',
   ])
   assert.deepEqual(parsed.ok ? parsed.manifest.permissions.links?.hosts : [], [
-    'ai.google.dev', 'codex-resets.com', 'developers.openai.com', 'github.com', 'platform.claude.com', 'x.com',
+    'aistudio.google.com', 'codex-resets.com', 'developers.openai.com', 'github.com', 'platform.claude.com', 'x.com',
   ])
   assert.equal(parsed.ok ? 'quota' in parsed.manifest.permissions : true, false)
   assert.equal(parsed.ok ? parsed.manifest.permissions.schedule?.minIntervalSec : null, 300)
@@ -2955,7 +2955,8 @@ test('panel merges Gemini CLI versions and Gemini API days without colliding wit
   assert.equal(groupKey({ sourceId: 'gemini-api', publishedAt: '2026-10-27' }), 'day:gemini-api:2026-10-27')
   assert.equal(groupKey({ sourceId: 'openai-api', publishedAt: '2026-10-27' }), null)
   const safeSourceUrl = runInNewContext(`(${panelFunctionSource('safeSourceUrl')})`, { xProfileUsername: () => 'thsottiaux', URL }) as (value: string) => string | null
-  assert.equal(safeSourceUrl('https://ai.google.dev/gemini-api/docs/changelog'), 'https://ai.google.dev/gemini-api/docs/changelog')
+  assert.equal(safeSourceUrl('https://aistudio.google.com/docs/changelog'), 'https://aistudio.google.com/docs/changelog')
+  assert.equal(safeSourceUrl('https://aistudio.google.com/apikey'), null)
   assert.equal(safeSourceUrl('https://github.com/google-gemini/gemini-cli/releases/tag/v0.2.0'), 'https://github.com/google-gemini/gemini-cli/releases/tag/v0.2.0')
   assert.equal(safeSourceUrl('https://github.com/google-gemini/other/releases'), null)
 })

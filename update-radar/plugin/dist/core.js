@@ -45,8 +45,9 @@ export const SOURCE_DEFINITIONS = Object.freeze([
   },
   {
     id: 'gemini-api', label: 'Gemini API', provider: 'google', ai: 'google', product: 'api', kind: 'dated-markdown',
-    url: 'https://ai.google.dev/gemini-api/docs/changelog.md.txt',
-    publicUrl: 'https://ai.google.dev/gemini-api/docs/changelog', splitBullets: true, boldLeadTitles: true,
+    // ai.google.dev/gemini-api/docs/changelog 已轉址到 AI Studio；直接讀最終網址，權限只需要 aistudio.google.com。
+    url: 'https://aistudio.google.com/docs/changelog.md',
+    publicUrl: 'https://aistudio.google.com/docs/changelog', splitBullets: true, boldLeadTitles: true,
     // 每條都是一整段說明；面板訊息上限 256 KB，筆數與摘要長度比其他來源保守。
     maxItems: 24, summaryMaxLength: 320, intervalSec: 3600,
   },

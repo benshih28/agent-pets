@@ -621,7 +621,7 @@ function safeSourceUrl(value) {
     if (url.protocol !== 'https:' || url.username || url.password || url.hash) return null
     if (url.hostname === 'developers.openai.com') return url.pathname.startsWith('/api/docs/') ? url.toString() : null
     if (url.hostname === 'platform.claude.com') return url.pathname.startsWith('/docs/en/') ? url.toString() : null
-    if (url.hostname === 'ai.google.dev') return url.pathname.startsWith('/gemini-api/docs/') ? url.toString() : null
+    if (url.hostname === 'aistudio.google.com') return url.pathname.startsWith('/docs/') ? url.toString() : null
     if (url.hostname === 'github.com') {
       return ['/anthropics/claude-code/releases', '/google-gemini/gemini-cli/releases'].some(prefix => url.pathname.startsWith(prefix)) ? url.toString() : null
     }
