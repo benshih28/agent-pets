@@ -941,6 +941,9 @@ function overviewHighlights(units, now = Date.now(), limit = 3) {
       if (timeOrder) return timeOrder
       return unitPosition(left) - unitPosition(right)
     })
+    // 一個來源最多佔一格：Claude Code 收多版後，每版常有幾條小的 Removed，否則三格都會是 Claude Code，
+    // 其他 AI 的停用公告就被擠出總覽。同來源的其他卡片仍在「更新動態」。
+    .filter((unit, index, sorted) => sorted.findIndex(other => other[0].sourceId === unit[0].sourceId) === index)
     .slice(0, Math.max(0, Math.floor(limit)))
 }
 

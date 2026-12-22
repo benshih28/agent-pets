@@ -16,6 +16,7 @@ import {
   PARSER_VERSION,
   SOURCE_DEFINITIONS,
   extractRetirements,
+  localDateKey,
   packUpdates,
   unpackUpdates,
   parseDatedMarkdown,
@@ -795,6 +796,42 @@ test('official parsers classify updates and compare Claude Code versions', () =>
   assert.equal(compared[0].previousVersion, 'v2.0.0')
 })
 
+test('several Claude Code releases on the same day are ordered by version and each names the release just before it', () => {
+  const definition = SOURCE_DEFINITIONS.find(source => source.id === 'claude-code')!
+  const release = (version: string, publishedAt: string, lines: string[]) => ({
+    tag_name: version,
+    published_at: publishedAt,
+    html_url: `https://github.com/anthropics/claude-code/releases/tag/${version}`,
+    body: lines.map(line => `- ${line}`).join('\n'),
+  })
+  // 同一天的三版加上前後各一版；每版多條，讓識別碼雜湊的順序和版號順序不同。
+  const releases = [
+    release('v2.1.352', '2026-12-17T18:35:15Z', ['Added a.', 'Fixed b.']),
+    release('v2.1.351', '2026-12-16T23:15:14Z', ['Added c.', 'Fixed d.', 'Improved e.']),
+    release('v2.1.350', '2026-12-16T19:45:09Z', ['Fixed f.']),
+    release('v2.1.349', '2026-12-16T18:15:07Z', ['Added g.', 'Fixed h.', 'Improved i.', 'Fixed j.']),
+    release('v2.1.348', '2026-12-15T20:07:02Z', ['Added k.']),
+  ]
+  const expected = new Map([
+    ['v2.1.352', 'v2.1.351'],
+    ['v2.1.351', 'v2.1.350'],
+    ['v2.1.350', 'v2.1.349'],
+    ['v2.1.349', 'v2.1.348'],
+    ['v2.1.348', undefined],
+  ])
+  for (const input of [releases, [...releases].reverse()]) {
+    const compared = withVersionComparisons(parseGithubReleases(definition, JSON.stringify(input)))
+    assert.deepEqual([...new Set(compared.map(update => update.version))], [...expected.keys()])
+    for (const update of compared) assert.equal(update.previousVersion, expected.get(update.version!), `${update.version} ${update.title}`)
+  }
+
+  // 已存的舊 previousVersion 不沿用：重新比較時以目前收錄的版本為準。
+  const stale = parseGithubReleases(definition, JSON.stringify(releases)).map(update => ({ ...update, previousVersion: 'v0.0.1' }))
+  const recompared = withVersionComparisons(stale)
+  assert.equal(recompared.find(update => update.version === 'v2.1.350')!.previousVersion, 'v2.1.349')
+  assert.equal(recompared.find(update => update.version === 'v2.1.348')!.previousVersion, undefined)
+})
+
 test('OpenAI changelog parser reads h4 day headings under a Full changelog section with the same ids', () => {
   const nestedMarkdown = `# Changelog
 
@@ -873,6 +910,44 @@ test('changelog bullets are classified by their leading verb before body keyword
   assert.deepEqual(updates.map(update => update.changeType), ['fixed', 'fixed', 'improved', 'removed', 'added'])
 })
 
+test('a scope prefix such as "Remote Control:" does not hide the leading verb, and Released counts as added', () => {
+  const definition = SOURCE_DEFINITIONS.find(source => source.id === 'claude-code')!
+  const updates = parseGithubReleases(definition, JSON.stringify([release('v2.2.0', '2026-10-28T04:00:00Z', [
+    "Remote Control: Fixed a failed start deleting a returning session's worktree. If that hook fails, back up and remove the folder",
+    'Self-hosted runner: Changed the default Opus and Sonnet',
+    // 開頭本來就是動詞時照原本判斷，不去掉冒號前的字。
+    'Changed forceLoginOrgUUID: with forceRemoteSettingsRefresh, some sessions now stop',
+    'Fixed for mods: messages that a compaction hook removed came back on resume',
+    'Released OpenAI Java SDK 5.0 with improved extensibility and removal of retired APIs',
+    'Windows: Removed the legacy installer shortcut',
+  ])]))
+  assert.deepEqual(updates.map(update => update.changeType), ['fixed', 'improved', 'improved', 'fixed', 'added', 'removed'])
+})
+
+test('GitHub releases keep the UTC date for their ids and add the publish time so dates show in local time', async () => {
+  const definition = SOURCE_DEFINITIONS.find(source => source.id === 'claude-code')!
+  // 23:15 UTC 在台灣是隔天早上；識別碼仍用 UTC 日期，同一 UTC 日的不同時間識別碼相同。
+  type Dated = { id: string, version?: string, publishedAt?: string, publishedAtTime?: string }
+  const late = parseGithubReleases(definition, JSON.stringify([release('v2.2.0', '2026-12-16T23:15:14Z', ['Added a.'])]))[0] as Dated
+  const early = parseGithubReleases(definition, JSON.stringify([release('v2.2.0', '2026-12-16T01:00:00Z', ['Added a.'])]))[0] as Dated
+  assert.equal(late.publishedAt, '2026-12-16')
+  assert.equal(late.publishedAtTime, '2026-12-16T23:15:14.000Z')
+  assert.equal(late.id, early.id)
+
+  const fixture = createApiFixture()
+  const runtime = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+  await runtime.start()
+  fixture.setGithubBody(JSON.stringify([release('v2.2.0', '2026-12-16T23:15:14Z', ['Added a.']), ...JSON.parse(githubReleases)]))
+  await fixture.getPanelHandler()?.({ type: 'radar:retry-source', sourceId: 'claude-code' })
+  const localDay = localDateKey('2026-12-16T23:15:14Z', Intl.DateTimeFormat().resolvedOptions().timeZone)
+  assert.equal(fixture.notifications[0]?.body, `${localDay} · 新增 1`)
+  const stateUpdates = runtime.getState().updates as Dated[]
+  assert.ok(stateUpdates.filter(update => update.version === 'v2.2.0').every(update => update.publishedAtTime === '2026-12-16T23:15:14.000Z'))
+  // 存檔與面板訊息的精簡格式保留發布時間。
+  const reloaded = unpackUpdates(packUpdates(stateUpdates)) as Dated[]
+  assert.equal(reloaded.find(update => update.version === 'v2.2.0')?.publishedAtTime, '2026-12-16T23:15:14.000Z')
+})
+
 test('Claude Code notifications are grouped per new version and absorb backfilled known versions', () => {
   assert.ok(compareVersions('v2.1.314', 'v2.1.99') > 0)
   assert.equal(compareVersions('v2.1.0', '2.1.0'), 0)
@@ -902,7 +977,9 @@ test('a new Claude Code version sends one notification with per-type counts', as
   await fixture.getPanelHandler()?.({ type: 'radar:retry-source', sourceId: 'claude-code' })
   assert.equal(fixture.notifications.length, 1)
   assert.equal(fixture.notifications[0]?.title, 'Claude Code v2.2.0 已發布')
-  assert.equal(fixture.notifications[0]?.body, '2026-10-28 · 新增 1 · 修正 3 · 移除 1')
+  // 通知以本地日期顯示發布時間（第 11 項起）；04:00 UTC 在 UTC−4 以西是前一天，所以用同一時刻換算。
+  const localDay = localDateKey('2026-10-28T04:00:00Z', Intl.DateTimeFormat().resolvedOptions().timeZone)
+  assert.equal(fixture.notifications[0]?.body, `${localDay} · 新增 1 · 修正 3 · 移除 1`)
   assert.equal(fixture.notifications[0]?.priority, 'normal')
   assert.equal(fixture.notifications[0]?.dedupeKey, 'update-radar-claude-code-v2.2.0')
   assert.ok(runtime.getState().updates.filter(update => update.version === 'v2.2.0').every(update => Number.isInteger(update.position)))
@@ -1497,10 +1574,11 @@ test('Update Radar overview highlights sort attention, near retirements, time, a
   const overviewHighlights = runInNewContext(`(() => { const ATTENTION_WINDOW_DAYS = 14; ${source}\nreturn overviewHighlights })()`, { Date, Math, Number }) as (units: unknown[][], now: number, limit?: number) => unknown[][]
   const now = Date.parse('2026-11-04T12:00:00.000Z')
   const at = (days: number) => new Date(now + days * 86_400_000).toISOString().slice(0, 10)
+  // 每張卡用不同來源：這裡只測排序，一個來源最多一格另有測試。
   const unit = (id: string, options: Record<string, unknown> = {}) => [{
     id,
     provider: 'openai',
-    sourceId: 'openai-api',
+    sourceId: `source-${id}`,
     changeType: 'improved',
     publishedAtTime: '2026-10-20T00:00:00.000Z',
     position: 10,
@@ -1524,6 +1602,30 @@ test('Update Radar overview highlights sort attention, near retirements, time, a
   assert.deepEqual(overviewHighlights([], now), [])
 })
 
+test('overview highlights show at most one card per source so several Claude Code versions do not push out other AIs', () => {
+  const source = [
+    'updateDate', 'updateTimestamp', 'isXPost', 'groupKey', 'isCriticalChange', 'attentionSignal',
+    'unitNeedsAttention', 'overviewHighlights',
+  ].map(panelFunctionSource).join('\n')
+  const overviewHighlights = runInNewContext(`(() => { const ATTENTION_WINDOW_DAYS = 14; ${source}\nreturn overviewHighlights })()`, { Date, Math, Number }) as (units: unknown[][], now: number, limit?: number) => Array<Array<{ id: string }>>
+  const now = Date.parse('2026-12-22T12:00:00.000Z')
+  const release = (version: string, daysAgo: number) => [{
+    id: `cc-${version}`, provider: 'anthropic', sourceId: 'claude-code', changeType: 'removed', version, position: 0,
+    publishedAtTime: new Date(now - daysAgo * 86_400_000).toISOString(),
+  }]
+  const shutdown = [{
+    id: 'gemini-shutdown', provider: 'google', sourceId: 'gemini-api', changeType: 'deprecated', position: 0,
+    publishedAtTime: new Date(now - 7 * 86_400_000).toISOString(),
+  }]
+  const fineTuning = [{
+    id: 'openai-shutdown', provider: 'openai', sourceId: 'openai-api', changeType: 'deprecated', position: 0,
+    publishedAtTime: new Date(now - 7.5 * 86_400_000).toISOString(),
+  }]
+  const units = [release('v2.1.354', 1), release('v2.1.353', 4), release('v2.1.352', 5), shutdown, fineTuning]
+  assert.deepEqual(overviewHighlights(units, now).map(unit => unit[0].id), ['cc-v2.1.354', 'gemini-shutdown', 'openai-shutdown'])
+  assert.deepEqual(overviewHighlights(units.slice(0, 3), now).map(unit => unit[0].id), ['cc-v2.1.354'])
+})
+
 test('overview ranking and attention-only filtering share the same current-card decision', () => {
   const source = [
     'updateDate', 'updateTimestamp', 'isXPost', 'groupKey', 'isCriticalChange', 'attentionSignal',
@@ -1537,7 +1639,7 @@ test('overview ranking and attention-only filtering share the same current-card 
   const update = (id: string, daysAgo: number, changeType: string, position: number) => ({
     id,
     provider: 'openai',
-    sourceId: 'openai-api',
+    sourceId: `source-${id}`,
     changeType,
     publishedAtTime: new Date(now - daysAgo * 86_400_000).toISOString(),
     position,

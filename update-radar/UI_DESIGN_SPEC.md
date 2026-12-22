@@ -273,6 +273,9 @@ Claude Code 近期每版有 110～160 條說明，原本「最多 150 條」只�
 - `ui/panel.js` 從 `../dist/core.js` 匯入 `unpackUpdates` 與 `SOURCE_DEFINITIONS`，只有一份定義（面板協定自 App 1.3.0 起提供插件目錄內的 `.js`）。舊版存檔（`updates` 陣列）照常讀取。
 - 解析規則版本：`dist/core.js` 的 `PARSER_VERSION` 存在 `radar-state.parserVersion`。版本不同（含 0.4.4 沒有這個欄位的存檔）時不沿用 ETag／Last-Modified，啟動後立即完整讀取，否則上游沒變會一直回 304、沿用舊規則的結果（0.4.4 升級後 Claude Code 仍只有 1 版）。改了任何來源的解析方式就要加一。
 - 舊版本補進來不會發通知：版本通知只發比已知最新版更新的版本。
+- 發布時間：GitHub releases 多存 `publishedAtTime`，面板與通知以本地時間顯示；`publishedAt` 仍是 UTC 日期並算進識別碼。
+- 總覽「重要更新」一個來源最多一格，避免多版 Claude Code 佔滿三格。
+- 版本順序與「上一版」都依版號，不依清單順序：GitHub releases 的日期只到天，同一天常發好幾版（例如 v2.1.349～v2.1.351）。`sortUpdates` 同日同來源時依版號排序，`withVersionComparisons` 取同來源收錄版本中比它小的最近一版。
 - 以使用者實際資料模擬：Claude Code 由 1 版增為 6 版（v2.1.349～v2.1.354，共 498 條），其他來源一筆都沒捨棄；存檔 223 KB、面板訊息 211 KB，原格式同樣內容需要 459 KB。
 
 ## 3. 互動規則

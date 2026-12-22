@@ -138,12 +138,24 @@ const LEADING_CHANGE_VERBS = Object.freeze([
   [/^(?:removed|removes|dropped)\b/, 'removed'],
   [/^(?:fixed|fixes)\b/, 'fixed'],
   [/^(?:improved|improves|changed|changes|updated|updates|reduced|increased|made|renamed)\b/, 'improved'],
-  [/^(?:added|adds|introduced)\b/, 'added'],
+  [/^(?:added|adds|introduced|released|releases|launched|launches)\b/, 'added'],
 ])
 
-function inferChangeType(text, title = '') {
+// 開頭的「[Claude Code on the web]」或「Remote Control:」只是標示範圍。先照原本的開頭判斷，判斷不出來才去掉
+// 「範圍:」再判斷一次：「Remote Control: Fixed … remove the folder」不會被內文的 remove 判成移除，
+// 「Changed forceLoginOrgUUID: …」「Fixed for mods: …」這類開頭本來就是動詞的也不受影響。
+function leadingChangeType(title) {
   const lead = title.trim().toLowerCase().replace(/^\[[^\]]{1,40}\]\s*/, '')
-  for (const [pattern, type] of LEADING_CHANGE_VERBS) if (pattern.test(lead)) return type
+  const scoped = lead.match(/^[a-z0-9][\w .&/+-]{0,30}:\s+(.+)$/)?.[1]
+  for (const candidate of scoped ? [lead, scoped] : [lead]) {
+    for (const [pattern, type] of LEADING_CHANGE_VERBS) if (pattern.test(candidate)) return type
+  }
+  return null
+}
+
+function inferChangeType(text, title = '') {
+  const leading = leadingChangeType(title)
+  if (leading) return leading
   const normalized = text.toLowerCase()
   if (/\b(deprecat|sunset|retir|shut(?:ting)? down)\w*/.test(normalized)) return 'deprecated'
   if (/\b(remov(?:e|ed|al)|no longer available)\b/.test(normalized)) return 'removed'
@@ -456,7 +468,10 @@ export function parseGithubReleases(definition, jsonText) {
     if (definition.stableOnly && (release.prerelease !== false || release.draft === true)) continue
     const version = truncate(release.tag_name, 80)
     const published = typeof release.published_at === 'string' ? new Date(release.published_at) : null
-    const publishedAt = published && Number.isFinite(published.getTime()) ? published.toISOString().slice(0, 10) : null
+    const validPublished = published && Number.isFinite(published.getTime()) ? published : null
+    // publishedAt 是 UTC 日期、算進識別碼，不能改；面板與通知改用 publishedAtTime 顯示本地日期與時間（台灣晚上發布的版本常是隔天）。
+    const publishedAt = validPublished ? validPublished.toISOString().slice(0, 10) : null
+    const publishedAtTime = validPublished ? validPublished.toISOString() : null
     const sourceUrl = typeof release.html_url === 'string' && release.html_url.startsWith(releasesUrl)
       ? release.html_url : definition.publicUrl
     const bodyLines = typeof release.body === 'string' ? release.body.replace(/\r\n?/g, '\n').split('\n') : []
@@ -466,7 +481,14 @@ export function parseGithubReleases(definition, jsonText) {
     const releaseUpdates = []
     for (const [position, chunk] of chunks.entries()) {
       const update = normalizeUpdate(definition, { body: chunk.body, publishedAt, headingTitle: '', version, sourceUrl })
-      if (update) releaseUpdates.push({ ...update, ...(chunk.changeType ? { changeType: chunk.changeType } : {}), position })
+      if (update) {
+        releaseUpdates.push({
+          ...update,
+          ...(publishedAtTime ? { publishedAtTime } : {}),
+          ...(chunk.changeType ? { changeType: chunk.changeType } : {}),
+          position,
+        })
+      }
     }
     // 面板以版本為單位顯示，只收完整版本，否則版本卡的分類數量會少算；最新版本超過上限時才截斷。
     if (updates.length > 0 && updates.length + releaseUpdates.length > definition.maxItems) break
@@ -711,20 +733,49 @@ export function unpackUpdates(packed) {
   return updates
 }
 
+function versionParts(version) {
+  return String(version ?? '').match(/\d+/g)?.map(Number) ?? []
+}
+
+export function compareVersions(left, right) {
+  const a = versionParts(left)
+  const b = versionParts(right)
+  for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
+    const difference = (a[index] ?? 0) - (b[index] ?? 0)
+    if (difference) return difference
+  }
+  return 0
+}
+
+// GitHub releases 的 publishedAt 只到日期，同一天發布多版時（例如 v2.1.349～v2.1.351）要再依版號排，新版在前。
 export function sortUpdates(updates) {
   return [...updates].sort((left, right) => {
     const date = String(right.publishedAtTime ?? right.publishedAt ?? '').localeCompare(String(left.publishedAtTime ?? left.publishedAt ?? ''))
-    return date || left.sourceId.localeCompare(right.sourceId) || left.id.localeCompare(right.id)
+    return date || left.sourceId.localeCompare(right.sourceId) || compareVersions(right.version, left.version) || left.id.localeCompare(right.id)
   })
 }
 
+// 上一版由版號決定：同來源收錄到的版本依版號排序，比它小的最近一版就是上一版，不依賴清單順序。
 export function withVersionComparisons(updates) {
-  const sorted = sortUpdates(updates)
-  return sorted.map((update, index) => {
-    if (!update.version) return update
-    const previous = sorted.slice(index + 1).find(candidate => (
-      candidate.sourceId === update.sourceId && candidate.version && candidate.version !== update.version
-    ))
-    return previous ? { ...update, previousVersion: previous.version } : update
+  const versionsBySource = new Map()
+  for (const update of updates) {
+    if (!update.version) continue
+    if (!versionsBySource.has(update.sourceId)) versionsBySource.set(update.sourceId, new Set())
+    versionsBySource.get(update.sourceId).add(update.version)
+  }
+  const previousBySource = new Map()
+  for (const [sourceId, versions] of versionsBySource) {
+    const ordered = [...versions].sort(compareVersions)
+    const previous = new Map()
+    ordered.forEach((version, index) => {
+      const older = ordered.slice(0, index).findLast(candidate => compareVersions(candidate, version) < 0)
+      if (older) previous.set(version, older)
+    })
+    previousBySource.set(sourceId, previous)
+  }
+  return sortUpdates(updates).map(update => {
+    const { previousVersion: _stale, ...rest } = update
+    const previousVersion = update.version ? previousBySource.get(update.sourceId)?.get(update.version) : undefined
+    return previousVersion ? { ...rest, previousVersion } : rest
   })
 }

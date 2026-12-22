@@ -2,6 +2,7 @@ import {
   PARSER_VERSION,
   AI_GROUPS,
   SOURCE_DEFINITIONS,
+  compareVersions,
   MAX_RETIREMENTS,
   localDateKey,
   packUpdates,
@@ -13,6 +14,8 @@ import {
   unpackUpdates,
   withVersionComparisons,
 } from './core.js'
+
+export { compareVersions }
 
 const STATE_KEY = 'radar-state'
 // 6：updates 以 packUpdates 的精簡格式存成 packedUpdates，knownIds 只存不在 updates 裡的識別碼。
@@ -480,19 +483,6 @@ export function fitStateToMessageBudget(state) {
   }
 }
 
-function versionParts(version) {
-  return String(version ?? '').match(/\d+/g)?.map(Number) ?? []
-}
-
-export function compareVersions(left, right) {
-  const a = versionParts(left)
-  const b = versionParts(right)
-  for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
-    const difference = (a[index] ?? 0) - (b[index] ?? 0)
-    if (difference) return difference
-  }
-  return 0
-}
 
 function newestVersion(versions) {
   return versions.reduce((newest, version) => (newest && compareVersions(newest, version) >= 0 ? newest : version), null)
@@ -557,8 +547,17 @@ function releaseCountsText(updates) {
     .join(' · ')
 }
 
+// 有發布時間（GitHub releases、X）時以本地日期顯示；publishedAt 是來源給的日期（releases 為 UTC）。
+function displayDate(update) {
+  if (update.publishedAtTime) {
+    const local = localDateKey(update.publishedAtTime, Intl.DateTimeFormat().resolvedOptions().timeZone)
+    if (local) return local
+  }
+  return update.publishedAt ?? '日期未提供'
+}
+
 function notificationBody(update) {
-  return truncate(`${update.publishedAt ?? '日期未提供'} · ${CHANGE_LABELS[update.changeType] ?? '更新'} · ${update.title}`, 240)
+  return truncate(`${displayDate(update)} · ${CHANGE_LABELS[update.changeType] ?? '更新'} · ${update.title}`, 240)
 }
 
 function refreshRequestFrom({ force = false, sourceIds = null } = {}) {
@@ -640,7 +639,7 @@ export function createUpdateRadarRuntime(api, options = {}) {
         const first = entry.updates[0]
         await notify({
           title: `${SOURCE_BY_ID.get(entry.sourceId)?.label ?? 'AI'} ${entry.version} 已發布`,
-          body: truncate(`${first.publishedAt ?? '日期未提供'} · ${releaseCountsText(entry.updates)}`, 240),
+          body: truncate(`${displayDate(first)} · ${releaseCountsText(entry.updates)}`, 240),
           link: first.sourceUrl,
           priority: 'normal',
           dedupeKey: truncate(`update-radar-${entry.sourceId}-${entry.version}`, 128),
@@ -818,7 +817,7 @@ export function createUpdateRadarRuntime(api, options = {}) {
     const previousUpdates = state.updates
     state = fitStateToMessageBudget({
       schemaVersion: STATE_SCHEMA_VERSION,
-    parserVersion: PARSER_VERSION,
+      parserVersion: PARSER_VERSION,
       disabledAi: state.disabledAi,
       aiSettingsAllOff: state.aiSettingsAllOff,
       sources: nextSources.map(source => ({
