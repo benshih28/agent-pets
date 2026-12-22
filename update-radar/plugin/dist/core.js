@@ -749,12 +749,18 @@ export function compareVersions(left, right) {
 
 // 同一天發布多版（例如 v2.1.349～v2.1.351）時依版號排序、新版在前，即使較舊的版本當天較晚才補發。
 // 不在比較函式裡另外比版號（夾著其他來源的項目時會失去遞移性）：同來源、同一天的版本把當天的發布時間
-// 由晚到早依序分給由新到舊的版本，當成排序鍵。
-function versionSortKeys(updates) {
+// 由晚到早依序分給由新到舊的版本，當成排序鍵。「同一天」以本地日期判斷，與面板顯示的日期一致
+// （publishedAt 是 UTC 日期，台灣同一天的版本可能跨 UTC 午夜，洛杉磯則相反）。
+function sortDay(update, timeZone) {
+  return (update.publishedAtTime ? localDateKey(update.publishedAtTime, timeZone) : null) ?? update.publishedAt ?? null
+}
+
+function versionSortKeys(updates, timeZone) {
   const days = new Map()
   for (const update of updates) {
-    if (!update.version || !update.publishedAt) continue
-    const dayKey = `${update.sourceId}\n${update.publishedAt}`
+    const day = update.version ? sortDay(update, timeZone) : null
+    if (!day) continue
+    const dayKey = `${update.sourceId}\n${day}`
     if (!days.has(dayKey)) days.set(dayKey, new Map())
     const versions = days.get(dayKey)
     const time = String(update.publishedAtTime ?? update.publishedAt)
@@ -770,9 +776,9 @@ function versionSortKeys(updates) {
   return keys
 }
 
-export function sortUpdates(updates) {
-  const keys = versionSortKeys(updates)
-  const sortKey = update => keys.get(`${update.sourceId}\n${update.publishedAt}\n${update.version}`)
+export function sortUpdates(updates, timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone) {
+  const keys = versionSortKeys(updates, timeZone)
+  const sortKey = update => keys.get(`${update.sourceId}\n${sortDay(update, timeZone)}\n${update.version}`)
     ?? String(update.publishedAtTime ?? update.publishedAt ?? '')
   return [...updates].sort((left, right) => {
     const date = sortKey(right).localeCompare(sortKey(left))

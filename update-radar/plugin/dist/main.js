@@ -376,7 +376,7 @@ function retryAfterDelaySeconds(value, nowMs) {
   return Math.min(6 * 60 * 60, Math.max(60, Math.ceil(seconds)))
 }
 
-async function fetchSource(api, definition, now, validators, hasCachedData) {
+async function fetchSource(api, definition, now, validators, hasCachedData, isCancelled = () => false) {
   const sourceUrl = definition.kind === 'codex-reset-status' ? CODEX_RESET_STATUS_URL : definition.url
   const headers = { accept: definition.kind === 'x-public-profile' ? 'text/html,application/xhtml+xml;q=0.9' : definition.kind === 'codex-reset-status' ? 'application/json' : 'text/markdown,application/json;q=0.9,text/plain;q=0.8' }
   const safeValidators = hasCachedData ? normalizeValidators(validators) : null
@@ -410,6 +410,8 @@ async function fetchSource(api, definition, now, validators, hasCachedData) {
   const roots = parseXProfile(response.body, { now: currentTime, timeZone })
   const replies = []
   for (const root of roots.slice(0, MAX_CONVERSATION_LOOKUPS)) {
+    // 讀主頁期間關掉了這個 AI：不再發出貼文詳情請求，結果由呼叫端捨棄。
+    if (isCancelled()) break
     try {
       const rootId = root.id.slice(2)
       const detail = await api.net.fetch(`https://x.com/${definition.username}/status/${rootId}`, {
@@ -601,6 +603,10 @@ export function createUpdateRadarRuntime(api, options = {}) {
   let queuedRequest = null
   let pendingSettings = null
   let settingsChanges = 0
+  // 這次同步期間曾在設定被關掉的 AI（之後又打開也算）。設定只在兩次同步之間套用，只看最後的設定值會漏掉
+  // 「關掉又打開」：這些 AI 在這次同步裡一律不抓、不通知，同步結束後已重新打開的當成重新打開處理。
+  let syncing = false
+  const offDuringSync = new Set()
 
   async function postState() {
     try { await api.ui.postMessage({ type: 'radar:state', state: panelStateFor(state) }) } catch {}
@@ -620,7 +626,14 @@ export function createUpdateRadarRuntime(api, options = {}) {
     }
   }
 
-  async function notifyNewUpdates(entries) {
+  function entrySourceId(entry) {
+    return entry.sourceId ?? (entry.updates ?? [entry.update])[0]?.sourceId
+  }
+
+  async function notifyNewUpdates(allEntries) {
+    // 逐則送出時每則都要再看一次：前一則還在送的時候也可能關掉 AI。
+    const allowed = entry => !turnedOffDuringSync(SOURCE_BY_ID.get(entrySourceId(entry)))
+    const entries = allEntries.filter(allowed)
     // App 的 PluginFeedController 只接受 normal／low，其他值會回 invalid_request，通知中心就收不到。
     if (entries.length > 3) {
       const updates = entries.flatMap(entry => entry.updates ?? [entry.update])
@@ -635,6 +648,7 @@ export function createUpdateRadarRuntime(api, options = {}) {
       return
     }
     for (const entry of [...entries].reverse()) {
+      if (!allowed(entry)) continue
       if (entry.kind === 'release') {
         const first = entry.updates[0]
         await notify({
@@ -743,18 +757,25 @@ export function createUpdateRadarRuntime(api, options = {}) {
     for (const definition of definitions) {
       const sourceIndex = nextSources.findIndex(source => source.id === definition.id)
       const retained = definition.id === 'codex-resets' ? [] : cachedSourceUpdates(state, definition, now)
-      // 同步途中剛關掉的 AI：不再抓取，資料與來源狀態維持同步前的樣子；設定在這次同步結束後才套用。
-      if (turnedOffDuringSync(definition)) {
+      // 同步途中關掉的 AI：不再抓取，讀到一半的結果也捨棄，資料與來源狀態維持同步前的樣子；設定在這次同步結束後才套用。
+      const skipTurnedOff = () => {
         updates.push(...retained)
         const before = sourcesBeforeSync.find(source => source.id === definition.id)
         if (before && sourceIndex !== -1) nextSources[sourceIndex] = before
+      }
+      if (turnedOffDuringSync(definition)) {
+        skipTurnedOff()
         continue
       }
       const previous = nextSources[sourceIndex] ?? emptySource(definition)
       const checkedAt = isoNow(now)
       const hasCachedData = definition.id === 'codex-resets' ? Boolean(codexReset) : retained.length > 0
       try {
-        const response = await fetchSource(api, definition, now, previous.validators, hasCachedData)
+        const response = await fetchSource(api, definition, now, previous.validators, hasCachedData, () => turnedOffDuringSync(definition))
+        if (turnedOffDuringSync(definition)) {
+          skipTurnedOff()
+          continue
+        }
         if (response.notModified) {
           if (!hasCachedData) throw Object.assign(new Error('source_cache_missing'), { code: 'source_cache_missing' })
           const itemCount = definition.id === 'codex-resets' ? 1 : retained.length
@@ -796,6 +817,10 @@ export function createUpdateRadarRuntime(api, options = {}) {
         }
         anySuccess = true
       } catch (error) {
+        if (turnedOffDuringSync(definition)) {
+          skipTurnedOff()
+          continue
+        }
         updates.push(...retained)
         const failures = Math.min(20, previous.failures + 1)
         const retryAfterSeconds = error?.code === 'source_rate_limited'
@@ -843,16 +868,14 @@ export function createUpdateRadarRuntime(api, options = {}) {
     state = { ...state, knownIds: knownIdsAfterFit(compared, state.updates, known) }
     await persist()
     await postState()
-    // 抓取期間（含通知送出前）才關掉的 AI 也不通知。
-    await notifyNewUpdates(notificationEntries(fresh, previousUpdates)
-      .filter(entry => !turnedOffDuringSync(SOURCE_BY_ID.get(entry.sourceId ?? (entry.updates ?? [entry.update])[0]?.sourceId))))
+    // 抓取期間或通知送出期間才關掉的 AI 也不通知；notifyNewUpdates 每則送出前都會再看一次。
+    await notifyNewUpdates(notificationEntries(fresh, previousUpdates))
     if (resetToNotify && !turnedOffDuringSync(SOURCE_BY_ID.get('codex-resets'))) await notifyCodexReset(resetToNotify)
     return state
   }
 
-  // 已收到、還沒套用的設定是否把這個來源關掉；同步途中改看它，剛關掉的 AI 就不會被抓取或通知。
   function turnedOffDuringSync(definition) {
-    return Boolean(definition && pendingSettings && aiSettingsFrom(pendingSettings).disabledAi.includes(definition.ai))
+    return Boolean(definition && offDuringSync.has(definition.ai))
   }
 
   async function readSettings() {
@@ -868,9 +891,12 @@ export function createUpdateRadarRuntime(api, options = {}) {
   // 回傳重新打開的來源，由呼叫端決定何時抓取。
   function applyAiSettings(settings) {
     const next = aiSettingsFrom(settings)
-    const reenabled = state.disabledAi.filter(id => !next.disabledAi.includes(id))
+    // 同步期間關掉後又打開的 AI 也算重新打開：那次同步沒抓它（或捨棄了讀到的結果），要立即補抓、只當基準。
+    const reenabled = [...new Set([...state.disabledAi, ...offDuringSync])].filter(id => !next.disabledAi.includes(id))
+    offDuringSync.clear()
     const sourceIds = SOURCE_DEFINITIONS.filter(definition => reenabled.includes(definition.ai)).map(definition => definition.id)
-    const changed = next.aiSettingsAllOff !== state.aiSettingsAllOff
+    const changed = sourceIds.length > 0
+      || next.aiSettingsAllOff !== state.aiSettingsAllOff
       || next.disabledAi.length !== state.disabledAi.length
       || next.disabledAi.some(id => !state.disabledAi.includes(id))
     state = {
@@ -886,6 +912,7 @@ export function createUpdateRadarRuntime(api, options = {}) {
   function onSettingsChange(settings) {
     settingsChanges += 1
     pendingSettings = settings
+    if (syncing) for (const id of aiSettingsFrom(settings).disabledAi) offDuringSync.add(id)
     return startDrain()
   }
 
@@ -923,10 +950,14 @@ export function createUpdateRadarRuntime(api, options = {}) {
         }
         const request = queuedRequest
         queuedRequest = null
+        offDuringSync.clear()
+        syncing = true
         try {
           await performRefresh(request)
         } catch (error) {
           try { await api.log.warn('Update Radar refresh failed', errorCode(error)) } catch {}
+        } finally {
+          syncing = false
         }
       }
     } finally {

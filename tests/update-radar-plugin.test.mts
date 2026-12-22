@@ -855,6 +855,25 @@ test('several Claude Code releases on the same day are ordered by version and ea
   }
 })
 
+test('same-day release order follows the local date shown in the panel, not the UTC date', () => {
+  const definition = SOURCE_DEFINITIONS.find(source => source.id === 'claude-code')!
+  const versionsOf = (input: unknown[], timeZone: string) => [...new Set(sortUpdates(input as never[], timeZone).map((update: { version?: string }) => update.version))]
+  // 台北同一天（12/17）但跨 UTC 午夜；較舊的 v2.1.350 較晚補發，仍要排在 v2.1.351 之後。
+  const taipeiSameDay = parseGithubReleases(definition, JSON.stringify([
+    release('v2.1.351', '2026-12-16T23:30:00Z', ['Added a.']),
+    release('v2.1.350', '2026-12-17T01:00:00Z', ['Fixed b.']),
+  ]))
+  assert.deepEqual(versionsOf(taipeiSameDay, 'Asia/Taipei'), ['v2.1.351', 'v2.1.350'])
+  // 同一個 UTC 日期，洛杉磯是 12/16 與 12/17 兩天：依面板顯示的日期，12/17 在前。
+  const losAngelesTwoDays = parseGithubReleases(definition, JSON.stringify([
+    release('v2.1.352', '2026-12-17T02:00:00Z', ['Added c.']),
+    release('v2.1.351', '2026-12-17T20:00:00Z', ['Fixed d.']),
+  ]))
+  assert.deepEqual(versionsOf(losAngelesTwoDays, 'America/Los_Angeles'), ['v2.1.351', 'v2.1.352'])
+  // 在 UTC 是同一天，依版號排序。
+  assert.deepEqual(versionsOf(losAngelesTwoDays, 'UTC'), ['v2.1.352', 'v2.1.351'])
+})
+
 test('retrying another source keeps the previous version of the oldest Claude Code release left after the message budget', async () => {
   const fixture = createApiFixture()
   const runtime = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
@@ -3268,6 +3287,87 @@ test('an AI turned off during a sync is not notified, even when its source was a
     await new Promise(resolve => setImmediate(resolve))
     assert.deepEqual([...runtime.getState().disabledAi], ['google'], when)
   }
+})
+
+test('turning an AI off and on again within one sync treats it as reopened: it is fetched right after and only sets the baseline', async () => {
+  const newGeminiRelease = JSON.stringify([
+    geminiRelease('v0.3.0', '2026-10-28T20:00:00Z', ['feat(cli): add a new command by @a in https://github.com/google-gemini/gemini-cli/pull/10']),
+    ...JSON.parse(geminiCliReleases),
+  ])
+  // early：Gemini 輪到之前就關掉又打開；late：Gemini 輪到之前關掉、輪過之後才打開。
+  for (const when of ['early', 'late'] as const) {
+    const fixture = createApiFixture()
+    const runtime = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+    await runtime.start()
+    fixture.setGeminiCliBody(newGeminiRelease)
+    const fetch = fixture.api.net.fetch
+    let step = 0
+    fixture.api.net.fetch = async (url, options) => {
+      if (step === 0 && url.startsWith('https://developers.openai.com/')) {
+        step = 1
+        void fixture.changeSettings({ showGemini: false })
+        if (when === 'early') {
+          for (let index = 0; index < 3; index += 1) await new Promise(resolve => setImmediate(resolve))
+          void fixture.changeSettings({ showGemini: true })
+        }
+      }
+      if (when === 'late' && step === 1 && url.startsWith('https://codex-resets.com/')) {
+        step = 2
+        void fixture.changeSettings({ showGemini: true })
+      }
+      return fetch(url, options)
+    }
+    await runtime.refresh({ force: true })
+    for (let index = 0; index < 60; index += 1) await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(fixture.notifications.map(item => item.title), [], when)
+    const state = runtime.getState() as { disabledAi: string[], baselineSourceIds: string[], updates: Array<{ sourceId: string, version?: string }> }
+    assert.deepEqual([...state.disabledAi], [], when)
+    assert.ok(state.updates.some(update => update.sourceId === 'gemini-cli' && update.version === 'v0.3.0'), `${when}: Gemini is fetched right after the sync`)
+    assert.ok(state.baselineSourceIds.includes('gemini-cli'), when)
+  }
+})
+
+test('notifications sent one by one skip an AI that is turned off while an earlier one is being sent', async () => {
+  const fixture = createApiFixture()
+  const runtime = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+  await runtime.start()
+  // 先送較舊的 Gemini CLI 版本通知，送出期間關掉 Claude，接著的 Claude Code 版本通知不應送出。
+  fixture.setGeminiCliBody(JSON.stringify([
+    geminiRelease('v0.3.0', '2026-10-27T20:00:00Z', ['feat(cli): add a new command by @a in https://github.com/google-gemini/gemini-cli/pull/10']),
+    ...JSON.parse(geminiCliReleases),
+  ]))
+  fixture.setGithubBody(JSON.stringify([release('v2.2.0', '2026-10-28T04:00:00Z', ['Added a.']), ...JSON.parse(githubReleases)]))
+  const notify = fixture.api.feed.notify
+  let switched = false
+  fixture.api.feed.notify = async (item) => {
+    if (!switched) {
+      switched = true
+      void fixture.changeSettings({ showClaude: false })
+      for (let index = 0; index < 3; index += 1) await new Promise(resolve => setImmediate(resolve))
+    }
+    return notify(item)
+  }
+  await runtime.refresh({ force: true })
+  assert.equal(switched, true)
+  assert.deepEqual(fixture.notifications.map(item => item.title), ['Gemini CLI v0.3.0 已發布'])
+})
+
+test('turning OpenAI off while the X profile is loading stops the post detail requests', async () => {
+  const fixture = createApiFixture()
+  const postId = '2115330127886463246'
+  fixture.setXProfileBody(profileHtml([profilePost(postId, '2026-10-28T07:30:00Z', 'Today post.')]))
+  const runtime = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+  await runtime.start()
+  const fetch = fixture.api.net.fetch
+  fixture.api.net.fetch = async (url, options) => {
+    if (url === 'https://x.com/thsottiaux') void fixture.changeSettings({ showOpenAi: false })
+    return fetch(url, options)
+  }
+  const callsBefore = fixture.fetchCalls.length
+  await runtime.refresh({ force: true })
+  const urls = fixture.fetchCalls.slice(callsBefore).map(call => call.url)
+  assert.ok(urls.includes('https://x.com/thsottiaux'))
+  assert.equal(urls.some(url => url.startsWith('https://x.com/thsottiaux/status/')), false)
 })
 
 test('an AI turned back on while the plugin was off is fetched at startup even when it is not due', async () => {
