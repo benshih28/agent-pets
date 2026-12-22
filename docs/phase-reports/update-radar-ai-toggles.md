@@ -1,4 +1,4 @@
-# Update Radar：OpenAI 變更紀錄新格式與面板選擇顯示的 AI
+# Update Radar：OpenAI 變更紀錄新格式、面板選擇顯示的 AI 與 Gemini 來源
 
 日期：2026-12-22  
 基準 commit：`80a1df4`（`feature/agent-updates-radar`）  
@@ -9,6 +9,7 @@
 
 1. OpenAI API 來源從 2026-12-21 14:34 起連續失敗 9 次，錯誤為 `source_format_changed`。`changelog.md` 仍回 200（約 112 KB），但結構改為 `## What's new` 加 `## Full changelog / ### December, 2026 / #### Dec 21`，日期標題從 `###` 降成 `####`；`extractDatedSections` 只認 `##`、`###`，解析出 0 則。
 2. 使用者想依設定精靈整合的 AI 決定預設顯示哪些雷達，之後會加 Gemini。插件 API 讀不到 adapter 安裝狀態，使用者決定只做面板手動勾選、預設全開，並和第 1 項一起發布。
+3. 使用者要求「幫我加上 gemini」：新增 Gemini 組與 Gemini API、Gemini CLI 兩個來源。
 
 ## 修正
 
@@ -24,6 +25,13 @@
   - `renderAiVisibility`：隱藏 Codex 重設頁籤、總覽 Codex 列、@thsottiaux 今日列與沒有可見來源的篩選選項；目前在 Codex 頁時回到總覽；頁籤左右鍵跳過隱藏的頁籤。
   - `renderAiToggles`、`setAiEnabled`：來源狀態收合區內的「顯示的 AI」開關（`role="switch"`），最後一組停用並提示「至少要顯示一個 AI。」，等待 worker 回應時全部停用、重繪後保留焦點。
 - `ui/panel.css`：`.ai-toggle*` 樣式，沿用 `switch-track`。
+- Gemini（`dist/core.js`、`dist/main.js`、`ui/panel.js`、`ui/index.html`）
+  - `AI_GROUPS` 加 `google`（Gemini）；來源 `gemini-api`（`https://ai.google.dev/gemini-api/docs/changelog.md.txt`，條列、`boldLeadTitles`、最多 24 筆、摘要 320 字）與 `gemini-cli`（`google-gemini/gemini-cli` GitHub releases，`per_page=30`、`stableOnly`、`pullRequestTitles`、最多 60 筆）。
+  - 日期標題去掉 `{#12-18-2026}` 錨點；`boldLeadTitles` 以 `**標題**:` 當標題並由 `inferBoldTitleChangeType` 依標題判斷類型（例如「Lyria 4 … GA」內文提到其他模型下線，仍判為新增）。只對 Gemini API 生效，其他來源標題與識別碼不變。
+  - `parseGithubReleases` 依 `definition.repo` 檢查 release 網址；`pullRequestEntries` 只取 What's Changed、拿掉 `by @user in …/pull/N`、去掉 `feat(x):` 前綴並依前綴給類型，cherry-pick 修補改寫成「Patch release: cherry-picked <sha>.」；維護項目全部被濾掉時保留原清單。
+  - `notificationEntries`：版本通知與同日通知改為依來源分組（任何 `github-releases` 來源、任何 `splitBullets` 來源），標題用來源名稱；Claude Code 的 dedupe key 不變。`isSafeSourceUrl` 對 GitHub 來源用 `repo` 判斷。
+  - 面板：`groupKey` 支援 Gemini CLI 版本卡與 Gemini API 日期卡（加來源前綴，Claude 的鍵不變）；`safeSourceUrl` 允許 `ai.google.dev/gemini-api/docs/` 與 `google-gemini/gemini-cli/releases`；來源標籤、供應商「Google」與篩選選項。
+  - 權限：`network.hosts`、`links.hosts` 新增 `ai.google.dev`（Gemini CLI 用既有的 `api.github.com`、`github.com`）。
 - `plugin.json`：0.4.5。
 - `UI_DESIGN_SPEC.md`：新增 2.3.5。
 
@@ -31,17 +39,22 @@
 
 | Gate | 結果 |
 |---|---|
-| `tests/update-radar-plugin.test.mts` | 104／104 通過，新增 6 項：`####` 日期標題與 What's new 排除且 id 與舊格式相同；每個來源都有 AI 組；關掉後不抓取、單一來源重試也不抓、不能全部關掉、未知組被忽略、存入 storage；重新打開立即抓取且不通知（含 Codex 重設）；重啟後保留選擇、全部關掉或未知值視為全開；面板過濾與 Codex 頁籤處理 |
+| `tests/update-radar-plugin.test.mts` | 108／108 通過。Gemini 新增 4 項：Gemini API 粗體標題、類型判斷、筆數與摘要上限、排除頁首；Gemini CLI 只收正式版、清理 PR 清單、cherry-pick 與只剩維護項目時的處理；Gemini 版本與同日通知與 Claude 分開；面板卡片鍵與連結白名單。其餘新增 6 項：`####` 日期標題與 What's new 排除且 id 與舊格式相同；每個來源都有 AI 組；關掉後不抓取、單一來源重試也不抓、不能全部關掉、未知組被忽略、存入 storage；重新打開立即抓取且不通知（含 Codex 重設）；重啟後保留選擇、全部關掉或未知值視為全開；面板過濾與 Codex 頁籤處理 |
 | `update-radar` 測試 | 36／36 通過 |
-| 根目錄單元測試 | 2123 個，失敗 1 個為既有的 `quota-parsing.test.mts` Codex `auth.json` 刷新，與本次無關 |
+| 根目錄單元測試 | 2127 個，失敗 1 個為既有的 `quota-parsing.test.mts` Codex `auth.json` 刷新，與本次無關 |
 | `vue-tsc --noEmit` | 通過 |
 | `tsc -p tsconfig.tests.json` | 24 個錯誤，與改動前相同 |
 | eslint | 309 個（改動前 306），多出 3 個是 `panel.js` 新程式用到 `window`、`document` 的 `no-undef`，與既有錯誤同一原因（`update-radar/` 未宣告 browser globals） |
 | `git diff --check` | 通過 |
 | 實際頁面 | 以實際下載的 `changelog.md` 解析出 48 則，與使用者 storage 中 48 則的 id 比對，只有 12/21 GPT-6.2 Cyber 一則是新的，舊項目不會重發通知 |
-| 畫面 | headless Chromium 載入面板與使用者實際的 `radar-state`：423 寬全開、關 Claude、關 OpenAI · Codex（淺色與深色）、278 寬，開關與隱藏行為正確、無溢出 |
+| 畫面 | headless Chromium 載入面板與使用者實際的 `radar-state`：423 寬全開、關 Claude、關 OpenAI · Codex（淺色與深色）、278 寬，開關與隱藏行為正確、無溢出；加入實際抓到的 Gemini 資料後，三組開關、Gemini API 日期卡與 Gemini CLI 版本卡（含上一版）顯示正常 |
+| Gemini 實際資料 | `changelog.md.txt`（93 KB）解析出 48 天份條目中的前 24 筆，標題為粗體開頭；Gemini CLI 前 10 筆 releases 只有 v0.74.0、v0.74.1 兩個正式版 |
+| 訊息大小 | 使用者目前狀態 226 KB（上限預算 230 KB）。加入 Gemini 後模擬 `fitStateToMessageBudget`：捨棄 17 筆最舊的停用公告（OpenAI 13、Claude 4），生效日都已過去；仍在未來生效的項目沒有被捨棄 |
 
 ## 已知限制
 
 - 不會依設定精靈自動決定；要自動需要主程式新增插件可讀的 adapter 狀態 API。
 - 開關在「來源狀態」收合區內，預設收合。
+- 狀態訊息已接近 256 KB 上限，加入 Gemini 後最舊的停用公告會先被捨棄。
+- 不讀 Gemini 停用頁（HTML 表格），停用資訊以變更紀錄裡的公告為準。
+- 從本資料夾執行的開發版已載入新程式：Gemini CLI 已讀到資料，Gemini API 因為尚未授權 `ai.google.dev` 而回 `host_not_allowed`，需要重新同意新權限。

@@ -169,7 +169,7 @@ function isSafeSourceUrl(definition, value) {
       const username = definition.username.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
       return url.hostname === 'x.com' && !url.port && new RegExp(`^/${username}/status/\\d{1,19}$`).test(url.pathname) && !url.search
     }
-    if (definition.id === 'claude-code') return url.hostname === 'github.com' && url.pathname.startsWith('/anthropics/claude-code/releases')
+    if (definition.kind === 'github-releases') return url.hostname === 'github.com' && url.pathname.startsWith(`/${definition.repo}/releases`)
     const expected = new URL(definition.publicUrl)
     return url.hostname === expected.hostname && url.pathname.startsWith(expected.pathname)
   } catch {
@@ -438,41 +438,57 @@ export function compareVersions(left, right) {
   return 0
 }
 
-// Claude Code 一個版本常有上百條變更，以版本為單位通知。只有比已知最新版本還新的版本才算新發布；
-// 已知版本補抓到的條目（例如放寬保留上限後）安靜併入，避免升級後第一次同步就推送一大批。
+function newestVersion(versions) {
+  return versions.reduce((newest, version) => (newest && compareVersions(newest, version) >= 0 ? newest : version), null)
+}
+
+// 版本來源（Claude Code、Gemini CLI）一個版本常有上百條變更，以版本為單位通知。只有比該來源已知最新版本還新的版本
+// 才算新發布；已知版本補抓到的條目（例如放寬保留上限後）安靜併入，避免升級後第一次同步就推送一大批。
 export function notificationEntries(fresh, previousUpdates) {
-  const knownVersions = previousUpdates
-    .filter(update => update.sourceId === 'claude-code' && update.version)
-    .map(update => update.version)
-  const newestKnown = knownVersions.reduce((newest, version) => (newest && compareVersions(newest, version) >= 0 ? newest : version), null)
+  const knownVersionsBySource = new Map()
+  for (const update of previousUpdates) {
+    if (SOURCE_BY_ID.get(update.sourceId)?.kind !== 'github-releases' || !update.version) continue
+    if (!knownVersionsBySource.has(update.sourceId)) knownVersionsBySource.set(update.sourceId, [])
+    knownVersionsBySource.get(update.sourceId).push(update.version)
+  }
   const releases = new Map()
   const days = new Map()
   const entries = []
   for (const update of fresh) {
-    // Claude Platform 同一天常一次公布好幾項，和面板一樣以日期合併成一則。
-    if (update.sourceId === 'anthropic-platform' && update.publishedAt) {
-      if (!days.has(update.publishedAt)) {
-        const day = { kind: 'day', date: update.publishedAt, updates: [] }
-        days.set(update.publishedAt, day)
+    const definition = SOURCE_BY_ID.get(update.sourceId)
+    // Claude Platform、Gemini API 同一天常一次公布好幾項，和面板一樣以日期合併成一則。
+    if (definition?.splitBullets && update.publishedAt) {
+      const key = `${update.sourceId}\n${update.publishedAt}`
+      if (!days.has(key)) {
+        const day = { kind: 'day', sourceId: update.sourceId, date: update.publishedAt, updates: [] }
+        days.set(key, day)
         entries.push(day)
       }
-      days.get(update.publishedAt).updates.push(update)
+      days.get(key).updates.push(update)
       continue
     }
-    if (update.sourceId !== 'claude-code' || !update.version) { entries.push({ kind: 'update', update }); continue }
+    if (definition?.kind !== 'github-releases' || !update.version) { entries.push({ kind: 'update', update }); continue }
+    const knownVersions = knownVersionsBySource.get(update.sourceId) ?? []
+    const newestKnown = newestVersion(knownVersions)
     if (knownVersions.includes(update.version) || (newestKnown && compareVersions(update.version, newestKnown) <= 0)) continue
-    if (!releases.has(update.version)) {
-      const release = { kind: 'release', version: update.version, updates: [] }
-      releases.set(update.version, release)
+    const key = `${update.sourceId}\n${update.version}`
+    if (!releases.has(key)) {
+      const release = { kind: 'release', sourceId: update.sourceId, version: update.version, updates: [] }
+      releases.set(key, release)
       entries.push(release)
     }
-    releases.get(update.version).updates.push(update)
+    releases.get(key).updates.push(update)
   }
   const flattened = entries.map(entry => (entry.kind === 'day' && entry.updates.length === 1 ? { kind: 'update', update: entry.updates[0] } : entry))
-  if (newestKnown) return flattened
-  // 沒有任何已知版本時（例如儲存遺失），只通知最新的一版。
-  const newest = [...releases.keys()].reduce((best, version) => (best && compareVersions(best, version) >= 0 ? best : version), null)
-  return flattened.filter(entry => entry.kind !== 'release' || entry.version === newest)
+  // 某個版本來源沒有任何已知版本時（例如儲存遺失或剛加入），只通知它最新的一版。
+  const newestBySource = new Map()
+  for (const release of releases.values()) {
+    if (knownVersionsBySource.has(release.sourceId)) continue
+    newestBySource.set(release.sourceId, newestVersion([newestBySource.get(release.sourceId), release.version].filter(Boolean)))
+  }
+  return flattened.filter(entry => entry.kind !== 'release'
+    || knownVersionsBySource.has(entry.sourceId)
+    || entry.version === newestBySource.get(entry.sourceId))
 }
 
 const CHANGE_LABELS = Object.freeze({ added: '新增', improved: '改善', fixed: '修正', deprecated: '棄用', removed: '移除' })
@@ -516,7 +532,7 @@ export function createUpdateRadarRuntime(api, options = {}) {
     // App 的 PluginFeedController 只接受 normal／low，其他值會回 invalid_request，通知中心就收不到。
     if (entries.length > 3) {
       const updates = entries.flatMap(entry => entry.updates ?? [entry.update])
-      const key = entries.map(entry => (entry.kind === 'release' ? `claude-code-${entry.version}` : (entry.updates ?? [entry.update])[0].id)).join('-')
+      const key = entries.map(entry => (entry.kind === 'release' ? `${entry.sourceId}-${entry.version}` : (entry.updates ?? [entry.update])[0].id)).join('-')
       await notify({
         title: `AI 更新雷達有 ${entries.length} 則新內容`,
         body: '打開更新雷達查看詳情。',
@@ -530,18 +546,18 @@ export function createUpdateRadarRuntime(api, options = {}) {
       if (entry.kind === 'release') {
         const first = entry.updates[0]
         await notify({
-          title: `Claude Code ${entry.version} 已發布`,
+          title: `${SOURCE_BY_ID.get(entry.sourceId)?.label ?? 'AI'} ${entry.version} 已發布`,
           body: truncate(`${first.publishedAt ?? '日期未提供'} · ${releaseCountsText(entry.updates)}`, 240),
           link: first.sourceUrl,
           priority: 'normal',
-          dedupeKey: truncate(`update-radar-claude-code-${entry.version}`, 128),
+          dedupeKey: truncate(`update-radar-${entry.sourceId}-${entry.version}`, 128),
         })
         continue
       }
       if (entry.kind === 'day') {
         const first = entry.updates[0]
         await notify({
-          title: `Claude Platform 有 ${entry.updates.length} 項更新`,
+          title: `${SOURCE_BY_ID.get(entry.sourceId)?.label ?? 'AI'} 有 ${entry.updates.length} 項更新`,
           body: truncate(`${entry.date} · ${releaseCountsText(entry.updates)} · ${first.title}`, 240),
           link: first.sourceUrl,
           priority: 'normal',

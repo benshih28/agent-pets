@@ -66,6 +66,47 @@ function codexResetPayload(options: {
   }
 }
 
+const geminiChangelogMarkdown = `> ## AI Agent Context
+> - Full documentation index: https://aistudio.google.com/llms.txt
+
+# Release notes
+
+## October 27, 2026 {#10-27-2026}
+
+*   **Gemini Example (\`gemini-example\`) generally available (GA)**: Released
+    Gemini Example. It replaces older models that are no longer available.
+
+*   **Gemini Old deprecation**: \`gemini-old\` is deprecated and shuts down on
+    November 30, 2026.
+
+## October 20, 2026 {#10-20-2026}
+
+*   **Batch API file inputs**: Added file inputs to the Batch API.
+`
+
+function geminiRelease(tag: string, publishedAt: string, lines: string[], prerelease = false) {
+  return {
+    tag_name: tag,
+    published_at: publishedAt,
+    prerelease,
+    draft: false,
+    html_url: `https://github.com/google-gemini/gemini-cli/releases/tag/${tag}`,
+    body: ['## What\'s Changed', ...lines.map(line => `* ${line}`), '', '## New Contributors', '* @someone made their first contribution in https://github.com/google-gemini/gemini-cli/pull/1', '', '**Full Changelog**: https://github.com/google-gemini/gemini-cli/compare/v0.1.0...v0.2.0'].join('\n'),
+  }
+}
+
+const geminiCliReleases = JSON.stringify([
+  geminiRelease('v0.3.0-nightly.20261027.gabc1234', '2026-10-27T01:00:00Z', ['feat(cli): nightly only change by @a in https://github.com/google-gemini/gemini-cli/pull/9'], true),
+  geminiRelease('v0.2.0', '2026-10-26T20:00:00Z', [
+    'feat(cli): add a /resume command by @a in https://github.com/google-gemini/gemini-cli/pull/3',
+    'fix(core): stop retries on abort by @b in https://github.com/google-gemini/gemini-cli/pull/4',
+    'chore(deps): update dependencies by @c in https://github.com/google-gemini/gemini-cli/pull/5',
+  ]),
+  geminiRelease('v0.1.1', '2026-10-20T20:00:00Z', [
+    'fix(patch): cherry-pick 34a994f to release/v0.1.0-pr-1 to patch version v0.1.0 and create version 0.1.1 by @gemini-cli-robot in https://github.com/google-gemini/gemini-cli/pull/6',
+  ]),
+])
+
 const baselineMarkdown = `
 ## October, 2026
 
@@ -178,6 +219,8 @@ function createApiFixture() {
   const uiMessageRejections: Array<{ type: unknown, error: string }> = []
   let openAiBody = baselineMarkdown
   let githubBody = githubReleases
+  let geminiApiBody = geminiChangelogMarkdown
+  let geminiCliBody = geminiCliReleases
   let codexStatus: unknown = codexResetPayload()
   let xProfileBody = profileHtml([profilePost('2113000000000000000', '2026-10-27T08:00:00Z', 'Yesterday.')])
   let nowMs = FIXED_NOW
@@ -206,6 +249,8 @@ function createApiFixture() {
         if (url.endsWith('/deprecations.md')) return { status: 200, headers: structuredClone(responseHeaders.get(url) ?? {}), body: baselineMarkdown }
         if (url.includes('release-notes/overview.md')) return { status: 200, headers: structuredClone(responseHeaders.get(url) ?? {}), body: anthropicMarkdown }
         if (url.includes('model-deprecations.md')) return { status: 200, headers: structuredClone(responseHeaders.get(url) ?? {}), body: anthropicMarkdown }
+        if (url === 'https://ai.google.dev/gemini-api/docs/changelog.md.txt') return { status: 200, headers: structuredClone(responseHeaders.get(url) ?? {}), body: geminiApiBody }
+        if (url.startsWith('https://api.github.com/repos/google-gemini/gemini-cli/')) return { status: 200, headers: structuredClone(responseHeaders.get(url) ?? {}), body: geminiCliBody }
         if (url.startsWith('https://api.github.com/')) return { status: 200, headers: structuredClone(responseHeaders.get(url) ?? {}), body: githubBody }
         if (url === 'https://codex-resets.com/api/v1/status') return { status: 200, headers: structuredClone(responseHeaders.get(url) ?? {}), body: JSON.stringify(codexStatus) }
         if (url === 'https://x.com/thsottiaux') {
@@ -268,6 +313,8 @@ function createApiFixture() {
     getScheduled: () => scheduled,
     setOpenAiBody: (value: string) => { openAiBody = value },
     setGithubBody: (value: string) => { githubBody = value },
+    setGeminiApiBody: (value: string) => { geminiApiBody = value },
+    setGeminiCliBody: (value: string) => { geminiCliBody = value },
     setCodexStatus: (value: unknown) => { codexStatus = structuredClone(value) },
     setXProfileBody: (value: string) => { xProfileBody = value },
     setResponseHeaders: (url: string, headers: Record<string, string>) => { responseHeaders.set(url, structuredClone(headers)) },
@@ -290,10 +337,10 @@ test('Update Radar complete manifest passes validation with least-privilege host
   const parsed = parsePluginManifest(manifest)
   assert.equal(parsed.ok, true, parsed.ok ? '' : parsed.error)
   assert.deepEqual(parsed.ok ? parsed.manifest.permissions.network?.hosts : [], [
-    'api.github.com', 'codex-resets.com', 'developers.openai.com', 'platform.claude.com', 'x.com',
+    'ai.google.dev', 'api.github.com', 'codex-resets.com', 'developers.openai.com', 'platform.claude.com', 'x.com',
   ])
   assert.deepEqual(parsed.ok ? parsed.manifest.permissions.links?.hosts : [], [
-    'codex-resets.com', 'developers.openai.com', 'github.com', 'platform.claude.com', 'x.com',
+    'ai.google.dev', 'codex-resets.com', 'developers.openai.com', 'github.com', 'platform.claude.com', 'x.com',
   ])
   assert.equal(parsed.ok ? 'quota' in parsed.manifest.permissions : true, false)
   assert.equal(parsed.ok ? parsed.manifest.permissions.schedule?.minIntervalSec : null, 300)
@@ -2077,9 +2124,9 @@ test('runtime establishes a quiet baseline and notifies only later new updates',
 
   assert.equal(fixture.notifications.length, 0)
   assert.equal(fixture.getScheduled()?.seconds, 300)
-  assert.equal(runtime.getState().sources.length, 7)
+  assert.equal(runtime.getState().sources.length, SOURCE_DEFINITIONS.length)
   assert.equal(runtime.getState().sources.every(source => source.status === 'ok'), true)
-  assert.equal(runtime.getState().baselineSourceIds.length, 7)
+  assert.equal(runtime.getState().baselineSourceIds.length, SOURCE_DEFINITIONS.length)
   assert.equal(runtime.getState().codexReset?.latestReset.id, '2115330127886463244')
 
   fixture.setOpenAiBody(updatedMarkdown)
@@ -2452,7 +2499,7 @@ test('schema version five quota snapshot fields are safely ignored during migrat
   const runtime = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
   await runtime.start()
   assert.equal(runtime.getState().schemaVersion, 5)
-  assert.equal(runtime.getState().sources.length, 7)
+  assert.equal(runtime.getState().sources.length, SOURCE_DEFINITIONS.length)
   assert.equal('quotaSnapshot' in runtime.getState(), false)
   assert.equal('notifiedQuotaResetKeys' in runtime.getState(), false)
   assert.equal(runtime.getState().codexReset?.latestReset.id, '2115330127886463244')
@@ -2749,15 +2796,18 @@ test('turning an AI off stops its fetches and keeps at least one AI on', async (
   await handler({ type: 'radar:refresh' })
   const urls = fixture.fetchCalls.slice(callsBefore).map(call => call.url)
   assert.ok(urls.some(url => url.endsWith('/changelog.md')))
-  assert.equal(urls.some(url => url.includes('platform.claude.com') || url.startsWith('https://api.github.com/')), false)
+  assert.equal(urls.some(url => url.includes('platform.claude.com') || url.startsWith('https://api.github.com/repos/anthropics/')), false)
+  assert.ok(urls.some(url => url.startsWith('https://api.github.com/repos/google-gemini/')))
   await handler({ type: 'radar:retry-source', sourceId: 'claude-code' })
-  assert.equal(fixture.fetchCalls.slice(callsBefore).some(call => call.url.startsWith('https://api.github.com/')), false)
+  assert.equal(fixture.fetchCalls.slice(callsBefore).some(call => call.url.startsWith('https://api.github.com/repos/anthropics/')), false)
 
+  await handler({ type: 'radar:set-ai', ai: 'google', enabled: false })
+  assert.deepEqual([...runtime.getState().disabledAi], ['anthropic', 'google'])
   await handler({ type: 'radar:set-ai', ai: 'openai', enabled: false })
-  assert.deepEqual([...runtime.getState().disabledAi], ['anthropic'])
-  await handler({ type: 'radar:set-ai', ai: 'gemini', enabled: false })
-  assert.deepEqual([...runtime.getState().disabledAi], ['anthropic'])
-  assert.deepEqual((fixture.storage.get('radar-state') as { disabledAi: string[] }).disabledAi, ['anthropic'])
+  assert.deepEqual([...runtime.getState().disabledAi], ['anthropic', 'google'])
+  await handler({ type: 'radar:set-ai', ai: 'mistral', enabled: false })
+  assert.deepEqual([...runtime.getState().disabledAi], ['anthropic', 'google'])
+  assert.deepEqual((fixture.storage.get('radar-state') as { disabledAi: string[] }).disabledAi, ['anthropic', 'google'])
 })
 
 test('turning an AI back on refetches it without notifying what appeared while it was off', async () => {
@@ -2782,7 +2832,7 @@ test('turning an AI back on refetches it without notifying what appeared while i
 })
 
 test('stored AI choices survive a restart, and a stored value that turns every AI off is ignored', async () => {
-  for (const [stored, expected] of [[['anthropic'], ['anthropic']], [['openai', 'anthropic'], []], [['gemini', 7], []]] as const) {
+  for (const [stored, expected] of [[['anthropic'], ['anthropic']], [['openai', 'anthropic'], ['openai', 'anthropic']], [['openai', 'anthropic', 'google'], []], [['mistral', 7], []]] as const) {
     const fixture = createApiFixture()
     const first = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
     await first.start()
@@ -2818,4 +2868,64 @@ test('the panel hides the sources, updates and Codex reset of an AI that is turn
   assert.match(receive, /state\.activeTab === 'reset' && elements\.tabs\.reset\.hidden\) activateTab\('overview'\)/)
   assert.match(panelFunctionSource('renderOverview'), /renderAiToggles\(disclosure\.region\)/)
   assert.match(panelFunctionSource('setAiEnabled'), /type: 'radar:set-ai', ai, enabled/)
+})
+
+test('Gemini API changelog uses the bold lead as title and judges the change type from it', () => {
+  const definition = SOURCE_DEFINITIONS.find(source => source.id === 'gemini-api')!
+  const updates = parseDatedMarkdown(definition, geminiChangelogMarkdown)
+  assert.deepEqual(updates.map(update => [update.publishedAt, update.title, update.changeType]), [
+    ['2026-10-27', 'Gemini Example ( gemini-example ) generally available (GA)', 'added'],
+    ['2026-10-27', 'Gemini Old deprecation', 'deprecated'],
+    ['2026-10-20', 'Batch API file inputs', 'added'],
+  ])
+  assert.equal(updates[0].category, 'new-model')
+  assert.equal(updates.every(update => update.provider === 'google' && update.sourceUrl === definition.publicUrl), true)
+  assert.equal(definition.maxItems, 24)
+  const long = parseDatedMarkdown(definition, `## October 27, 2026 {#10-27-2026}\n\n*   **Long entry**: ${'Detail sentence. '.repeat(60)}`)
+  assert.equal(long[0].summary.length <= 320, true)
+  assert.equal(updates.some(update => /Agent Context|llms\.txt/.test(`${update.title} ${update.summary}`)), false)
+})
+
+test('Gemini CLI keeps stable releases and cleans GitHub generated pull request lists', () => {
+  const definition = SOURCE_DEFINITIONS.find(source => source.id === 'gemini-cli')!
+  const updates = parseGithubReleases(definition, geminiCliReleases)
+  assert.deepEqual(updates.map(update => [update.version, update.title, update.changeType]), [
+    ['v0.2.0', 'Add a /resume command', 'added'],
+    ['v0.2.0', 'Stop retries on abort', 'fixed'],
+    ['v0.1.1', 'Patch release: cherry-picked 34a994f.', 'fixed'],
+  ])
+  assert.equal(updates[0].sourceUrl, 'https://github.com/google-gemini/gemini-cli/releases/tag/v0.2.0')
+  assert.equal(updates.every(update => update.category === 'developer-tool'), true)
+  assert.equal(updates.some(update => /made their first contribution|Full Changelog|@a|pull\/3/.test(`${update.title} ${update.summary}`)), false)
+
+  const maintenanceOnly = JSON.stringify([geminiRelease('v0.2.1', '2026-10-27T20:00:00Z', ['chore(release): bump version by @r in https://github.com/google-gemini/gemini-cli/pull/7'])])
+  assert.deepEqual(parseGithubReleases(definition, maintenanceOnly).map(update => update.title), ['Bump version'])
+})
+
+test('Gemini CLI versions and Gemini API days notify separately from Claude', () => {
+  const cli = SOURCE_DEFINITIONS.find(source => source.id === 'gemini-cli')!
+  const api = SOURCE_DEFINITIONS.find(source => source.id === 'gemini-api')!
+  const known = parseGithubReleases(cli, geminiCliReleases)
+  const claudeKnown = [{ id: 'claude-known', sourceId: 'claude-code', version: 'v9.0.0' }]
+  const next = parseGithubReleases(cli, JSON.stringify([geminiRelease('v0.3.0', '2026-10-28T20:00:00Z', ['feat: add themes by @a in https://github.com/google-gemini/gemini-cli/pull/8'])]))
+  const days = parseDatedMarkdown(api, geminiChangelogMarkdown).filter(update => update.publishedAt === '2026-10-27')
+  const entries = notificationEntries([...next, ...days], [...known, ...claudeKnown])
+  assert.deepEqual(entries.map((entry: { kind: string, sourceId?: string, version?: string, updates?: unknown[] }) => entry.kind === 'release' ? `release:${entry.sourceId}:${entry.version}` : `${entry.kind}:${entry.sourceId}:${entry.updates?.length}`), [
+    'release:gemini-cli:v0.3.0',
+    'day:gemini-api:2',
+  ])
+  assert.deepEqual(notificationEntries(known.filter(update => update.version === 'v0.1.1'), [...known, ...claudeKnown]), [])
+})
+
+test('panel merges Gemini CLI versions and Gemini API days without colliding with Claude cards', () => {
+  const groupKey = runInNewContext(`(${panelFunctionSource('groupKey')})`) as (update: unknown) => string | null
+  assert.equal(groupKey({ sourceId: 'claude-code', version: 'v2.1.0' }), 'release:v2.1.0')
+  assert.equal(groupKey({ sourceId: 'gemini-cli', version: 'v2.1.0' }), 'release:gemini-cli:v2.1.0')
+  assert.equal(groupKey({ sourceId: 'anthropic-platform', publishedAt: '2026-10-27' }), 'day:2026-10-27')
+  assert.equal(groupKey({ sourceId: 'gemini-api', publishedAt: '2026-10-27' }), 'day:gemini-api:2026-10-27')
+  assert.equal(groupKey({ sourceId: 'openai-api', publishedAt: '2026-10-27' }), null)
+  const safeSourceUrl = runInNewContext(`(${panelFunctionSource('safeSourceUrl')})`, { xProfileUsername: () => 'thsottiaux', URL }) as (value: string) => string | null
+  assert.equal(safeSourceUrl('https://ai.google.dev/gemini-api/docs/changelog'), 'https://ai.google.dev/gemini-api/docs/changelog')
+  assert.equal(safeSourceUrl('https://github.com/google-gemini/gemini-cli/releases/tag/v0.2.0'), 'https://github.com/google-gemini/gemini-cli/releases/tag/v0.2.0')
+  assert.equal(safeSourceUrl('https://github.com/google-gemini/other/releases'), null)
 })

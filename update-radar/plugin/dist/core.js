@@ -12,6 +12,7 @@ function xProfileSource(username) {
 export const AI_GROUPS = Object.freeze([
   Object.freeze({ id: 'openai', label: 'OpenAI · Codex' }),
   Object.freeze({ id: 'anthropic', label: 'Claude' }),
+  Object.freeze({ id: 'google', label: 'Gemini' }),
 ])
 
 export const SOURCE_DEFINITIONS = Object.freeze([
@@ -37,8 +38,24 @@ export const SOURCE_DEFINITIONS = Object.freeze([
   },
   {
     id: 'claude-code', label: 'Claude Code', provider: 'anthropic', ai: 'anthropic', product: 'claude-code', kind: 'github-releases',
+    repo: 'anthropics/claude-code',
     url: 'https://api.github.com/repos/anthropics/claude-code/releases?per_page=10',
     publicUrl: 'https://github.com/anthropics/claude-code/releases', maxItems: 150, intervalSec: 3600,
+  },
+  {
+    id: 'gemini-api', label: 'Gemini API', provider: 'google', ai: 'google', product: 'api', kind: 'dated-markdown',
+    url: 'https://ai.google.dev/gemini-api/docs/changelog.md.txt',
+    publicUrl: 'https://ai.google.dev/gemini-api/docs/changelog', splitBullets: true, boldLeadTitles: true,
+    // 每條都是一整段說明；面板訊息上限 256 KB，筆數與摘要長度比其他來源保守。
+    maxItems: 24, summaryMaxLength: 320, intervalSec: 3600,
+  },
+  // Gemini CLI 每天發 nightly 與 preview；只收正式版，所以一次多讀幾筆才夠找到最近的正式版。
+  // 內容是 PR 標題清單：只取 What's Changed 區塊，拿掉作者與 PR 連結，chore／docs／test 等維護項目不列入。
+  {
+    id: 'gemini-cli', label: 'Gemini CLI', provider: 'google', ai: 'google', product: 'gemini-cli', kind: 'github-releases',
+    repo: 'google-gemini/gemini-cli', stableOnly: true, pullRequestTitles: true,
+    url: 'https://api.github.com/repos/google-gemini/gemini-cli/releases?per_page=30',
+    publicUrl: 'https://github.com/google-gemini/gemini-cli/releases', maxItems: 60, intervalSec: 3600,
   },
   xProfileSource(X_PROFILE_USERNAME),
   {
@@ -127,14 +144,25 @@ function inferChangeType(text, title = '') {
   return 'added'
 }
 
+// 粗體標題是名詞片語（「Gemini 4 Argon deprecation」「Lyria 4 (lyria-4) generally available (GA)」），
+// 內文常順帶提到別的模型被移除；標題能判斷時以標題為準。
+function inferBoldTitleChangeType(title, text) {
+  const normalized = title.toLowerCase()
+  if (/\b(?:deprecat\w*|shut ?down|sunset\w*|retir\w*)\b/.test(normalized)) return 'deprecated'
+  if (/\bremov\w*\b/.test(normalized)) return 'removed'
+  if (/\bfix\w*\b/.test(normalized)) return 'fixed'
+  if (/\b(?:generally available|ga|released?|launch\w*|new|preview|available)\b/.test(normalized)) return 'added'
+  return inferChangeType(text, title)
+}
+
 function inferCategory(text, product) {
-  if (product === 'claude-code') return 'developer-tool'
+  if (product === 'claude-code' || product === 'gemini-cli') return 'developer-tool'
   if (product === 'social') return 'feature'
   const normalized = text.toLowerCase()
-  const namesModel = /\b(?:gpt[- ](?:\d|image|live|realtime|transcribe)|claude[- ](?:opus|sonnet|haiku|\d)|o\d(?:\b|-))/.test(normalized)
+  const namesModel = /\b(?:gpt[- ](?:\d|image|live|realtime|transcribe)|claude[- ](?:opus|sonnet|haiku|\d)|gemini[- ](?!api\b|cli\b)[a-z0-9]|o\d(?:\b|-))/.test(normalized)
   const lifecycle = /\b(?:new model|released|launched|deprecat\w*|retir\w*|model snapshots?|chat-latest snapshot)\b/.test(normalized)
   if (namesModel && lifecycle) return 'new-model'
-  if (/\b(codex|claude code|sdk|cli|command line|vs ?code|mcp|developer tool)\b/.test(normalized)) return 'developer-tool'
+  if (/\b(codex|claude code|gemini cli|sdk|cli|command line|vs ?code|mcp|developer tool)\b/.test(normalized)) return 'developer-tool'
   if (/\b(api|endpoint|parameter|header|rate limit|pricing|token|prompt cach|v1\/)\b/.test(normalized)) return 'api-change'
   return 'feature'
 }
@@ -212,7 +240,9 @@ function normalizeUpdate(definition, rawEntry) {
   const prose = retirements.length ? stripMarkdown(body.split('\n').filter(line => !isTableLine(line)).join('\n')) : plain
   const retirementDates = retirements.map(row => row.date).filter(Boolean).sort()
   const replacements = [...new Set(retirements.map(row => row.replacement).filter(Boolean))]
-  const title = rawEntry.headingTitle || firstSentence(body)
+  // Gemini 每條以「**標題**: 說明」開頭；其他來源維持第一句當標題，否則識別碼會變、舊項目會重新通知。
+  const boldLead = definition.boldLeadTitles ? body.match(/^\s*\*\*([^*\n]{3,180})\*\*:?\s/)?.[1] : null
+  const title = rawEntry.headingTitle || boldLead || firstSentence(body)
   const version = rawEntry.version ?? null
   const canonicalBody = stripMarkdown(rawEntry.body)
   const identity = [definition.id, rawEntry.publishedAt ?? '', version ?? '', title, stableHash(canonicalBody)].join('\n')
@@ -222,10 +252,12 @@ function normalizeUpdate(definition, rawEntry) {
     provider: definition.provider,
     product: definition.product,
     category: inferCategory(`${metadata} ${title} ${plain}`, definition.product),
-    changeType: inferChangeType(`${metadata} ${title} ${plain}`, stripMarkdown(title)),
+    changeType: boldLead
+      ? inferBoldTitleChangeType(stripMarkdown(boldLead), `${metadata} ${title} ${plain}`)
+      : inferChangeType(`${metadata} ${title} ${plain}`, stripMarkdown(title)),
     title: truncate(stripMarkdown(title), 180),
     // 條列式來源大多一條只有一句，標題就是全文；不重複存一份，狀態才放得進 256 KB 的面板訊息上限。
-    summary: prose === stripMarkdown(title) ? '' : truncate(prose, 700),
+    summary: prose === stripMarkdown(title) ? '' : truncate(prose, definition.summaryMaxLength ?? 700),
     publishedAt: rawEntry.publishedAt ?? null,
     effectiveAt: extractEffectiveAt(plain) ?? retirementDates[0] ?? null,
     version,
@@ -257,7 +289,8 @@ function extractDatedSections(markdown) {
         current = {
           level: heading[1].length,
           publishedAt,
-          headingTitle: heading[2].replace(/^\d{4}-\d{2}-\d{2}:?\s*/, '').replace(/^[A-Za-z]+\s+\d{1,2}(?:,\s*\d{4})?:?\s*/, '').trim(),
+          // Gemini 的日期標題後面帶錨點，例如「December 18, 2026 {#12-18-2026}」。
+          headingTitle: heading[2].replace(/\s*\{#[^}]*\}\s*$/, '').replace(/^\d{4}-\d{2}-\d{2}:?\s*/, '').replace(/^[A-Za-z]+\s+\d{1,2}(?:,\s*\d{4})?:?\s*/, '').trim(),
           lines: [],
         }
         continue
@@ -356,23 +389,57 @@ export function parseDatedMarkdown(definition, markdown) {
   return updates
 }
 
+const MAINTENANCE_PULL_REQUEST = /^(?:chore|ci|test|tests|build|docs|style|revert)(?:\([^)]*\))?!?:/i
+const PULL_REQUEST_CHANGE_TYPES = Object.freeze([
+  [/^feat(?:\([^)]*\))?!?:/i, 'added'],
+  [/^fix(?:\([^)]*\))?!?:/i, 'fixed'],
+  [/^(?:perf|refactor)(?:\([^)]*\))?!?:/i, 'improved'],
+])
+
+// GitHub 自動產生的 release notes：「* fix(core): add a limit by @user in https://github.com/…/pull/1」。
+// 只取 What's Changed 區塊，拿掉作者與 PR 連結；維護項目全部被濾掉時保留原清單，版本仍有內容可看。
+function pullRequestEntries(lines) {
+  const section = []
+  let inChanges = false
+  for (const line of lines) {
+    const heading = line.match(/^#{1,4}\s+(.+?)\s*$/)
+    if (heading) { inChanges = /^what'?s changed$/i.test(heading[1]); continue }
+    if (inChanges) section.push(line)
+  }
+  const entries = splitTopLevelBullets(section).map((chunk) => {
+    const text = chunk.replace(/\s+by @[A-Za-z0-9-]+(?:\[bot\])?\s+in\s+https:\/\/github\.com\/\S+\s*$/u, '').trim()
+    const cherryPick = text.match(/^fix\(patch\):\s*cherry-pick\s+([0-9a-f]{7,40})\b/i)
+    if (cherryPick) return { body: `Patch release: cherry-picked ${cherryPick[1]}.`, changeType: 'fixed', maintenance: false }
+    const changeType = PULL_REQUEST_CHANGE_TYPES.find(([pattern]) => pattern.test(text))?.[1] ?? null
+    const body = text.replace(/^[a-z]+(?:\([^)]*\))?!?:\s*/i, '')
+    return { body: body ? `${body[0].toUpperCase()}${body.slice(1)}` : body, changeType, maintenance: MAINTENANCE_PULL_REQUEST.test(text) }
+  }).filter(entry => stripMarkdown(entry.body))
+  const kept = entries.filter(entry => !entry.maintenance)
+  return kept.length ? kept : entries
+}
+
 export function parseGithubReleases(definition, jsonText) {
   let releases
   try { releases = JSON.parse(jsonText) } catch { throw new Error('invalid_github_json') }
   if (!Array.isArray(releases)) throw new Error('invalid_github_json')
   const updates = []
-  for (const release of releases.slice(0, 10)) {
+  const releasesUrl = `https://github.com/${definition.repo}/releases/`
+  for (const release of releases.slice(0, definition.stableOnly ? 30 : 10)) {
     if (!release || typeof release.tag_name !== 'string') continue
+    if (definition.stableOnly && (release.prerelease !== false || release.draft === true)) continue
     const version = truncate(release.tag_name, 80)
     const published = typeof release.published_at === 'string' ? new Date(release.published_at) : null
     const publishedAt = published && Number.isFinite(published.getTime()) ? published.toISOString().slice(0, 10) : null
-    const sourceUrl = typeof release.html_url === 'string' && /^https:\/\/github\.com\/anthropics\/claude-code\/releases\//.test(release.html_url)
+    const sourceUrl = typeof release.html_url === 'string' && release.html_url.startsWith(releasesUrl)
       ? release.html_url : definition.publicUrl
-    const chunks = splitTopLevelBullets(typeof release.body === 'string' ? release.body.replace(/\r\n?/g, '\n').split('\n') : [])
+    const bodyLines = typeof release.body === 'string' ? release.body.replace(/\r\n?/g, '\n').split('\n') : []
+    const chunks = definition.pullRequestTitles
+      ? pullRequestEntries(bodyLines)
+      : splitTopLevelBullets(bodyLines).map(body => ({ body, changeType: null }))
     const releaseUpdates = []
     for (const [position, chunk] of chunks.entries()) {
-      const update = normalizeUpdate(definition, { body: chunk, publishedAt, headingTitle: '', version, sourceUrl })
-      if (update) releaseUpdates.push({ ...update, position })
+      const update = normalizeUpdate(definition, { body: chunk.body, publishedAt, headingTitle: '', version, sourceUrl })
+      if (update) releaseUpdates.push({ ...update, ...(chunk.changeType ? { changeType: chunk.changeType } : {}), position })
     }
     // 面板以版本為單位顯示，只收完整版本，否則版本卡的分類數量會少算；最新版本超過上限時才截斷。
     if (updates.length > 0 && updates.length + releaseUpdates.length > definition.maxItems) break

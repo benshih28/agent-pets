@@ -155,16 +155,18 @@ elements.themeToggle.addEventListener('click', () => {
 })
 
 const labels = Object.freeze({
-  provider: { openai: 'OpenAI', anthropic: 'Anthropic', codex: 'Codex' },
+  provider: { openai: 'OpenAI', anthropic: 'Anthropic', google: 'Google', codex: 'Codex' },
   source: {
     'openai-api': 'OpenAI API',
     'openai-deprecations': 'OpenAI 棄用公告',
     'anthropic-platform': 'Claude Platform',
     'anthropic-model-deprecations': 'Claude 模型公告',
     'claude-code': 'Claude Code',
+    'gemini-api': 'Gemini API',
+    'gemini-cli': 'Gemini CLI',
     'codex-resets': 'Codex 重設',
   },
-  product: { api: 'API', model: '模型', 'claude-code': 'Claude Code', social: '公開貼文' },
+  product: { api: 'API', model: '模型', 'claude-code': 'Claude Code', 'gemini-cli': 'Gemini CLI', social: '公開貼文' },
   category: { 'new-model': '新模型', feature: '新功能', 'developer-tool': '開發工具', 'api-change': 'API 變更' },
   changeType: { added: '新增', improved: '改善', fixed: '修正', deprecated: '棄用', removed: '移除' },
   status: { idle: '等待同步', loading: '同步中', ok: '正常', stale: '使用快取', error: '讀取失敗' },
@@ -665,7 +667,10 @@ function safeSourceUrl(value) {
     if (url.protocol !== 'https:' || url.username || url.password || url.hash) return null
     if (url.hostname === 'developers.openai.com') return url.pathname.startsWith('/api/docs/') ? url.toString() : null
     if (url.hostname === 'platform.claude.com') return url.pathname.startsWith('/docs/en/') ? url.toString() : null
-    if (url.hostname === 'github.com') return url.pathname.startsWith('/anthropics/claude-code/releases') ? url.toString() : null
+    if (url.hostname === 'ai.google.dev') return url.pathname.startsWith('/gemini-api/docs/') ? url.toString() : null
+    if (url.hostname === 'github.com') {
+      return ['/anthropics/claude-code/releases', '/google-gemini/gemini-cli/releases'].some(prefix => url.pathname.startsWith(prefix)) ? url.toString() : null
+    }
     const username = xProfileUsername()
     if (url.origin === 'https://x.com') return username && new RegExp(`^/${username}/status/\\d{1,19}$`).test(url.pathname) && !url.port && !url.search ? url.toString() : null
     if (url.origin === 'https://codex-resets.com') return url.pathname === '/' && !url.search ? url.toString() : null
@@ -914,14 +919,16 @@ function renderOfficialUpdate(update, unitKey, now = Date.now()) {
   return article
 }
 
-// --- 合併卡片：Claude Code 版本、Claude Platform 日期 ----------------------------
-// Claude Code 一個版本常有上百條變更、Claude Platform 同一天常公布好幾項；面板依版本／日期合併成一張卡，
-// 儲存仍保留逐條資料，篩選與搜尋照常作用在每一條。
+// --- 合併卡片：版本（Claude Code、Gemini CLI）、日期（Claude Platform、Gemini API） ----------
+// 一個版本常有上百條變更、同一天常公布好幾項；面板依版本／日期合併成一張卡，
+// 儲存仍保留逐條資料，篩選與搜尋照常作用在每一條。Claude 的卡片沿用原本不帶來源的鍵。
 const CHANGE_SECTION_ORDER = Object.freeze(['added', 'improved', 'fixed', 'deprecated', 'removed'])
 
 function groupKey(update) {
-  if (update?.sourceId === 'claude-code' && update.version) return `release:${update.version}`
-  if (update?.sourceId === 'anthropic-platform' && update.publishedAt) return `day:${update.publishedAt}`
+  const sourceId = update?.sourceId
+  const prefix = sourceId === 'claude-code' || sourceId === 'anthropic-platform' ? '' : `${sourceId}:`
+  if ((sourceId === 'claude-code' || sourceId === 'gemini-cli') && update.version) return `release:${prefix}${update.version}`
+  if ((sourceId === 'anthropic-platform' || sourceId === 'gemini-api') && update.publishedAt) return `day:${prefix}${update.publishedAt}`
   return null
 }
 

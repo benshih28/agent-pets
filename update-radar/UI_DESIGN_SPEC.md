@@ -236,11 +236,13 @@ X 貼文來源從 @ajambrosino 改回 @thsottiaux（Tibo）。行為與 2.3.1 �
 顯示的 AI
 OpenAI · Codex                                    (○  )
 Claude                                            (  ●)
-至少要顯示一個 AI。
+Gemini                                            (  ●)
 Claude Platform …
 ```
 
-- 分組寫在 `dist/core.js` 的 `AI_GROUPS`，每個來源以 `ai` 欄位歸組：`openai`（OpenAI API、OpenAI Deprecations、@thsottiaux、Codex 重設）、`anthropic`（Claude Platform、Claude Models、Claude Code）。加 Gemini 時只加一組並標記它的來源，面板不必改。
+- 分組寫在 `dist/core.js` 的 `AI_GROUPS`，每個來源以 `ai` 欄位歸組：`openai`（OpenAI API、OpenAI Deprecations、@thsottiaux、Codex 重設）、`anthropic`（Claude Platform、Claude Models、Claude Code）、`google`（Gemini API、Gemini CLI，2026-12-22 使用者要求「幫我加上 gemini」）。
+- Gemini API 讀 `ai.google.dev/gemini-api/docs/changelog.md.txt`，以每條的粗體開頭當標題、依標題判斷類型，同一天合併成一張卡（同 Claude Platform）；因為每條都是整段說明，最多 24 筆、摘要 320 字。Gemini CLI 讀 GitHub releases 的正式版（略過 nightly 與 preview），只取 What's Changed，拿掉作者與 PR 連結，chore／docs／test 等維護項目不列；以版本合併成一張卡（同 Claude Code）。Gemini 停用頁是 HTML 表格，Google 說明停用公告也會發在變更紀錄，所以不另外讀。
+- 版本卡與日期卡的鍵：Claude 沿用 `release:<版本>`、`day:<日期>`，其他來源加來源前綴，例如 `release:gemini-cli:<版本>`，避免同版本號或同一天互相合併。版本通知與同日通知也依來源分開。
 - worker 把關掉的組存在 `radar-state.disabledAi`，關掉的來源不抓取、不通知，資料保留；重新打開時把它的來源移出基準，第一次讀到的內容（含 Codex 重設）只當新基準、不補發通知。至少要留一組開著：最後一組的開關停用並顯示提示，worker 也拒絕全部關掉，讀到全部關掉的舊值時視為全開。
 - 面板以 `visibleRadarState` 在收到狀態時濾掉關掉的來源、更新與 Codex 重設，其餘畫面沿用原本的 render 函式。關掉 OpenAI · Codex 時隱藏「Codex 重設」頁籤（左右鍵也跳過它）、總覽 Codex 列與 @thsottiaux 今日列；篩選的來源選項隱藏沒有可見來源的供應商。
 - 開關為 `role="switch"` 的按鈕，沿用時間切換的 `switch-track`；送出後等 worker 回傳新狀態前全部停用並 `aria-busy`。
