@@ -22,6 +22,35 @@
   },
   "contributes": {
     "feed": true,
+    "settings": {
+      "type": "object",
+      "properties": {
+        "showOpenAi": {
+          "type": "boolean",
+          "title": {
+            "zh-TW": "顯示 OpenAI · Codex 更新",
+            "en-US": "Show OpenAI · Codex updates"
+          },
+          "default": true
+        },
+        "showClaude": {
+          "type": "boolean",
+          "title": {
+            "zh-TW": "顯示 Claude 更新",
+            "en-US": "Show Claude updates"
+          },
+          "default": true
+        },
+        "showGemini": {
+          "type": "boolean",
+          "title": {
+            "zh-TW": "顯示 Gemini 更新",
+            "en-US": "Show Gemini updates"
+          },
+          "default": true
+        }
+      }
+    },
     "panelView": {
       "entry": "ui/index.html",
       "title": {

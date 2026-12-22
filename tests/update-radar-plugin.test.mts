@@ -26,6 +26,7 @@ import plugin, {
   notificationEntries,
   parseCodexResetsStatus,
   parseOpenAiChangelog,
+  aiSettingsFrom,
 } from '../update-radar/plugin/dist/main.js'
 
 const pluginRoot = path.resolve('update-radar/plugin')
@@ -227,8 +228,17 @@ function createApiFixture() {
   let panelHandler: ((message: any) => Promise<void>) | null = null
   let scheduled: { seconds: number, callback: () => void } | null = null
   let fetchGate: Promise<void> | null = null
+  let settings: Record<string, unknown> = { showOpenAi: true, showClaude: true, showGemini: true }
+  let settingsHandler: ((value: Record<string, unknown>) => void) | null = null
 
   const api = {
+    settings: {
+      async get() { return structuredClone(settings) },
+      onChange(handler: (value: Record<string, unknown>) => void) {
+        settingsHandler = handler
+        return () => {}
+      },
+    },
     storage: {
       async get(key: string) {
         return storage.has(key) ? { found: true, value: storage.get(key) } : { found: false, value: undefined }
@@ -310,6 +320,13 @@ function createApiFixture() {
     now: () => nowMs,
     setNow: (value: string) => { nowMs = Date.parse(value) },
     getPanelHandler: () => panelHandler,
+    setSettings: (value: Record<string, unknown>) => { settings = { ...settings, ...value } },
+    // 宿主在使用者儲存設定後才通知；worker 不回傳 promise，所以等幾輪事件讓抓取跑完。
+    async changeSettings(value: Record<string, unknown>) {
+      settings = { ...settings, ...value }
+      settingsHandler?.(structuredClone(settings))
+      for (let index = 0; index < 50; index += 1) await new Promise(resolve => setImmediate(resolve))
+    },
     getScheduled: () => scheduled,
     setOpenAiBody: (value: string) => { openAiBody = value },
     setGithubBody: (value: string) => { githubBody = value },
@@ -2781,46 +2798,58 @@ test('every radar source belongs to one AI group the panel can turn off', () => 
   for (const definition of SOURCE_DEFINITIONS) assert.ok(groupIds.has(definition.ai), `${definition.id} has no AI group`)
 })
 
-test('turning an AI off stops its fetches and keeps at least one AI on', async () => {
+test('plugin settings declare one show switch per AI group, all on by default', () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(pluginRoot, 'plugin.json'), 'utf8'))
+  const fields = manifest.contributes.settings.properties as Record<string, { type: string, default: unknown, title: Record<string, string> }>
+  assert.deepEqual(Object.keys(fields), AI_GROUPS.map(group => group.settingKey))
+  for (const group of AI_GROUPS) {
+    assert.equal(fields[group.settingKey].type, 'boolean')
+    assert.equal(fields[group.settingKey].default, true)
+    assert.ok(fields[group.settingKey].title['zh-TW'].includes(group.label))
+  }
+  assert.deepEqual(aiSettingsFrom({ showOpenAi: true, showClaude: false, showGemini: true }), { disabledAi: ['anthropic'], aiSettingsAllOff: false })
+  assert.deepEqual(aiSettingsFrom({ showOpenAi: false, showClaude: false, showGemini: false }), { disabledAi: [], aiSettingsAllOff: true })
+  assert.deepEqual(aiSettingsFrom(null), { disabledAi: [], aiSettingsAllOff: false })
+})
+
+test('an AI turned off in plugin settings is not fetched, and turning every AI off shows them all', async () => {
   const fixture = createApiFixture()
+  fixture.setSettings({ showClaude: false })
   const runtime = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
   await runtime.start()
-  const handler = fixture.getPanelHandler()!
-  await handler({ type: 'radar:set-ai', ai: 'anthropic', enabled: false })
   assert.deepEqual([...runtime.getState().disabledAi], ['anthropic'])
+  assert.equal(fixture.fetchCalls.some(call => call.url.includes('platform.claude.com') || call.url.startsWith('https://api.github.com/repos/anthropics/')), false)
   const panelState = fixture.panelMessages.filter(message => message.type === 'radar:state').at(-1)?.state as { disabledAi: string[], aiGroups: Array<{ id: string }> }
   assert.deepEqual(panelState.disabledAi, ['anthropic'])
   assert.deepEqual(panelState.aiGroups.map(group => group.id), AI_GROUPS.map(group => group.id))
 
+  const handler = fixture.getPanelHandler()!
   const callsBefore = fixture.fetchCalls.length
   await handler({ type: 'radar:refresh' })
+  await handler({ type: 'radar:retry-source', sourceId: 'claude-code' })
   const urls = fixture.fetchCalls.slice(callsBefore).map(call => call.url)
   assert.ok(urls.some(url => url.endsWith('/changelog.md')))
-  assert.equal(urls.some(url => url.includes('platform.claude.com') || url.startsWith('https://api.github.com/repos/anthropics/')), false)
   assert.ok(urls.some(url => url.startsWith('https://api.github.com/repos/google-gemini/')))
-  await handler({ type: 'radar:retry-source', sourceId: 'claude-code' })
-  assert.equal(fixture.fetchCalls.slice(callsBefore).some(call => call.url.startsWith('https://api.github.com/repos/anthropics/')), false)
+  assert.equal(urls.some(url => url.includes('platform.claude.com') || url.startsWith('https://api.github.com/repos/anthropics/')), false)
 
-  await handler({ type: 'radar:set-ai', ai: 'google', enabled: false })
-  assert.deepEqual([...runtime.getState().disabledAi], ['anthropic', 'google'])
-  await handler({ type: 'radar:set-ai', ai: 'openai', enabled: false })
-  assert.deepEqual([...runtime.getState().disabledAi], ['anthropic', 'google'])
-  await handler({ type: 'radar:set-ai', ai: 'mistral', enabled: false })
-  assert.deepEqual([...runtime.getState().disabledAi], ['anthropic', 'google'])
-  assert.deepEqual((fixture.storage.get('radar-state') as { disabledAi: string[] }).disabledAi, ['anthropic', 'google'])
+  await fixture.changeSettings({ showOpenAi: false, showClaude: false, showGemini: false })
+  const allOff = runtime.getState() as unknown as { disabledAi: string[], aiSettingsAllOff: boolean }
+  assert.deepEqual([...allOff.disabledAi], [])
+  assert.equal(allOff.aiSettingsAllOff, true)
+  assert.equal((fixture.storage.get('radar-state') as { aiSettingsAllOff: boolean }).aiSettingsAllOff, true)
 })
 
-test('turning an AI back on refetches it without notifying what appeared while it was off', async () => {
+test('turning an AI back on in plugin settings refetches it without notifying what appeared while it was off', async () => {
   const fixture = createApiFixture()
   const runtime = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
   await runtime.start()
-  const handler = fixture.getPanelHandler()!
-  await handler({ type: 'radar:set-ai', ai: 'openai', enabled: false })
+  await fixture.changeSettings({ showOpenAi: false })
+  assert.deepEqual([...runtime.getState().disabledAi], ['openai'])
   fixture.setOpenAiBody(updatedMarkdown)
   fixture.setCodexStatus(codexResetPayload({ id: '2115330127886463299', announcedAt: '2026-10-28T07:30:00.000Z' }))
   fixture.setNow('2026-10-28T09:00:00.000Z')
   const notificationsBefore = fixture.notifications.length
-  await handler({ type: 'radar:set-ai', ai: 'openai', enabled: true })
+  await fixture.changeSettings({ showOpenAi: true })
   const after = runtime.getState() as unknown as {
     disabledAi: string[], updates: Array<{ title: string }>, codexReset: { latestReset: { id: string } } | null, baselineSourceIds: string[]
   }
@@ -2831,16 +2860,16 @@ test('turning an AI back on refetches it without notifying what appeared while i
   assert.ok(after.baselineSourceIds.includes('openai-api'))
 })
 
-test('stored AI choices survive a restart, and a stored value that turns every AI off is ignored', async () => {
-  for (const [stored, expected] of [[['anthropic'], ['anthropic']], [['openai', 'anthropic'], ['openai', 'anthropic']], [['openai', 'anthropic', 'google'], []], [['mistral', 7], []]] as const) {
-    const fixture = createApiFixture()
-    const first = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
-    await first.start()
-    fixture.storage.set('radar-state', { ...(fixture.storage.get('radar-state') as object), disabledAi: stored })
-    const second = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
-    await second.start()
-    assert.deepEqual([...second.getState().disabledAi], expected)
-  }
+test('plugin settings win over the AI choice saved in storage at startup', async () => {
+  const fixture = createApiFixture()
+  const first = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+  await first.start()
+  fixture.storage.set('radar-state', { ...(fixture.storage.get('radar-state') as object), disabledAi: ['google'] })
+  fixture.setSettings({ showClaude: false })
+  const second = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+  await second.start()
+  assert.deepEqual([...second.getState().disabledAi], ['anthropic'])
+  assert.equal(fixture.notifications.length, 0)
 })
 
 test('the panel hides the sources, updates and Codex reset of an AI that is turned off', () => {
@@ -2866,8 +2895,9 @@ test('the panel hides the sources, updates and Codex reset of an AI that is turn
   const receive = panelSource.slice(receiveStart, panelSource.indexOf('\n}\n', receiveStart) + 2)
   assert.match(receive, /const radar = visibleRadarState\(rawRadar\)/)
   assert.match(receive, /state\.activeTab === 'reset' && elements\.tabs\.reset\.hidden\) activateTab\('overview'\)/)
-  assert.match(panelFunctionSource('renderOverview'), /renderAiToggles\(disclosure\.region\)/)
-  assert.match(panelFunctionSource('setAiEnabled'), /type: 'radar:set-ai', ai, enabled/)
+  assert.match(panelFunctionSource('renderOverview'), /要隱藏某個 AI，到插件設定調整。/)
+  assert.doesNotMatch(panelSource, /radar:set-ai|renderAiToggles|ai-toggle/)
+  assert.match(panelFunctionSource('renderOverviewAlerts'), /state\.radar\?\.aiSettingsAllOff === true[\s\S]*插件設定把 AI 全部關掉了，先全部顯示/)
 })
 
 test('Gemini API changelog uses the bold lead as title and judges the change type from it', () => {

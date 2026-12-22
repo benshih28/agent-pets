@@ -252,11 +252,17 @@ function responseValidators(headers) {
   return normalizeValidators({ etag: headers?.etag, lastModified: headers?.['last-modified'] })
 }
 
-// 使用者在面板關掉的 AI；至少要留一組，所以全部關掉的值視為沒有關掉任何一組。
+// 使用者在插件設定關掉的 AI；至少要留一組，所以全部關掉的值視為沒有關掉任何一組。
 function normalizeDisabledAi(value) {
   if (!Array.isArray(value)) return []
   const disabled = [...new Set(value.filter(id => AI_GROUP_IDS.has(id)))]
   return disabled.length < AI_GROUPS.length ? disabled : []
+}
+
+// 設定表單擋不住全部關掉；全部關掉時照常全部顯示，並讓面板說明原因。
+export function aiSettingsFrom(settings) {
+  const disabled = AI_GROUPS.filter(group => settings?.[group.settingKey] === false).map(group => group.id)
+  return disabled.length < AI_GROUPS.length ? { disabledAi: disabled, aiSettingsAllOff: false } : { disabledAi: [], aiSettingsAllOff: true }
 }
 
 function isSourceEnabled(state, definition) {
@@ -268,6 +274,7 @@ function emptyState() {
     schemaVersion: STATE_SCHEMA_VERSION,
     aiGroups: AI_GROUPS,
     disabledAi: [],
+    aiSettingsAllOff: false,
     sources: SOURCE_DEFINITIONS.map(emptySource),
     updates: [],
     codexReset: null,
@@ -305,6 +312,7 @@ function normalizeStoredState(value, now) {
     schemaVersion: STATE_SCHEMA_VERSION,
     aiGroups: AI_GROUPS,
     disabledAi: normalizeDisabledAi(value.disabledAi),
+    aiSettingsAllOff: value.aiSettingsAllOff === true,
     sources,
     updates,
     codexReset: normalizeStoredCodexReset(value.codexReset),
@@ -725,6 +733,7 @@ export function createUpdateRadarRuntime(api, options = {}) {
       schemaVersion: STATE_SCHEMA_VERSION,
       aiGroups: AI_GROUPS,
       disabledAi: state.disabledAi,
+      aiSettingsAllOff: state.aiSettingsAllOff,
       sources: nextSources.map(source => ({
         ...source,
         itemCount: source.id === 'codex-resets' ? (codexReset ? 1 : 0) : compared.filter(update => update.sourceId === source.id).length,
@@ -744,28 +753,39 @@ export function createUpdateRadarRuntime(api, options = {}) {
     return state
   }
 
-  // 關掉的 AI 不再抓取，資料留著。重新打開時把它的來源移出基準，第一次讀到的內容只當成新基準、不補發通知。
-  async function setAiEnabled(ai, enabled) {
-    if (!AI_GROUP_IDS.has(ai) || typeof enabled !== 'boolean') return
-    if (refreshPromise) await refreshPromise
-    const disabledAi = enabled
-      ? state.disabledAi.filter(id => id !== ai)
-      : [...new Set([...state.disabledAi, ai])]
-    // 關掉最後一個開著的 AI 不算數，面板也會停用那個開關。
-    const unchanged = disabledAi.length === state.disabledAi.length
-    if (unchanged || disabledAi.length >= AI_GROUPS.length) {
-      await postState()
-      return
+  async function readSettings() {
+    try {
+      return await api.settings.get()
+    } catch (error) {
+      await api.log.warn('Update Radar settings read failed', errorCode(error))
+      return null
     }
-    const sourceIds = SOURCE_DEFINITIONS.filter(definition => definition.ai === ai).map(definition => definition.id)
+  }
+
+  // 關掉的 AI 不再抓取，資料留著。重新打開時把它的來源移出基準，第一次讀到的內容只當成新基準、不補發通知。
+  // 回傳重新打開的來源，由呼叫端決定何時抓取。
+  function applyAiSettings(settings) {
+    const next = aiSettingsFrom(settings)
+    const reenabled = state.disabledAi.filter(id => !next.disabledAi.includes(id))
+    const sourceIds = SOURCE_DEFINITIONS.filter(definition => reenabled.includes(definition.ai)).map(definition => definition.id)
+    const changed = next.aiSettingsAllOff !== state.aiSettingsAllOff
+      || next.disabledAi.length !== state.disabledAi.length
+      || next.disabledAi.some(id => !state.disabledAi.includes(id))
     state = {
       ...state,
-      disabledAi,
-      baselineSourceIds: enabled ? state.baselineSourceIds.filter(id => !sourceIds.includes(id)) : state.baselineSourceIds,
+      ...next,
+      baselineSourceIds: state.baselineSourceIds.filter(id => !sourceIds.includes(id)),
     }
+    return { changed, sourceIds }
+  }
+
+  async function onSettingsChange(settings) {
+    if (refreshPromise) await refreshPromise
+    const { changed, sourceIds } = applyAiSettings(settings)
+    if (!changed) return
     await persist()
     await postState()
-    if (enabled) await refresh({ force: true, sourceIds })
+    if (sourceIds.length) await refresh({ force: true, sourceIds })
   }
 
   function refresh(options) {
@@ -776,7 +796,13 @@ export function createUpdateRadarRuntime(api, options = {}) {
 
   async function start() {
     await readStoredState()
+    applyAiSettings(await readSettings())
     await postState()
+    try {
+      api.settings.onChange((settings) => { void onSettingsChange(settings) })
+    } catch (error) {
+      await api.log.warn('Update Radar settings subscription failed', errorCode(error))
+    }
     api.ui.onMessage(async (message) => {
       if (!message || typeof message !== 'object') return
       if (message.type === 'radar:get-state') await postState()
@@ -784,7 +810,6 @@ export function createUpdateRadarRuntime(api, options = {}) {
       if (message.type === 'radar:retry-source' && SOURCE_BY_ID.has(message.sourceId)) {
         await refresh({ force: true, sourceIds: [message.sourceId] })
       }
-      if (message.type === 'radar:set-ai') await setAiEnabled(message.ai, message.enabled)
     })
     await refresh()
     api.schedule.every(HEARTBEAT_SECONDS, () => { void refresh() })

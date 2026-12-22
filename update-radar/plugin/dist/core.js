@@ -8,11 +8,12 @@ function xProfileSource(username) {
   }
 }
 
-// 面板可以整組關掉的 AI；每個來源用 ai 欄位歸到其中一組。之後加 Gemini 時在這裡加一組，再把它的來源標成同一個 id。
+// 使用者可以在插件設定整組關掉的 AI；每個來源用 ai 欄位歸到其中一組，settingKey 對應 plugin.json 的布林設定。
+// 加一組 AI 時，這裡、它的來源與 plugin.json 的 contributes.settings 都要加。
 export const AI_GROUPS = Object.freeze([
-  Object.freeze({ id: 'openai', label: 'OpenAI · Codex' }),
-  Object.freeze({ id: 'anthropic', label: 'Claude' }),
-  Object.freeze({ id: 'google', label: 'Gemini' }),
+  Object.freeze({ id: 'openai', label: 'OpenAI · Codex', settingKey: 'showOpenAi' }),
+  Object.freeze({ id: 'anthropic', label: 'Claude', settingKey: 'showClaude' }),
+  Object.freeze({ id: 'google', label: 'Gemini', settingKey: 'showGemini' }),
 ])
 
 export const SOURCE_DEFINITIONS = Object.freeze([

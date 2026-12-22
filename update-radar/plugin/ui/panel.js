@@ -34,7 +34,6 @@ const state = {
   expanded: new Set(),
   disclosures: new Map(),
   detail: null,
-  pendingAi: null,
 }
 let codexResetCountdownTimer = null
 let codexResetCountdownTick = null
@@ -385,7 +384,7 @@ function makeSkeletonBlock(parent, className, width = '') {
   return block
 }
 
-// 使用者在來源狀態關掉的 AI：它的來源、更新與 Codex 重設都不顯示，worker 也不再抓取。
+// 使用者在插件設定關掉的 AI：它的來源、更新與 Codex 重設都不顯示，worker 也不再抓取。
 function visibleRadarState(radar) {
   const disabled = Array.isArray(radar?.disabledAi) ? radar.disabledAi : []
   if (!radar || typeof radar !== 'object' || disabled.length === 0) return radar
@@ -404,51 +403,6 @@ function isSourceTurnedOff(predicate, radar = state.radar) {
   const disabled = Array.isArray(radar?.disabledAi) ? radar.disabledAi : []
   const sources = Array.isArray(radar?.sources) ? radar.sources : []
   return disabled.length > 0 && !sources.some(predicate)
-}
-
-function renderAiToggles(parent) {
-  const groups = Array.isArray(state.radar?.aiGroups) ? state.radar.aiGroups : []
-  if (groups.length < 2) return
-  const disabled = Array.isArray(state.radar?.disabledAi) ? state.radar.disabledAi : []
-  const enabledCount = groups.filter(group => !disabled.includes(group.id)).length
-  const focusedAi = document.activeElement?.dataset?.ai
-  const section = appendText(parent, 'div', 'ai-toggle-list', '')
-  section.setAttribute('role', 'group')
-  section.setAttribute('aria-labelledby', 'ai-toggle-heading')
-  appendText(section, 'p', 'ai-toggle-heading', '顯示的 AI').id = 'ai-toggle-heading'
-  for (const group of groups) {
-    const enabled = !disabled.includes(group.id)
-    const onlyOne = enabled && enabledCount === 1
-    const button = appendText(section, 'button', 'ai-toggle', '')
-    button.type = 'button'
-    button.dataset.ai = group.id
-    button.setAttribute('role', 'switch')
-    button.setAttribute('aria-checked', String(enabled))
-    appendText(button, 'span', 'ai-toggle-label', group.label)
-    const track = appendText(button, 'span', 'switch-track', '')
-    track.setAttribute('aria-hidden', 'true')
-    track.append(document.createElement('span'))
-    if (onlyOne) button.setAttribute('aria-describedby', 'ai-toggle-hint')
-    button.disabled = onlyOne || state.pendingAi !== null
-    setBusy(button, state.pendingAi === group.id)
-    button.addEventListener('click', () => { void setAiEnabled(group.id, !enabled) })
-    if (focusedAi === group.id) window.requestAnimationFrame(() => button.focus({ preventScroll: true }))
-  }
-  if (enabledCount === 1) appendText(section, 'p', 'ai-toggle-hint', '至少要顯示一個 AI。').id = 'ai-toggle-hint'
-}
-
-async function setAiEnabled(ai, enabled) {
-  if (state.pendingAi !== null) return
-  state.pendingAi = ai
-  renderOverview()
-  try {
-    const result = await api.ui.postMessage({ type: 'radar:set-ai', ai, enabled })
-    if (!result?.delivered) throw new Error('not_delivered')
-  } catch {
-    state.pendingAi = null
-    setGlobalStatus('插件沒有回應，請確認已啟用。')
-    renderOverview()
-  }
 }
 
 function renderAiVisibility(radar) {
@@ -2019,6 +1973,14 @@ function renderOverviewAlerts(sources, attentionUnits) {
     alerts.push(item)
   }
 
+  if (state.radar?.aiSettingsAllOff === true) {
+    const item = document.createElement('li')
+    const notice = appendText(item, 'p', 'overview-alert-action overview-alert-warning overview-alert-notice', '')
+    notice.append(createIcon('attention', 'overview-alert-icon'))
+    appendText(notice, 'span', 'overview-alert-copy', '插件設定把 AI 全部關掉了，先全部顯示')
+    alerts.push(item)
+  }
+
   elements.overviewAlerts.replaceChildren(...alerts)
   elements.overviewAlerts.hidden = alerts.length === 0
 }
@@ -2169,9 +2131,8 @@ function renderOverview() {
       meta.prepend(dot)
     }
   }
-  const sourceMessage = appendText(disclosure.region, 'p', 'source-status-message', '失敗的來源會自動重試，已有資料會保留。')
+  const sourceMessage = appendText(disclosure.region, 'p', 'source-status-message', '失敗的來源會自動重試，已有資料會保留。要隱藏某個 AI，到插件設定調整。')
   sourceMessage.setAttribute('aria-live', 'off')
-  renderAiToggles(disclosure.region)
   elements.sources = appendText(disclosure.region, 'div', 'source-grid', '')
   elements.sourceStatus.replaceChildren(disclosure.root)
   renderSources()
@@ -2328,7 +2289,6 @@ const tabController = createTabController({
 
 function receiveState(rawRadar) {
   const radar = visibleRadarState(rawRadar)
-  state.pendingAi = null
   renderAiVisibility(radar)
   const updates = Array.isArray(radar?.updates) ? radar.updates : []
   const currentUnitKeys = new Set(groupUpdates(updates).map(group => {

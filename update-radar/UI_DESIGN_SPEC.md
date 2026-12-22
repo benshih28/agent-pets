@@ -226,27 +226,24 @@ X 貼文來源從 @ajambrosino 改回 @thsottiaux（Tibo）。行為與 2.3.1 �
 
 **歷史紀錄**：依使用者決策暫不實作，不修改 worker 或資料格式，也不留空殼或「即將推出」文字。
 
-### 2.3.5 面板選擇顯示的 AI（2026-12-22 使用者決策：「依照設定精靈整合的 AI 決定預設顯示哪些 AI 雷達，之後會加 Gemini」→ 選擇「只做面板手動勾選」）
+### 2.3.5 選擇顯示的 AI（2026-12-22 使用者決策：「依照設定精靈整合的 AI 決定預設顯示哪些 AI 雷達，之後會加 Gemini」→「只做手動勾選」；同日改為「改成插件設定頁的開關」）
 
-插件 API 讀不到設定精靈裝了哪些 AI，所以不自動偵測；在總覽「來源狀態」收合區內、來源列上方加「顯示的 AI」開關，預設全開：
+插件 API 讀不到設定精靈裝了哪些 AI，所以不自動偵測。開關放在 Agent Pets 的插件設定頁（設定 → 插件 → AI 更新雷達 → 設定），由 `plugin.json` 的 `contributes.settings` 宣告三個布林欄位、預設全開，由宿主以設定表單呈現；面板不自己畫開關。理由：插件 UX 指南把插件設定放在詳情頁的設定區，主程式設計系統規定開／關設定用宿主的 `ToggleRow`；「來源狀態」收合區的 meta 只反映狀態（§3.2），不放偏好設定。
 
-```
-來源狀態                         3/3 正常 · 上次檢查 …   ˄
-失敗的來源會自動重試，已有資料會保留。
-顯示的 AI
-OpenAI · Codex                                    (○  )
-Claude                                            (  ●)
-Gemini                                            (  ●)
-Claude Platform …
-```
+| 設定鍵 | 標題 | 預設 |
+|---|---|---|
+| `showOpenAi` | 顯示 OpenAI · Codex 更新 | 開 |
+| `showClaude` | 顯示 Claude 更新 | 開 |
+| `showGemini` | 顯示 Gemini 更新 | 開 |
 
-- 分組寫在 `dist/core.js` 的 `AI_GROUPS`，每個來源以 `ai` 欄位歸組：`openai`（OpenAI API、OpenAI Deprecations、@thsottiaux、Codex 重設）、`anthropic`（Claude Platform、Claude Models、Claude Code）、`google`（Gemini API、Gemini CLI，2026-12-22 使用者要求「幫我加上 gemini」）。
+面板只在「來源狀態」說明文字補一句「要隱藏某個 AI，到插件設定調整。」；宿主外框與儀表板分頁都有前往設定的連結。
+
+- 分組寫在 `dist/core.js` 的 `AI_GROUPS`（含對應的 `settingKey`），每個來源以 `ai` 欄位歸組：`openai`（OpenAI API、OpenAI Deprecations、@thsottiaux、Codex 重設）、`anthropic`（Claude Platform、Claude Models、Claude Code）、`google`（Gemini API、Gemini CLI，2026-12-22 使用者要求「幫我加上 gemini」）。
 - Gemini API 讀 `ai.google.dev/gemini-api/docs/changelog.md.txt`，以每條的粗體開頭當標題、依標題判斷類型，同一天合併成一張卡（同 Claude Platform）；因為每條都是整段說明，最多 24 筆、摘要 320 字。Gemini CLI 讀 GitHub releases 的正式版（略過 nightly 與 preview），只取 What's Changed，拿掉作者與 PR 連結，chore／docs／test 等維護項目不列；以版本合併成一張卡（同 Claude Code）。Gemini 停用頁是 HTML 表格，Google 說明停用公告也會發在變更紀錄，所以不另外讀。
 - 版本卡與日期卡的鍵：Claude 沿用 `release:<版本>`、`day:<日期>`，其他來源加來源前綴，例如 `release:gemini-cli:<版本>`，避免同版本號或同一天互相合併。版本通知與同日通知也依來源分開。
-- worker 把關掉的組存在 `radar-state.disabledAi`，關掉的來源不抓取、不通知，資料保留；重新打開時把它的來源移出基準，第一次讀到的內容（含 Codex 重設）只當新基準、不補發通知。至少要留一組開著：最後一組的開關停用並顯示提示，worker 也拒絕全部關掉，讀到全部關掉的舊值時視為全開。
+- worker 啟動時以 `api.settings.get()` 讀設定、以 `settings.onChange` 接收變更，結果存成 `radar-state.disabledAi`（面板啟動時先讀 storage 也能立即套用）；設定優先於 storage 的舊值。關掉的來源不抓取、不通知，資料保留；重新打開時把它的來源移出基準並立即抓取，第一次讀到的內容（含 Codex 重設）只當新基準、不補發通知。設定表單擋不住全部關掉：全部關掉時照常全部顯示，`aiSettingsAllOff` 為 true，總覽警示列加一行「插件設定把 AI 全部關掉了，先全部顯示」。讀不到設定時全部顯示。
 - 面板以 `visibleRadarState` 在收到狀態時濾掉關掉的來源、更新與 Codex 重設，其餘畫面沿用原本的 render 函式。關掉 OpenAI · Codex 時隱藏「Codex 重設」頁籤（左右鍵也跳過它）、總覽 Codex 列與 @thsottiaux 今日列；篩選的來源選項隱藏沒有可見來源的供應商。
-- 開關為 `role="switch"` 的按鈕，沿用時間切換的 `switch-track`；送出後等 worker 回傳新狀態前全部停用並 `aria-busy`。
-- 本節修改了 0.3 所列「訊息格式不可改動」：`radar:state` 多 `aiGroups`、`disabledAi` 兩欄，面板多送 `radar:set-ai { ai, enabled }`。
+- 本節修改了 0.3 所列「worker、`plugin.json`、訊息格式不可改動」：`plugin.json` 新增 `contributes.settings`，`radar:state` 多 `aiGroups`、`disabledAi`、`aiSettingsAllOff` 三欄。
 
 ### 2.4 重用清單（不新增 UI 依賴）
 
