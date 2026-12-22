@@ -17,7 +17,9 @@ const STATE_KEY = 'radar-state'
 // 6：updates 以 packUpdates 的精簡格式存成 packedUpdates，knownIds 只存不在 updates 裡的識別碼。
 const STATE_SCHEMA_VERSION = 6
 const HEARTBEAT_SECONDS = 300
-const MAX_UPDATES = 1000
+// 總數上限是各來源 maxItems 的和：每個來源已自己設限，總數不能在 fitStateToMessageBudget 整版捨棄 Claude Code 舊版本之前，
+// 先把其他來源較舊的項目砍掉。
+const MAX_UPDATES = SOURCE_DEFINITIONS.reduce((total, definition) => total + definition.maxItems, 0)
 // 已不在 updates 裡、但仍要記得以免重發通知的識別碼上限；目前的 updates 本身一律算已知。
 const MAX_EXTRA_KNOWN_IDS = 800
 const MAX_KNOWN_IDS = MAX_UPDATES + MAX_EXTRA_KNOWN_IDS
@@ -277,7 +279,6 @@ function isSourceEnabled(state, definition) {
 function emptyState() {
   return {
     schemaVersion: STATE_SCHEMA_VERSION,
-    aiGroups: AI_GROUPS,
     disabledAi: [],
     aiSettingsAllOff: false,
     sources: SOURCE_DEFINITIONS.map(emptySource),
@@ -318,7 +319,6 @@ function normalizeStoredState(value, now) {
         : [])
   return {
     schemaVersion: STATE_SCHEMA_VERSION,
-    aiGroups: AI_GROUPS,
     disabledAi: normalizeDisabledAi(value.disabledAi),
     aiSettingsAllOff: value.aiSettingsAllOff === true,
     sources,
@@ -556,10 +556,47 @@ function notificationBody(update) {
   return truncate(`${update.publishedAt ?? '日期未提供'} · ${CHANGE_LABELS[update.changeType] ?? '更新'} · ${update.title}`, 240)
 }
 
+function refreshRequestFrom({ force = false, sourceIds = null } = {}) {
+  const ids = Array.isArray(sourceIds) ? sourceIds.filter(id => SOURCE_BY_ID.has(id)) : null
+  return { forceAll: force === true && !ids, forceIds: new Set(force === true && ids ? ids : []), due: force !== true }
+}
+
+function mergeRefreshRequests(left, right) {
+  if (!left) return right
+  return {
+    forceAll: left.forceAll || right.forceAll,
+    forceIds: new Set([...left.forceIds, ...right.forceIds]),
+    due: left.due || right.due,
+  }
+}
+
+// 預算捨棄的 Claude Code 舊版本不必記：notificationEntries 不通知不比保留中最新版本新的版本，
+// 省下的名額留給其他來源被捨棄的舊項目，否則它們重新讀到時會再通知一次。來源沒有保留任何版本時照常記。
+export function knownIdsAfterFit(compared, kept, known) {
+  const keptIds = kept.map(update => update.id)
+  const keptSet = new Set(keptIds)
+  const newestKept = new Map()
+  for (const update of kept) {
+    if (!SOURCE_BY_ID.get(update.sourceId)?.trimByRelease || !update.version) continue
+    const current = newestKept.get(update.sourceId)
+    if (!current || compareVersions(update.version, current) > 0) newestKept.set(update.sourceId, update.version)
+  }
+  const dropped = compared.filter(update => !keptSet.has(update.id))
+  const coveredByVersion = new Set(dropped.filter((update) => {
+    const newest = newestKept.get(update.sourceId)
+    return newest && update.version && compareVersions(update.version, newest) <= 0
+  }).map(update => update.id))
+  const droppedOthers = dropped.filter(update => !coveredByVersion.has(update.id)).map(update => update.id)
+  return [...new Set([...keptIds, ...droppedOthers, ...[...known].filter(id => !coveredByVersion.has(id))])].slice(0, MAX_KNOWN_IDS)
+}
+
 export function createUpdateRadarRuntime(api, options = {}) {
   const now = options.now ?? (() => Date.now())
   let state = emptyState()
-  let refreshPromise = null
+  let drainPromise = null
+  let queuedRequest = null
+  let pendingSettings = null
+  let settingsChanges = 0
 
   async function postState() {
     try { await api.ui.postMessage({ type: 'radar:state', state: panelStateFor(state) }) } catch {}
@@ -642,13 +679,12 @@ export function createUpdateRadarRuntime(api, options = {}) {
     }
   }
 
-  function dueDefinitions(force, sourceIds) {
-    const selected = sourceIds ? new Set(sourceIds) : null
+  function dueDefinitions(request) {
     const current = now()
     return SOURCE_DEFINITIONS.filter((definition) => {
       if (!isSourceEnabled(state, definition)) return false
-      if (selected && !selected.has(definition.id)) return false
-      if (force) return true
+      if (request.forceAll || request.forceIds.has(definition.id)) return true
+      if (!request.due) return false
       const source = state.sources.find(item => item.id === definition.id)
       return !source?.nextAttemptAt || Date.parse(source.nextAttemptAt) <= current
     })
@@ -671,8 +707,8 @@ export function createUpdateRadarRuntime(api, options = {}) {
     }
   }
 
-  async function performRefresh({ force = false, sourceIds = null } = {}) {
-    const definitions = dueDefinitions(force, sourceIds)
+  async function performRefresh(request) {
+    const definitions = dueDefinitions(request)
     if (definitions.length === 0) {
       return state
     }
@@ -711,6 +747,8 @@ export function createUpdateRadarRuntime(api, options = {}) {
           if (!hasCachedData) throw Object.assign(new Error('source_cache_missing'), { code: 'source_cache_missing' })
           const itemCount = definition.id === 'codex-resets' ? 1 : retained.length
           if (definition.id !== 'codex-resets') updates.push(...retained)
+          // 304 代表內容與上次相同，上次的內容就是基準；不加回的話，重新打開 AI 後的第一個新版會被當成首次讀取而不通知。
+          baseline.add(definition.id)
           nextSources[sourceIndex] = {
             ...emptySource(definition), status: 'ok', itemCount, fetchedAt: checkedAt,
             nextAttemptAt: new Date(Date.parse(checkedAt) + definition.intervalSec * 1000).toISOString(),
@@ -774,7 +812,6 @@ export function createUpdateRadarRuntime(api, options = {}) {
     const previousUpdates = state.updates
     state = fitStateToMessageBudget({
       schemaVersion: STATE_SCHEMA_VERSION,
-      aiGroups: AI_GROUPS,
       disabledAi: state.disabledAi,
       aiSettingsAllOff: state.aiSettingsAllOff,
       sources: nextSources.map(source => ({
@@ -784,11 +821,12 @@ export function createUpdateRadarRuntime(api, options = {}) {
       updates: compared,
       codexReset,
       lastNotifiedCodexReset,
-      knownIds: [...new Set([...compared.map(update => update.id), ...known])].slice(0, MAX_KNOWN_IDS),
+      knownIds: [],
       baselineSourceIds: [...baseline],
       lastCheckedAt: completedAt,
       lastSuccessAt: anySuccess ? completedAt : state.lastSuccessAt,
     })
+    state = { ...state, knownIds: knownIdsAfterFit(compared, state.updates, known) }
     await persist()
     await postState()
     await notifyNewUpdates(notificationEntries(fresh, previousUpdates))
@@ -822,30 +860,78 @@ export function createUpdateRadarRuntime(api, options = {}) {
     return { changed, sourceIds }
   }
 
-  async function onSettingsChange(settings) {
-    if (refreshPromise) await refreshPromise
-    const { changed, sourceIds } = applyAiSettings(settings)
-    if (!changed) return
-    await persist()
-    await postState()
-    if (sourceIds.length) await refresh({ force: true, sourceIds })
+  // 設定變更不等整個佇列跑完：排進 pendingSettings，由 drainRefreshes 在兩次同步之間套用。
+  // 同步進行中不能套用：它結束時會用開始時的基準覆寫 baselineSourceIds，把剛移出的來源加回去。
+  function onSettingsChange(settings) {
+    settingsChanges += 1
+    pendingSettings = settings
+    return startDrain()
   }
 
-  function refresh(options) {
-    if (refreshPromise) return refreshPromise
-    refreshPromise = performRefresh(options).finally(() => { refreshPromise = null })
-    return refreshPromise
+  // 套用設定；重新打開的 AI 排進佇列立即抓取，第一次讀到的內容只當基準。
+  async function applyPendingSettings() {
+    const settings = pendingSettings
+    pendingSettings = null
+    const { changed, sourceIds } = applyAiSettings(settings)
+    if (!changed) return
+    if (sourceIds.length) queuedRequest = mergeRefreshRequests(queuedRequest, refreshRequestFrom({ force: true, sourceIds }))
+    await persist()
+    await postState()
+  }
+
+  // 同步進行中收到的要求（手動重新整理、單一來源重試、重新打開的 AI、排程）合併排隊，目前這次結束後接著跑，
+  // 回傳的 promise 在自己的要求跑完後才完成；不會拿到別人那次只抓部分來源的同步。
+  function refresh(options = {}) {
+    queuedRequest = mergeRefreshRequests(queuedRequest, refreshRequestFrom(options))
+    return startDrain()
+  }
+
+  function startDrain() {
+    if (!drainPromise) drainPromise = drainRefreshes()
+    return drainPromise
+  }
+
+  async function drainRefreshes() {
+    // 先讓出一次，drainPromise 才會在這裡清空之前就已經指派好。
+    await Promise.resolve()
+    try {
+      while (pendingSettings || queuedRequest) {
+        if (pendingSettings) {
+          await applyPendingSettings()
+          continue
+        }
+        const request = queuedRequest
+        queuedRequest = null
+        try {
+          await performRefresh(request)
+        } catch (error) {
+          try { await api.log.warn('Update Radar refresh failed', errorCode(error)) } catch {}
+        }
+      }
+    } finally {
+      // 和最後一次檢查佇列在同一步清空：之後的 refresh() 會開新的一輪，不會拿到已結束的 promise 而被漏掉。
+      drainPromise = null
+    }
+    return state
   }
 
   async function start() {
     await readStoredState()
-    applyAiSettings(await readSettings())
-    await postState()
+    // 先訂閱再讀，讀取期間的變更才不會漏接；讀取期間已收到變更時，以變更為準。
     try {
       api.settings.onChange((settings) => { void onSettingsChange(settings) })
     } catch (error) {
       await api.log.warn('Update Radar settings subscription failed', errorCode(error))
     }
+    const changesBeforeRead = settingsChanges
+    const settings = await readSettings()
+    // 讀不到設定時沿用存檔裡的選擇（沒有存檔就全部顯示），不把使用者關掉的 AI 打開。
+    // 讀取期間已收到變更時，那次變更已排進佇列，以它為準。外掛關閉期間重新打開的 AI 會跟著第一次同步立即抓取。
+    if (settings && settingsChanges === changesBeforeRead) {
+      pendingSettings = settings
+      await applyPendingSettings()
+    }
+    await postState()
     api.ui.onMessage(async (message) => {
       if (!message || typeof message !== 'object') return
       if (message.type === 'radar:get-state') await postState()

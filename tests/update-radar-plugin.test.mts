@@ -28,6 +28,7 @@ import plugin, {
   createUpdateRadarRuntime,
   fitStateToMessageBudget,
   storedStateFor,
+  knownIdsAfterFit,
   notificationEntries,
   parseCodexResetsStatus,
   parseOpenAiChangelog,
@@ -210,6 +211,15 @@ function conversationHtml(rootId: string, tweets: unknown[]) {
     }] } },
   }
   return `<html>${rootId}<script>value:${JSON.stringify(JSON.stringify(payload))}</script></html>`
+}
+
+// 設定變更與排隊的同步都不回傳 promise 給宿主；等到條件成立，而不是固定等幾輪。
+async function waitFor(condition: () => boolean, label: string) {
+  for (let index = 0; index < 2000; index += 1) {
+    if (condition()) return
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.fail(`timed out waiting for ${label}`)
 }
 
 function createApiFixture() {
@@ -2829,9 +2839,10 @@ test('an AI turned off in plugin settings is not fetched, and turning every AI o
   await runtime.start()
   assert.deepEqual([...runtime.getState().disabledAi], ['anthropic'])
   assert.equal(fixture.fetchCalls.some(call => call.url.includes('platform.claude.com') || call.url.startsWith('https://api.github.com/repos/anthropics/')), false)
-  const panelState = fixture.panelMessages.filter(message => message.type === 'radar:state').at(-1)?.state as { disabledAi: string[], aiGroups: Array<{ id: string }> }
+  const panelState = fixture.panelMessages.filter(message => message.type === 'radar:state').at(-1)?.state as { disabledAi: string[] }
   assert.deepEqual(panelState.disabledAi, ['anthropic'])
-  assert.deepEqual(panelState.aiGroups.map(group => group.id), AI_GROUPS.map(group => group.id))
+  assert.equal(Object.hasOwn(panelState, 'aiGroups'), false, 'nothing reads the AI group list, so it is not sent')
+  assert.equal(Object.hasOwn(fixture.storage.get('radar-state') as object, 'aiGroups'), false)
 
   const handler = fixture.getPanelHandler()!
   const callsBefore = fixture.fetchCalls.length
@@ -2868,6 +2879,226 @@ test('turning an AI back on in plugin settings refetches it without notifying wh
   assert.equal(after.codexReset?.latestReset.id, '2115330127886463299')
   assert.equal(fixture.notifications.length, notificationsBefore)
   assert.ok(after.baselineSourceIds.includes('openai-api'))
+})
+
+test('an AI turned back on whose source answers 304 still notifies the next new release', async () => {
+  const fixture = createApiFixture()
+  const runtime = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+  await runtime.start()
+  const claudeCodeUrl = SOURCE_DEFINITIONS.find(source => source.id === 'claude-code')!.url
+  await fixture.changeSettings({ showClaude: false, showOpenAi: false })
+  fixture.setResponse(claudeCodeUrl, { status: 304 })
+  fixture.setResponse('https://codex-resets.com/api/v1/status', { status: 304 })
+  await fixture.changeSettings({ showClaude: true, showOpenAi: true })
+  const baseline = runtime.getState().baselineSourceIds as string[]
+  assert.ok(baseline.includes('claude-code'), 'an unchanged source is its own baseline')
+  assert.ok(baseline.includes('codex-resets'))
+
+  const releases = JSON.parse(githubReleases) as Array<Record<string, string>>
+  fixture.setResponse(claudeCodeUrl, {
+    status: 200,
+    body: JSON.stringify([{
+      tag_name: 'v2.1.1', published_at: '2026-10-28T07:00:00Z',
+      html_url: 'https://github.com/anthropics/claude-code/releases/tag/v2.1.1', body: '- Added faster startup.',
+    }, ...releases]),
+  })
+  fixture.setNow('2026-10-28T10:00:00.000Z')
+  const notificationsBefore = fixture.notifications.length
+  await fixture.getPanelHandler()!({ type: 'radar:retry-source', sourceId: 'claude-code' })
+  const fresh = fixture.notifications.slice(notificationsBefore)
+  assert.equal(fresh.length, 1)
+  assert.match(String(fresh[0].title), /v2\.1\.1/)
+})
+
+test('two AIs turned back on during a sync are both fetched when it ends', async () => {
+  const fixture = createApiFixture()
+  const runtime = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+  await runtime.start()
+  await fixture.changeSettings({ showClaude: false, showGemini: false })
+  const releaseFetches = fixture.pauseFetches()
+  const running = fixture.getPanelHandler()!({ type: 'radar:refresh' })
+  await fixture.changeSettings({ showClaude: true })
+  await fixture.changeSettings({ showGemini: true })
+  const callsBefore = fixture.fetchCalls.length
+  releaseFetches()
+  await running
+  const baseline = () => runtime.getState().baselineSourceIds as string[]
+  await waitFor(() => ['anthropic-platform', 'claude-code', 'gemini-api', 'gemini-cli'].every(id => baseline().includes(id)), 'both AIs to be fetched')
+  const urls = fixture.fetchCalls.slice(callsBefore).map(call => call.url)
+  assert.ok(urls.some(url => url.startsWith('https://api.github.com/repos/anthropics/')), 'Claude is fetched')
+  assert.ok(urls.some(url => url.startsWith('https://api.github.com/repos/google-gemini/')), 'Gemini is fetched')
+  assert.equal(fixture.notifications.length, 0)
+})
+
+test('many Claude Code items do not push out older items of other sources', async () => {
+  const fixture = createApiFixture()
+  const runtime = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+  await runtime.start()
+  const otherCounts = () => {
+    const counts = new Map<string, number>()
+    for (const update of runtime.getState().updates as Array<{ sourceId: string }>) {
+      if (update.sourceId !== 'claude-code') counts.set(update.sourceId, (counts.get(update.sourceId) ?? 0) + 1)
+    }
+    return counts
+  }
+  const before = otherCounts()
+  assert.ok(before.size >= 3)
+  const releases = Array.from({ length: 10 }, (_, release) => ({
+    tag_name: `v2.2.${release}`,
+    published_at: new Date(Date.parse('2026-10-28T07:00:00Z') - release * 60_000).toISOString(),
+    html_url: `https://github.com/anthropics/claude-code/releases/tag/v2.2.${release}`,
+    body: Array.from({ length: 100 }, (_, item) => `- Fixed issue ${release}-${item}.`).join('\n'),
+  }))
+  fixture.setResponse(SOURCE_DEFINITIONS.find(source => source.id === 'claude-code')!.url, { status: 200, body: JSON.stringify(releases) })
+  await fixture.getPanelHandler()!({ type: 'radar:retry-source', sourceId: 'claude-code' })
+  const claudeCodeCount = (runtime.getState().updates as Array<{ sourceId: string }>).filter(update => update.sourceId === 'claude-code').length
+  // 每版 100 條、共 10 版正好填滿 Claude Code 自己的 1000 筆；總數上限若也是 1000，其他來源會全部被砍掉。
+  assert.equal(claudeCodeCount, 1000)
+  assert.deepEqual(otherCounts(), before)
+})
+
+test('a manual refresh during another sync runs after it and fetches every source', async () => {
+  const fixture = createApiFixture()
+  const runtime = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+  await runtime.start()
+  const handler = fixture.getPanelHandler()!
+  const releaseFetches = fixture.pauseFetches()
+  const retry = handler({ type: 'radar:retry-source', sourceId: 'claude-code' })
+  await new Promise(resolve => setImmediate(resolve))
+  const callsBefore = fixture.fetchCalls.length
+  const manual = handler({ type: 'radar:refresh' })
+  releaseFetches()
+  await Promise.all([retry, manual])
+  const urls = fixture.fetchCalls.slice(callsBefore).map(call => call.url)
+  assert.ok(urls.some(url => url.endsWith('/changelog.md') && url.includes('developers.openai.com')), 'OpenAI is fetched')
+  assert.ok(urls.some(url => url.startsWith('https://api.github.com/repos/google-gemini/')), 'Gemini is fetched')
+  assert.ok(urls.some(url => url.includes('platform.claude.com')), 'Claude Platform is fetched')
+})
+
+test('a sync that rejects does not stop the next settings change or the queued syncs', async () => {
+  const fixture = createApiFixture()
+  const runtime = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+  await runtime.start()
+  const warn = fixture.api.log.warn
+  fixture.api.log.warn = async () => { throw new Error('rpc_failed') }
+  fixture.failures.add('https://developers.openai.com/api/docs/changelog.md')
+  const releaseFetches = fixture.pauseFetches()
+  const running = runtime.refresh({ force: true })
+  await fixture.changeSettings({ showGemini: false })
+  releaseFetches()
+  await running
+  fixture.api.log.warn = warn
+  await waitFor(() => (runtime.getState().disabledAi as string[]).includes('google'), 'the settings change to apply')
+  assert.deepEqual([...runtime.getState().disabledAi], ['google'])
+})
+
+test('settings that cannot be read at startup keep the stored AI choice', async () => {
+  const fixture = createApiFixture()
+  fixture.setSettings({ showGemini: false })
+  const first = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+  await first.start()
+  fixture.api.settings.get = async () => { throw new Error('disabled') }
+  const second = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+  await second.start()
+  assert.deepEqual([...second.getState().disabledAi], ['google'])
+  assert.equal(fixture.fetchCalls.some(call => call.url.startsWith('https://api.github.com/repos/google-gemini/')), false, 'Gemini stays off')
+  assert.deepEqual((fixture.storage.get('radar-state') as { disabledAi: string[] }).disabledAi, ['google'])
+
+  const empty = createApiFixture()
+  empty.api.settings.get = async () => { throw new Error('disabled') }
+  const fresh = createUpdateRadarRuntime(empty.api, { now: empty.now })
+  await fresh.start()
+  assert.deepEqual([...fresh.getState().disabledAi], [], 'with nothing stored every AI is shown')
+})
+
+test('a settings change while startup reads the settings wins over the older read', async () => {
+  const fixture = createApiFixture()
+  const get = fixture.api.settings.get
+  let releaseRead!: () => void
+  const readGate = new Promise<void>(resolve => { releaseRead = resolve })
+  let reading = false
+  fixture.api.settings.get = async () => {
+    const value = await get()
+    reading = true
+    await readGate
+    return value
+  }
+  const runtime = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+  const startup = runtime.start()
+  await waitFor(() => reading, 'startup to read the settings')
+  await fixture.changeSettings({ showOpenAi: false })
+  releaseRead()
+  await startup
+  assert.deepEqual([...runtime.getState().disabledAi], ['openai'])
+})
+
+test('settings changed while the plugin was off are stored at startup even when nothing is due', async () => {
+  const fixture = createApiFixture()
+  const first = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+  await first.start()
+  fixture.setSettings({ showGemini: false })
+  const second = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+  const callsBefore = fixture.fetchCalls.length
+  await second.start()
+  assert.equal(fixture.fetchCalls.length, callsBefore, 'no source is due yet')
+  assert.deepEqual((fixture.storage.get('radar-state') as { disabledAi: string[] }).disabledAi, ['google'])
+})
+
+test('known ids skip Claude Code versions the budget dropped and keep dropped items of other sources', () => {
+  const release = (version: string, index: number) => ({ id: `cc-${version}-${index}`, sourceId: 'claude-code', version })
+  const kept = [release('v2.1.10', 0), { id: 'gemini-new', sourceId: 'gemini-api', version: null }]
+  const droppedRelease = Array.from({ length: 900 }, (_, index) => release('v2.1.9', index))
+  const droppedOld = Array.from({ length: 17 }, (_, index) => ({ id: `old-deprecation-${index}`, sourceId: 'openai-deprecations', version: null }))
+  const compared = [...kept, ...droppedRelease, ...droppedOld]
+  const known = new Set([...compared.map(update => update.id), 'older-known'])
+  const ids = knownIdsAfterFit(compared, kept, known)
+  assert.deepEqual(ids.slice(0, 2), ['cc-v2.1.10-0', 'gemini-new'])
+  assert.equal(ids.some(id => id.startsWith('cc-v2.1.9-')), false, 'older Claude Code versions are already covered by the version check')
+  const stored = storedStateFor({ updates: kept, knownIds: ids, sources: [] }) as { knownIds: string[] }
+  for (const update of droppedOld) assert.ok(stored.knownIds.includes(update.id), `${update.id} is still remembered`)
+  assert.ok(stored.knownIds.includes('older-known'))
+
+  const noneKept = knownIdsAfterFit(droppedRelease.slice(0, 3), [], new Set(droppedRelease.slice(0, 3).map(update => update.id)))
+  assert.equal(noneKept.length, 3, 'with no Claude Code version kept, its ids are still remembered')
+})
+
+test('turning an AI off during a sync applies before the next queued sync', async () => {
+  const fixture = createApiFixture()
+  const runtime = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+  await runtime.start()
+  const handler = fixture.getPanelHandler()!
+  const callsBefore = fixture.fetchCalls.length
+  const releaseFetches = fixture.pauseFetches()
+  const running = handler({ type: 'radar:refresh' })
+  await new Promise(resolve => setImmediate(resolve))
+  await fixture.changeSettings({ showGemini: false })
+  const queued = handler({ type: 'radar:refresh' })
+  releaseFetches()
+  await Promise.all([running, queued])
+  const urls = fixture.fetchCalls.slice(callsBefore).map(call => call.url)
+  const count = (match: (url: string) => boolean) => urls.filter(match).length
+  // 進行中的那次已經開始，Gemini 仍會抓完一次；排在後面的那次不應再抓。
+  assert.equal(count(url => url.startsWith('https://api.github.com/repos/google-gemini/')), 1)
+  assert.equal(count(url => url.includes('aistudio.google.com')), 1)
+  assert.equal(count(url => url.includes('platform.claude.com/docs/en/release-notes')), 2, 'both syncs ran')
+  assert.deepEqual([...runtime.getState().disabledAi], ['google'])
+})
+
+test('an AI turned back on while the plugin was off is fetched at startup even when it is not due', async () => {
+  const fixture = createApiFixture()
+  const first = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+  await first.start()
+  await fixture.changeSettings({ showClaude: false })
+  // 外掛關閉期間在設定頁重新打開：沒有變更事件，Claude 的來源也還沒到下次讀取時間。
+  fixture.setSettings({ showClaude: true })
+  const second = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+  const callsBefore = fixture.fetchCalls.length
+  await second.start()
+  const urls = fixture.fetchCalls.slice(callsBefore).map(call => call.url)
+  assert.ok(urls.some(url => url.startsWith('https://api.github.com/repos/anthropics/')), 'Claude Code is fetched')
+  assert.ok(urls.some(url => url.includes('platform.claude.com')), 'Claude Platform is fetched')
+  assert.equal(urls.some(url => url.includes('developers.openai.com')), false, 'sources that are not due wait for their interval')
+  assert.equal(fixture.notifications.length, 0)
 })
 
 test('plugin settings win over the AI choice saved in storage at startup', async () => {
@@ -2914,6 +3145,13 @@ test('the panel hides the sources, updates and Codex reset of an AI that is turn
   assert.match(tabsRule, /grid-auto-flow: column;/)
   assert.match(tabsRule, /grid-auto-columns: minmax\(0, 1fr\);/)
   assert.doesNotMatch(tabsRule, /grid-template-columns/)
+  // 總覽的列間距由各項的下邊距提供，隱藏的警示列、Codex 列與 X 今日列不會留下空的間距。
+  const overviewRule = styles.match(/\n\.overview-grid \{[^}]*\}/)?.[0] ?? ''
+  assert.match(overviewRule, /gap: 0 12px;/)
+  assert.match(styles, /\.overview-grid > :is\(#overview-alerts, #summary-grid, #codex-overview-status, #x-summary-section\) \{ margin-bottom: 12px; \}/)
+  const desktop = styles.slice(styles.indexOf('@media (min-width: 900px)'))
+  assert.match(desktop.slice(0, desktop.indexOf('\n}\n')), /row-gap: 0;[\s\S]*\.overview-grid > \.overview-highlights \{ margin-bottom: 0; \}/)
+  assert.doesNotMatch(styles, /\.overview-grid[^{]*\{[^}]*row-gap: 12px/)
 })
 
 test('Gemini API changelog uses the bold lead as title and judges the change type from it', () => {
@@ -2946,6 +3184,46 @@ test('Gemini CLI keeps stable releases and cleans GitHub generated pull request 
 
   const maintenanceOnly = JSON.stringify([geminiRelease('v0.2.1', '2026-10-27T20:00:00Z', ['chore(release): bump version by @r in https://github.com/google-gemini/gemini-cli/pull/7'])])
   assert.deepEqual(parseGithubReleases(definition, maintenanceOnly).map(update => update.title), ['Bump version'])
+})
+
+test('Gemini API bold titles that wrap onto a second line stay whole and keep their old id', () => {
+  const definition = SOURCE_DEFINITIONS.find(source => source.id === 'gemini-api')!
+  const markdown = `## October 27, 2026 {#10-27-2026}\n\n*   **Gemini Old Pro and Gemini Old Flash models\n    deprecation**: \`gemini-old-pro\` shuts down on November 30, 2026. Use newer models.\n`
+  const [update] = parseDatedMarkdown(definition, markdown)
+  assert.equal(update.title, 'Gemini Old Pro and Gemini Old Flash models deprecation')
+  assert.equal(update.changeType, 'deprecated')
+  const [legacy] = parseDatedMarkdown({ ...definition, boldLeadTitles: false }, markdown)
+  assert.equal(update.id, legacy.id, 'the id still comes from the title used before wrapped bold titles were read')
+  const [single] = parseDatedMarkdown(definition, geminiChangelogMarkdown)
+  assert.equal(single.title, 'Gemini Example ( gemini-example ) generally available (GA)')
+})
+
+test('Gemini API bold titles that say something is no longer available are removals', () => {
+  const definition = SOURCE_DEFINITIONS.find(source => source.id === 'gemini-api')!
+  const updates = parseDatedMarkdown(definition, `## October 27, 2026 {#10-27-2026}\n\n*   **Gemini Old Flash no longer available**: Use a newer model.\n\n*   **Live API preview discontinued**: Moves to the stable API next month.\n`)
+  assert.deepEqual(updates.map(update => update.changeType), ['removed', 'deprecated'])
+  const notRemovals = parseDatedMarkdown(definition, `## October 27, 2026 {#10-27-2026}\n\n*   **Thinking can now be turned off for Gemini Flash**: New option.\n\n*   **Fixed unavailable errors in Live API**: Fewer errors.\n\n*   **Gemini Old Pro is no longer available**: Use a newer model.\n`)
+  assert.deepEqual(notRemovals.map(update => update.changeType), ['added', 'fixed', 'removed'])
+})
+
+test('Gemini CLI releases with handwritten notes and no What\'s Changed list keep their bullets', () => {
+  const definition = SOURCE_DEFINITIONS.find(source => source.id === 'gemini-cli')!
+  const handwritten = JSON.stringify([{
+    tag_name: 'v0.4.0', published_at: '2026-10-28T04:00:00Z', prerelease: false, draft: false,
+    html_url: 'https://github.com/google-gemini/gemini-cli/releases/tag/v0.4.0',
+    body: '## Highlights\n\n* Added a new theme picker.\n\n## Fixes\n\n* Fixed slow startup on Windows.\n\n## New Contributors\n* @someone made their first contribution in https://github.com/google-gemini/gemini-cli/pull/1\n\n**Full Changelog**: https://github.com/google-gemini/gemini-cli/compare/v0.3.0...v0.4.0',
+  }])
+  const updates = parseGithubReleases(definition, handwritten)
+  assert.deepEqual(updates.map(update => [update.version, update.title]), [
+    ['v0.4.0', 'Added a new theme picker.'],
+    ['v0.4.0', 'Fixed slow startup on Windows.'],
+  ])
+  assert.equal(updates.some(update => /Fixes|Full Changelog|first contribution/.test(`${update.title} ${update.summary}`)), false)
+  const generated = JSON.parse(geminiCliReleases) as Array<Record<string, unknown>>
+  const withoutContributors = JSON.stringify([{ ...generated[1], body: '## What\'s Changed\n* feat(cli): add a /resume command by @a in https://github.com/google-gemini/gemini-cli/pull/3\n\n**Full Changelog**: https://github.com/google-gemini/gemini-cli/compare/v0.1.0...v0.2.0' }])
+  const [onlyChange] = parseGithubReleases(definition, withoutContributors)
+  assert.equal(onlyChange.title, 'Add a /resume command')
+  assert.doesNotMatch(`${onlyChange.title} ${onlyChange.summary}`, /Full Changelog/)
 })
 
 test('Gemini CLI versions and Gemini API days notify separately from Claude', () => {
@@ -3016,21 +3294,18 @@ test('packed updates round-trip exactly and repeated values are stored once', ()
   assert.equal(restored.polluted, undefined)
 })
 
-test('the panel restores packed updates the same way as the worker', () => {
-  const context = { PACKED_UPDATES_VERSION, PACKED_VALUE_FIELDS }
-  const panelUnpack = runInNewContext(`(${panelFunctionSource('unpackUpdates')})`, context) as typeof unpackUpdates
-  const expand = runInNewContext(`(() => { const unpackUpdates = ${panelFunctionSource('unpackUpdates')}; return ${panelFunctionSource('expandRadarState')} })()`, context) as (radar: unknown) => { updates: unknown[] }
+test('the panel restores packed updates with the worker\'s own unpackUpdates', () => {
+  const panelSource = fs.readFileSync(path.join(pluginRoot, 'ui/panel.js'), 'utf8')
+  assert.match(panelSource, /^import \{ unpackUpdates \} from '\.\.\/dist\/core\.js'\n/)
+  assert.doesNotMatch(panelSource, /function unpackUpdates\(|PACKED_UPDATES_VERSION|PACKED_VALUE_FIELDS/, 'only dist/core.js defines the packed format')
+  const expand = runInNewContext(`(${panelFunctionSource('expandRadarState')})`, { unpackUpdates }) as (radar: unknown) => { updates: unknown[] }
   const packed = JSON.parse(JSON.stringify(packUpdates(packingSamples)))
-  assert.deepEqual(JSON.parse(JSON.stringify(panelUnpack(packed))), unpackUpdates(packed))
   const expanded = expand({ schemaVersion: 6, packedUpdates: packed, knownIds: ['old'], sources: [] })
-  assert.equal(expanded.updates.length, packingSamples.length)
+  assert.deepEqual(JSON.parse(JSON.stringify(expanded.updates)), unpackUpdates(packed))
   assert.equal(Object.hasOwn(expanded, 'packedUpdates'), false)
   assert.equal(Object.hasOwn(expanded, 'knownIds'), false)
   const legacy = { schemaVersion: 5, updates: [] }
   assert.equal(expand(legacy), legacy, 'stored state from 0.4.4 and earlier is used as is')
-  const panelSource = fs.readFileSync(path.join(pluginRoot, 'ui/panel.js'), 'utf8')
-  assert.match(panelSource, new RegExp(`const PACKED_UPDATES_VERSION = ${PACKED_UPDATES_VERSION}\\n`))
-  assert.match(panelSource, new RegExp(PACKED_VALUE_FIELDS.map(field => `'${field}'`).join(',\\s*')))
 })
 
 test('state is stored packed with only the extra known ids and reloads to the same state', async () => {

@@ -311,9 +311,13 @@ h1 { overflow: hidden; margin: 0; font-size: 16px; font-weight: 600; line-height
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-areas: "alerts" "summary" "codex" "highlights" "x-summary" "sources";
-  gap: 12px;
+  /* 列間距改由各項的下邊距提供：被隱藏的項目（沒有警示時的警示列、關掉 OpenAI · Codex 時的 Codex 列與 X 今日列）
+     仍佔一條高度 0 的格線列，用 row-gap 的話每條空列都會多一道間距。 */
+  gap: 0 12px;
   min-width: 0;
 }
+.overview-grid > :is(#overview-alerts, #summary-grid, #codex-overview-status, #x-summary-section) { margin-bottom: 12px; }
+.overview-grid > .overview-highlights { margin-bottom: 12px; }
 .overview-grid > #overview-alerts { grid-area: alerts; }
 .overview-grid > #summary-grid { grid-area: summary; }
 .overview-grid > #codex-overview-status { grid-area: codex; }
@@ -842,9 +846,10 @@ footer p { margin: 0; }
     /* 右欄較高時，多出的高度只給最後一列，左欄項目才會緊貼在一起，不被撐出間隙。 */
     grid-template-rows: auto auto auto auto 1fr;
     column-gap: 16px;
-    row-gap: 12px;
+    row-gap: 0;
     align-items: start;
   }
+  .overview-grid > .overview-highlights { margin-bottom: 0; }
   #overview-alerts { grid-area: alerts; }
   #summary-grid { grid-area: summary; }
   #codex-overview-status { grid-area: codex; }

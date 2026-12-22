@@ -151,9 +151,12 @@ function inferChangeType(text, title = '') {
 // 內文常順帶提到別的模型被移除；標題能判斷時以標題為準。
 function inferBoldTitleChangeType(title, text) {
   const normalized = title.toLowerCase()
-  if (/\b(?:deprecat\w*|shut ?down|sunset\w*|retir\w*)\b/.test(normalized)) return 'deprecated'
+  if (/\b(?:deprecat\w*|discontinu\w*|shut ?down|sunset\w*|retir\w*)\b/.test(normalized)) return 'deprecated'
   if (/\bremov\w*\b/.test(normalized)) return 'removed'
   if (/\bfix\w*\b/.test(normalized)) return 'fixed'
+  // 「no longer available」這類說法表示東西本身沒了，要在下面的 available 判成新增之前攔下；
+  // 只認這幾種完整說法，「can now be turned off」「unavailable errors」不算移除。
+  if (/\bno longer (?:available|supported|accessible)\b|\b(?:is|are|was|were|has been|have been) (?:now )?(?:unavailable|turned off)\b/.test(normalized)) return 'removed'
   if (/\b(?:generally available|ga|released?|launch\w*|new|preview|available)\b/.test(normalized)) return 'added'
   return inferChangeType(text, title)
 }
@@ -244,11 +247,16 @@ function normalizeUpdate(definition, rawEntry) {
   const retirementDates = retirements.map(row => row.date).filter(Boolean).sort()
   const replacements = [...new Set(retirements.map(row => row.replacement).filter(Boolean))]
   // Gemini 每條以「**標題**: 說明」開頭；其他來源維持第一句當標題，否則識別碼會變、舊項目會重新通知。
-  const boldLead = definition.boldLeadTitles ? body.match(/^\s*\*\*([^*\n]{3,180})\*\*:?\s/)?.[1] : null
+  // 變更紀錄每行約 80 字就換行，長標題的粗體會跨行，換行收成一個空白。
+  const boldLeadMatch = definition.boldLeadTitles ? body.match(/^\s*\*\*([^*]{3,180}?)\*\*:?\s/)?.[1] : null
+  const boldLead = boldLeadMatch ? boldLeadMatch.replace(/\s+/g, ' ').trim() : null
   const title = rawEntry.headingTitle || boldLead || firstSentence(body)
   const version = rawEntry.version ?? null
   const canonicalBody = stripMarkdown(rawEntry.body)
-  const identity = [definition.id, rawEntry.publishedAt ?? '', version ?? '', title, stableHash(canonicalBody)].join('\n')
+  // 識別碼沿用跨行修正前的標題（粗體跨行時是第一句），已讀過的項目才不會被當成新項目再通知。
+  const singleLineBoldLead = boldLeadMatch && !boldLeadMatch.includes('\n') ? boldLeadMatch : null
+  const identityTitle = rawEntry.headingTitle || singleLineBoldLead || firstSentence(body)
+  const identity = [definition.id, rawEntry.publishedAt ?? '', version ?? '', identityTitle, stableHash(canonicalBody)].join('\n')
   return {
     id: `${definition.provider}-${stableHash(identity)}`,
     sourceId: definition.id,
@@ -401,15 +409,29 @@ const PULL_REQUEST_CHANGE_TYPES = Object.freeze([
 
 // GitHub 自動產生的 release notes：「* fix(core): add a limit by @user in https://github.com/…/pull/1」。
 // 只取 What's Changed 區塊，拿掉作者與 PR 連結；維護項目全部被濾掉時保留原清單，版本仍有內容可看。
+// GitHub 產生的發布說明結尾是「**Full Changelog**: <網址>」；不拿掉的話會被當成上一條的續行。
+const FULL_CHANGELOG_LINE = /^\s*\*\*Full Changelog\*\*/i
+
 function pullRequestEntries(lines) {
-  const section = []
-  let inChanges = false
+  // 依標題切成章節，每個章節各自拆條列，續行才不會跨章節接到上一條。
+  const sections = []
+  let current = { heading: '', lines: [] }
   for (const line of lines) {
     const heading = line.match(/^#{1,4}\s+(.+?)\s*$/)
-    if (heading) { inChanges = /^what'?s changed$/i.test(heading[1]); continue }
-    if (inChanges) section.push(line)
+    if (heading) {
+      sections.push(current)
+      current = { heading: heading[1], lines: [] }
+      continue
+    }
+    if (!FULL_CHANGELOG_LINE.test(line)) current.lines.push(line)
   }
-  const entries = splitTopLevelBullets(section).map((chunk) => {
+  sections.push(current)
+  const isChanges = section => /^what'?s changed$/i.test(section.heading)
+  // 手寫的發布說明沒有 What's Changed 時改收各章節的條列（不含 New Contributors），否則這一版會整個被略過、不通知。
+  const chosen = sections.some(isChanges)
+    ? sections.filter(isChanges)
+    : sections.filter(section => !/^new contributors$/i.test(section.heading))
+  const entries = chosen.flatMap(section => splitTopLevelBullets(section.lines)).map((chunk) => {
     const text = chunk.replace(/\s+by @[A-Za-z0-9-]+(?:\[bot\])?\s+in\s+https:\/\/github\.com\/\S+\s*$/u, '').trim()
     const cherryPick = text.match(/^fix\(patch\):\s*cherry-pick\s+([0-9a-f]{7,40})\b/i)
     if (cherryPick) return { body: `Patch release: cherry-picked ${cherryPick[1]}.`, changeType: 'fixed', maintenance: false }
