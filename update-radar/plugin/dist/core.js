@@ -510,12 +510,23 @@ function decodeHtmlText(value) {
     .replace(/&apos;|&#39;/g, "'").replace(/\u00a0/g, ' ').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
 }
 
+// 建立 Intl.DateTimeFormat 很慢（排序上千則時每次建立要數百毫秒），依時區重用。
+const DATE_KEY_FORMATTERS = new Map()
+
+function dateKeyFormatter(timeZone) {
+  const key = timeZone ?? ''
+  if (!DATE_KEY_FORMATTERS.has(key)) {
+    DATE_KEY_FORMATTERS.set(key, new Intl.DateTimeFormat('en-CA', {
+      year: 'numeric', month: '2-digit', day: '2-digit', ...(timeZone ? { timeZone } : {}),
+    }))
+  }
+  return DATE_KEY_FORMATTERS.get(key)
+}
+
 export function localDateKey(value, timeZone) {
   const date = value instanceof Date ? value : new Date(value)
   if (!Number.isFinite(date.getTime())) return null
-  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
-    year: 'numeric', month: '2-digit', day: '2-digit', ...(timeZone ? { timeZone } : {}),
-  }).formatToParts(date).map(part => [part.type, part.value]))
+  const parts = Object.fromEntries(dateKeyFormatter(timeZone).formatToParts(date).map(part => [part.type, part.value]))
   return `${parts.year}-${parts.month}-${parts.day}`
 }
 
@@ -755,10 +766,10 @@ function sortDay(update, timeZone) {
   return (update.publishedAtTime ? localDateKey(update.publishedAtTime, timeZone) : null) ?? update.publishedAt ?? null
 }
 
-function versionSortKeys(updates, timeZone) {
+function versionSortKeys(updates, daysOf) {
   const days = new Map()
   for (const update of updates) {
-    const day = update.version ? sortDay(update, timeZone) : null
+    const day = update.version ? daysOf.get(update) : null
     if (!day) continue
     const dayKey = `${update.sourceId}\n${day}`
     if (!days.has(dayKey)) days.set(dayKey, new Map())
@@ -777,11 +788,15 @@ function versionSortKeys(updates, timeZone) {
 }
 
 export function sortUpdates(updates, timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone) {
-  const keys = versionSortKeys(updates, timeZone)
-  const sortKey = update => keys.get(`${update.sourceId}\n${sortDay(update, timeZone)}\n${update.version}`)
-    ?? String(update.publishedAtTime ?? update.publishedAt ?? '')
+  // 排序鍵先算好再排序：比較函式會被呼叫上萬次，不能在裡面換算日期。
+  const daysOf = new Map(updates.filter(update => update.version).map(update => [update, sortDay(update, timeZone)]))
+  const keys = versionSortKeys(updates, daysOf)
+  const sortKeys = new Map(updates.map(update => [
+    update,
+    keys.get(`${update.sourceId}\n${daysOf.get(update)}\n${update.version}`) ?? String(update.publishedAtTime ?? update.publishedAt ?? ''),
+  ]))
   return [...updates].sort((left, right) => {
-    const date = sortKey(right).localeCompare(sortKey(left))
+    const date = sortKeys.get(right).localeCompare(sortKeys.get(left))
     return date || left.sourceId.localeCompare(right.sourceId) || compareVersions(right.version, left.version) || left.id.localeCompare(right.id)
   })
 }

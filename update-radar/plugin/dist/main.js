@@ -18,6 +18,8 @@ import {
 export { compareVersions }
 
 const STATE_KEY = 'radar-state'
+// 設定關掉、還沒套用的 AI，另存一份：同步結束前停用外掛時，重啟後仍知道它要當成重新打開。
+const TURNED_OFF_KEY = 'radar-turned-off'
 // 6：updates 以 packUpdates 的精簡格式存成 packedUpdates，knownIds 只存不在 updates 裡的識別碼。
 const STATE_SCHEMA_VERSION = 6
 const HEARTBEAT_SECONDS = 300
@@ -603,10 +605,21 @@ export function createUpdateRadarRuntime(api, options = {}) {
   let queuedRequest = null
   let pendingSettings = null
   let settingsChanges = 0
-  // 這次同步期間曾在設定被關掉的 AI（之後又打開也算）。設定只在兩次同步之間套用，只看最後的設定值會漏掉
-  // 「關掉又打開」：這些 AI 在這次同步裡一律不抓、不通知，同步結束後已重新打開的當成重新打開處理。
-  let syncing = false
-  const offDuringSync = new Set()
+  // 上次套用設定後，任何一次設定變更曾關掉的 AI（之後又打開也算），套用設定時才清空。設定只在兩次同步之間套用，
+  // 只看最後的設定值會漏掉「關掉又打開」（同步中、或前一筆設定還在寫入時都可能發生）：這些 AI 在進行中的同步裡
+  // 一律不抓、不通知，套用時已重新打開的當成重新打開處理。這份記錄也寫進 TURNED_OFF_KEY，重啟後讀回。
+  const turnedOffSinceApply = new Set()
+  let turnedOffWrite = Promise.resolve()
+
+  function saveTurnedOff() {
+    const value = [...turnedOffSinceApply]
+    turnedOffWrite = turnedOffWrite.then(async () => {
+      try { await api.storage.set(TURNED_OFF_KEY, value) } catch (error) {
+        await api.log.warn('Update Radar storage write failed', errorCode(error))
+      }
+    })
+    return turnedOffWrite
+  }
 
   async function postState() {
     try { await api.ui.postMessage({ type: 'radar:state', state: panelStateFor(state) }) } catch {}
@@ -692,6 +705,14 @@ export function createUpdateRadarRuntime(api, options = {}) {
       const stored = await api.storage.get(STATE_KEY)
       const normalized = stored.found ? normalizeStoredState(stored.value, now) : null
       if (normalized) state = normalized
+    } catch (error) {
+      await api.log.warn('Update Radar storage read failed', errorCode(error))
+    }
+    try {
+      const turnedOff = await api.storage.get(TURNED_OFF_KEY)
+      if (turnedOff.found && Array.isArray(turnedOff.value)) {
+        for (const id of turnedOff.value) if (AI_GROUP_IDS.has(id)) turnedOffSinceApply.add(id)
+      }
     } catch (error) {
       await api.log.warn('Update Radar storage read failed', errorCode(error))
     }
@@ -875,7 +896,7 @@ export function createUpdateRadarRuntime(api, options = {}) {
   }
 
   function turnedOffDuringSync(definition) {
-    return Boolean(definition && offDuringSync.has(definition.ai))
+    return Boolean(definition && turnedOffSinceApply.has(definition.ai))
   }
 
   async function readSettings() {
@@ -891,9 +912,11 @@ export function createUpdateRadarRuntime(api, options = {}) {
   // 回傳重新打開的來源，由呼叫端決定何時抓取。
   function applyAiSettings(settings) {
     const next = aiSettingsFrom(settings)
-    // 同步期間關掉後又打開的 AI 也算重新打開：那次同步沒抓它（或捨棄了讀到的結果），要立即補抓、只當基準。
-    const reenabled = [...new Set([...state.disabledAi, ...offDuringSync])].filter(id => !next.disabledAi.includes(id))
-    offDuringSync.clear()
+    // 關掉後又打開的 AI 也算重新打開：進行中的同步沒抓它（或捨棄了讀到的結果），要立即補抓、只當基準。
+    const reenabled = [...new Set([...state.disabledAi, ...turnedOffSinceApply])].filter(id => !next.disabledAi.includes(id))
+    const hadTurnedOff = turnedOffSinceApply.size > 0
+    turnedOffSinceApply.clear()
+    if (hadTurnedOff) void saveTurnedOff()
     const sourceIds = SOURCE_DEFINITIONS.filter(definition => reenabled.includes(definition.ai)).map(definition => definition.id)
     const changed = sourceIds.length > 0
       || next.aiSettingsAllOff !== state.aiSettingsAllOff
@@ -912,7 +935,9 @@ export function createUpdateRadarRuntime(api, options = {}) {
   function onSettingsChange(settings) {
     settingsChanges += 1
     pendingSettings = settings
-    if (syncing) for (const id of aiSettingsFrom(settings).disabledAi) offDuringSync.add(id)
+    const before = turnedOffSinceApply.size
+    for (const id of aiSettingsFrom(settings).disabledAi) if (!state.disabledAi.includes(id)) turnedOffSinceApply.add(id)
+    if (turnedOffSinceApply.size !== before) void saveTurnedOff()
     return startDrain()
   }
 
@@ -950,14 +975,10 @@ export function createUpdateRadarRuntime(api, options = {}) {
         }
         const request = queuedRequest
         queuedRequest = null
-        offDuringSync.clear()
-        syncing = true
         try {
           await performRefresh(request)
         } catch (error) {
           try { await api.log.warn('Update Radar refresh failed', errorCode(error)) } catch {}
-        } finally {
-          syncing = false
         }
       }
     } finally {
@@ -981,6 +1002,10 @@ export function createUpdateRadarRuntime(api, options = {}) {
     // 讀取期間已收到變更時，那次變更已排進佇列，以它為準。外掛關閉期間重新打開的 AI 會跟著第一次同步立即抓取。
     if (settings && settingsChanges === changesBeforeRead) {
       pendingSettings = settings
+      await applyPendingSettings()
+    } else if (!settings && settingsChanges === changesBeforeRead && turnedOffSinceApply.size > 0) {
+      // 讀不到設定、存檔裡又有關掉後還沒套用的 AI：以存檔的開關套用一次，已打開的當成重新打開，否則它們會一直被跳過。
+      pendingSettings = Object.fromEntries(AI_GROUPS.map(group => [group.settingKey, !state.aiSettingsAllOff && !state.disabledAi.includes(group.id)]))
       await applyPendingSettings()
     }
     await postState()

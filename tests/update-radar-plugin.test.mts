@@ -874,6 +874,24 @@ test('same-day release order follows the local date shown in the panel, not the 
   assert.deepEqual(versionsOf(losAngelesTwoDays, 'UTC'), ['v2.1.352', 'v2.1.351'])
 })
 
+test('sorting a thousand releases does not create a date formatter per comparison', () => {
+  const definition = SOURCE_DEFINITIONS.find(source => source.id === 'claude-code')!
+  const releases = Array.from({ length: 50 }, (_, index) => release(`v3.0.${index}`, `2026-12-${String(1 + (index % 20)).padStart(2, '0')}T${String(index % 24).padStart(2, '0')}:00:00Z`, Array.from({ length: 20 }, (__, line) => `Fixed item ${index}-${line}.`)))
+  // parseGithubReleases 一次最多收 10 版，所以一版一版解析。
+  const updates = releases.flatMap(item => parseGithubReleases(definition, JSON.stringify([item])))
+  const original = Intl.DateTimeFormat
+  let created = 0
+  Intl.DateTimeFormat = new Proxy(original, { construct(target, args) { created += 1; return Reflect.construct(target, args) }, apply(target, self, args) { created += 1; return Reflect.apply(target, self, args) } })
+  try {
+    sortUpdates(updates, 'Asia/Taipei')
+    sortUpdates(updates, 'America/Los_Angeles')
+  } finally {
+    Intl.DateTimeFormat = original
+  }
+  assert.ok(updates.length >= 1000, `${updates.length} updates`)
+  assert.ok(created <= 2, `created ${created} formatters`)
+})
+
 test('retrying another source keeps the previous version of the oldest Claude Code release left after the message budget', async () => {
   const fixture = createApiFixture()
   const runtime = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
@@ -3325,6 +3343,84 @@ test('turning an AI off and on again within one sync treats it as reopened: it i
     assert.ok(state.updates.some(update => update.sourceId === 'gemini-cli' && update.version === 'v0.3.0'), `${when}: Gemini is fetched right after the sync`)
     assert.ok(state.baselineSourceIds.includes('gemini-cli'), when)
   }
+})
+
+test('turning an AI off and on again while earlier settings are still being saved still treats it as reopened', async () => {
+  const fixture = createApiFixture()
+  const runtime = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+  await runtime.start()
+  fixture.setGeminiCliBody(JSON.stringify([
+    geminiRelease('v0.3.0', '2026-10-28T20:00:00Z', ['feat(cli): add a new command by @a in https://github.com/google-gemini/gemini-cli/pull/10']),
+    ...JSON.parse(geminiCliReleases),
+  ]))
+  // 關掉 OpenAI 的設定正在寫入存檔時，關掉又打開 Gemini；兩次切換不能被合併成「沒變」。
+  const set = fixture.api.storage.set
+  let toggled = false
+  fixture.api.storage.set = async (key, value) => {
+    if (!toggled && key === 'radar-state') {
+      toggled = true
+      void fixture.changeSettings({ showGemini: false })
+      for (let index = 0; index < 3; index += 1) await new Promise(resolve => setImmediate(resolve))
+      void fixture.changeSettings({ showGemini: true })
+    }
+    return set(key, value)
+  }
+  await fixture.changeSettings({ showOpenAi: false })
+  for (let index = 0; index < 60; index += 1) await new Promise(resolve => setImmediate(resolve))
+  assert.equal(toggled, true)
+  const state = runtime.getState() as { disabledAi: string[], updates: Array<{ sourceId: string, version?: string }> }
+  assert.deepEqual([...state.disabledAi], ['openai'])
+  assert.ok(state.updates.some(update => update.sourceId === 'gemini-cli' && update.version === 'v0.3.0'), 'Gemini is fetched right away')
+  await runtime.refresh({ force: true })
+  assert.deepEqual(fixture.notifications.map(item => item.title), [])
+})
+
+test('an AI turned off and on during a sync that never finished is still treated as reopened after a restart', async () => {
+  const fixture = createApiFixture()
+  const first = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+  await first.start()
+  // 外掛在同步途中被停用：之後的抓取永遠不會完成，也不會再寫入存檔。
+  const hanging = { ...fixture.api, net: { fetch: () => new Promise<never>(() => {}) } }
+  const stopped = createUpdateRadarRuntime(hanging as typeof fixture.api, { now: fixture.now })
+  await stopped.start().catch(() => {})
+  void stopped.refresh({ force: true })
+  await new Promise(resolve => setImmediate(resolve))
+  void fixture.changeSettings({ showGemini: false })
+  for (let index = 0; index < 3; index += 1) await new Promise(resolve => setImmediate(resolve))
+  await fixture.changeSettings({ showGemini: true })
+
+  fixture.setGeminiCliBody(JSON.stringify([
+    geminiRelease('v0.3.0', '2026-10-28T20:00:00Z', ['feat(cli): add a new command by @a in https://github.com/google-gemini/gemini-cli/pull/10']),
+    ...JSON.parse(geminiCliReleases),
+  ]))
+  const restarted = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+  await restarted.start()
+  await restarted.refresh({ force: true })
+  assert.deepEqual(fixture.notifications.map(item => item.title), [])
+  const state = restarted.getState() as { updates: Array<{ sourceId: string, version?: string }> }
+  assert.ok(state.updates.some(update => update.sourceId === 'gemini-cli' && update.version === 'v0.3.0'))
+  assert.deepEqual(fixture.storage.get('radar-turned-off'), [], 'the record is cleared once applied')
+})
+
+test('a stored turned-off record is applied from the saved switches when settings cannot be read at startup', async () => {
+  const fixture = createApiFixture()
+  const first = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+  await first.start()
+  // 上一次執行在 Gemini 關掉又打開後、套用之前就停了；這次啟動讀不到設定。
+  fixture.storage.set('radar-turned-off', ['google'])
+  fixture.setGeminiCliBody(JSON.stringify([
+    geminiRelease('v0.3.0', '2026-10-28T20:00:00Z', ['feat(cli): add a new command by @a in https://github.com/google-gemini/gemini-cli/pull/10']),
+    ...JSON.parse(geminiCliReleases),
+  ]))
+  fixture.api.settings.get = async () => { throw new Error('disabled') }
+  const restarted = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+  await restarted.start()
+  await restarted.refresh({ force: true })
+  const state = restarted.getState() as { disabledAi: string[], updates: Array<{ sourceId: string, version?: string }> }
+  assert.deepEqual([...state.disabledAi], [])
+  assert.ok(state.updates.some(update => update.sourceId === 'gemini-cli' && update.version === 'v0.3.0'), 'Gemini is not skipped')
+  assert.deepEqual(fixture.notifications.map(item => item.title), [])
+  assert.deepEqual(fixture.storage.get('radar-turned-off'), [])
 })
 
 test('notifications sent one by one skip an AI that is turned off while an earlier one is being sent', async () => {
