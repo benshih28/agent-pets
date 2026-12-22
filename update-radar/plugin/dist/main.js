@@ -1,4 +1,5 @@
 import {
+  PARSER_VERSION,
   AI_GROUPS,
   SOURCE_DEFINITIONS,
   MAX_RETIREMENTS,
@@ -228,15 +229,17 @@ function emptySource(definition) {
   }
 }
 
-function normalizeSource(value, definition, itemCount) {
+// parserChanged：存檔是用別版解析規則存的。不沿用 validators（否則上游沒變時回 304，一直留著舊規則的結果），
+// 也不等下次讀取時間，啟動時就重新讀。
+function normalizeSource(value, definition, itemCount, parserChanged) {
   const status = ['idle', 'loading', 'ok', 'stale', 'error'].includes(value?.status) ? value.status : 'idle'
-  const validators = normalizeValidators(value?.validators)
+  const validators = parserChanged ? null : normalizeValidators(value?.validators)
   return {
     ...emptySource(definition),
     status: status === 'loading' ? 'stale' : status,
     itemCount,
     failures: Number.isSafeInteger(value?.failures) ? Math.max(0, Math.min(20, value.failures)) : 0,
-    nextAttemptAt: isIsoDateTime(value?.nextAttemptAt) ? value.nextAttemptAt : null,
+    nextAttemptAt: !parserChanged && isIsoDateTime(value?.nextAttemptAt) ? value.nextAttemptAt : null,
     ...(isIsoDateTime(value?.fetchedAt) ? { fetchedAt: value.fetchedAt } : {}),
     ...(typeof value?.error === 'string' && /^[a-z0-9_]{3,64}$/.test(value.error) ? { error: value.error } : {}),
     ...(validators ? { validators } : {}),
@@ -279,6 +282,7 @@ function isSourceEnabled(state, definition) {
 function emptyState() {
   return {
     schemaVersion: STATE_SCHEMA_VERSION,
+    parserVersion: PARSER_VERSION,
     disabledAi: [],
     aiSettingsAllOff: false,
     sources: SOURCE_DEFINITIONS.map(emptySource),
@@ -304,7 +308,7 @@ function normalizeStoredState(value, now) {
   const rawSources = value.schemaVersion === 1 ? [value.source] : value.sources
   const sources = SOURCE_DEFINITIONS.map((definition) => {
     const stored = Array.isArray(rawSources) ? rawSources.find(source => source?.id === definition.id) : null
-    return normalizeSource(stored, definition, updates.filter(update => update.sourceId === definition.id).length)
+    return normalizeSource(stored, definition, updates.filter(update => update.sourceId === definition.id).length, value.parserVersion !== PARSER_VERSION)
   })
   const storedKnownIds = Array.isArray(value.knownIds)
     ? value.knownIds.filter(id => typeof id === 'string' && id.length <= 80
@@ -319,6 +323,7 @@ function normalizeStoredState(value, now) {
         : [])
   return {
     schemaVersion: STATE_SCHEMA_VERSION,
+    parserVersion: PARSER_VERSION,
     disabledAi: normalizeDisabledAi(value.disabledAi),
     aiSettingsAllOff: value.aiSettingsAllOff === true,
     sources,
@@ -808,10 +813,12 @@ export function createUpdateRadarRuntime(api, options = {}) {
 
     const completedAt = isoNow(now)
     const merged = [...new Map(sortUpdates(updates).map(update => [update.id, update])).values()]
-    const compared = withVersionComparisons(merged).slice(0, MAX_UPDATES)
+    // 各來源已限制在自己的 maxItems 內，總數不會超過 MAX_UPDATES，不必再截。
+    const compared = withVersionComparisons(merged)
     const previousUpdates = state.updates
     state = fitStateToMessageBudget({
       schemaVersion: STATE_SCHEMA_VERSION,
+    parserVersion: PARSER_VERSION,
       disabledAi: state.disabledAi,
       aiSettingsAllOff: state.aiSettingsAllOff,
       sources: nextSources.map(source => ({

@@ -16,6 +16,11 @@ export const AI_GROUPS = Object.freeze([
   Object.freeze({ id: 'google', label: 'Gemini', settingKey: 'showGemini' }),
 ])
 
+// 解析規則的版本：改了任何來源的解析方式（標題、拆條、類型判斷等）就加一。存檔的版本不同時不沿用 ETag／Last-Modified，
+// 否則上游沒變時回 304，會一直沿用舊規則解析出的結果（例如 0.4.4 只收 1 版 Claude Code）。
+// 2：0.5.0（Claude Code 收最近 10 版、OpenAI #### 日期標題、Gemini 來源）。
+export const PARSER_VERSION = 2
+
 export const SOURCE_DEFINITIONS = Object.freeze([
   {
     id: 'openai-api', label: 'OpenAI API', provider: 'openai', ai: 'openai', product: 'api', kind: 'dated-markdown',
@@ -253,10 +258,7 @@ function normalizeUpdate(definition, rawEntry) {
   const title = rawEntry.headingTitle || boldLead || firstSentence(body)
   const version = rawEntry.version ?? null
   const canonicalBody = stripMarkdown(rawEntry.body)
-  // 識別碼沿用跨行修正前的標題（粗體跨行時是第一句），已讀過的項目才不會被當成新項目再通知。
-  const singleLineBoldLead = boldLeadMatch && !boldLeadMatch.includes('\n') ? boldLeadMatch : null
-  const identityTitle = rawEntry.headingTitle || singleLineBoldLead || firstSentence(body)
-  const identity = [definition.id, rawEntry.publishedAt ?? '', version ?? '', identityTitle, stableHash(canonicalBody)].join('\n')
+  const identity = [definition.id, rawEntry.publishedAt ?? '', version ?? '', title, stableHash(canonicalBody)].join('\n')
   return {
     id: `${definition.provider}-${stableHash(identity)}`,
     sourceId: definition.id,
@@ -631,7 +633,7 @@ export function parseSource(definition, body) {
 // storage 與面板訊息用的精簡格式：每則更新的物件鍵與重複值（來源、分類、版本、網址等）佔了一半以上的位元組，
 // 所以改成「值表＋固定欄位的列」。只在寫入 storage、送訊息時轉換，worker 與面板內部仍用原本的更新物件。
 // 列：[...PACKED_VALUE_FIELDS 在值表的索引（-1 表示沒有這個欄位）, id, title, 摘要模式, 摘要, subjects, position, 其他欄位?]
-// 摘要模式 0：摘要原文；1：摘要 = title + 這段；2：title 與摘要不是字串，放在其他欄位。subjects 沒有時為 0，position 沒有時為 -1。
+// 摘要模式 0：摘要原文；1：摘要 = title + 這段。subjects 沒有時為 0，position 沒有時為 -1。
 export const PACKED_UPDATES_VERSION = 1
 export const PACKED_VALUE_FIELDS = Object.freeze([
   'sourceId', 'provider', 'product', 'category', 'changeType', 'publishedAt', 'publishedAtTime',
@@ -652,19 +654,19 @@ export function packUpdates(updates) {
     }
     return index
   }
-  const rows = updates.map((update) => {
+  // 解析結果與 isStoredUpdate 都保證標題與摘要是字串；不是的話不收。
+  const rows = updates.filter(update => typeof update.title === 'string' && typeof update.summary === 'string').map((update) => {
     const row = PACKED_VALUE_FIELDS.map(field => (Object.hasOwn(update, field) && update[field] !== undefined ? intern(update[field]) : -1))
-    const textual = typeof update.title === 'string' && typeof update.summary === 'string'
-    const tail = textual && update.title.length > 0 && update.summary.startsWith(update.title)
+    const tail = update.title.length > 0 && update.summary.startsWith(update.title)
     const extra = {}
     for (const [key, value] of Object.entries(update)) {
-      if (value !== undefined && (!PACKED_ROW_FIELDS.has(key) || (!textual && (key === 'title' || key === 'summary')))) extra[key] = value
+      if (value !== undefined && !PACKED_ROW_FIELDS.has(key)) extra[key] = value
     }
     row.push(
       update.id,
-      textual ? update.title : 0,
-      textual ? (tail ? 1 : 0) : 2,
-      textual ? (tail ? update.summary.slice(update.title.length) : update.summary) : 0,
+      update.title,
+      tail ? 1 : 0,
+      tail ? update.summary.slice(update.title.length) : update.summary,
       Array.isArray(update.subjects) ? update.subjects : 0,
       Number.isSafeInteger(update.position) ? update.position : -1,
     )
@@ -693,11 +695,9 @@ export function unpackUpdates(packed) {
     const [id, title, summaryMode, summary, subjects, position, extra] = row.slice(fieldCount)
     if (!valid || typeof id !== 'string') continue
     update.id = id
-    if (summaryMode === 0 || summaryMode === 1) {
-      if (typeof title !== 'string' || typeof summary !== 'string') continue
-      update.title = title
-      update.summary = summaryMode === 1 ? `${title}${summary}` : summary
-    } else if (summaryMode !== 2) continue
+    if ((summaryMode !== 0 && summaryMode !== 1) || typeof title !== 'string' || typeof summary !== 'string') continue
+    update.title = title
+    update.summary = summaryMode === 1 ? `${title}${summary}` : summary
     if (subjects !== 0) update.subjects = subjects
     if (position !== -1) update.position = position
     if (extra !== undefined) {

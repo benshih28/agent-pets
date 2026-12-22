@@ -1,4 +1,8 @@
-import { unpackUpdates } from '../dist/core.js'
+import { SOURCE_DEFINITIONS, unpackUpdates } from '../dist/core.js'
+
+const SOURCE_BY_ID = new Map(SOURCE_DEFINITIONS.map(source => [source.id, source]))
+// 「查看原文」可開的 GitHub 頁面：各 GitHub releases 來源的 releases 頁。
+const GITHUB_RELEASE_PATHS = Object.freeze(SOURCE_DEFINITIONS.filter(source => source.repo).map(source => `/${source.repo}/releases`))
 
 const api = window.agentPetsPlugin
 const overviewDesktopQuery = window.matchMedia('(min-width: 900px)')
@@ -632,7 +636,7 @@ function safeSourceUrl(value) {
     if (url.hostname === 'platform.claude.com') return url.pathname.startsWith('/docs/en/') ? url.toString() : null
     if (url.hostname === 'aistudio.google.com') return url.pathname.startsWith('/docs/') ? url.toString() : null
     if (url.hostname === 'github.com') {
-      return ['/anthropics/claude-code/releases', '/google-gemini/gemini-cli/releases'].some(prefix => url.pathname.startsWith(prefix)) ? url.toString() : null
+      return GITHUB_RELEASE_PATHS.some(prefix => url.pathname === prefix || url.pathname.startsWith(`${prefix}/`)) ? url.toString() : null
     }
     const username = xProfileUsername()
     if (url.origin === 'https://x.com') return username && new RegExp(`^/${username}/status/\\d{1,19}$`).test(url.pathname) && !url.port && !url.search ? url.toString() : null
@@ -884,14 +888,18 @@ function renderOfficialUpdate(update, unitKey, now = Date.now()) {
 
 // --- 合併卡片：版本（Claude Code、Gemini CLI）、日期（Claude Platform、Gemini API） ----------
 // 一個版本常有上百條變更、同一天常公布好幾項；面板依版本／日期合併成一張卡，
-// 儲存仍保留逐條資料，篩選與搜尋照常作用在每一條。Claude 的卡片沿用原本不帶來源的鍵。
+// 儲存仍保留逐條資料，篩選與搜尋照常作用在每一條。規則與 notificationEntries 相同：
+// GitHub releases 來源以版本合併，splitBullets 來源以日期合併。Claude 的卡片沿用原本不帶來源的鍵。
 const CHANGE_SECTION_ORDER = Object.freeze(['added', 'improved', 'fixed', 'deprecated', 'removed'])
+const UNPREFIXED_GROUP_SOURCES = new Set(['claude-code', 'anthropic-platform'])
 
 function groupKey(update) {
   const sourceId = update?.sourceId
-  const prefix = sourceId === 'claude-code' || sourceId === 'anthropic-platform' ? '' : `${sourceId}:`
-  if ((sourceId === 'claude-code' || sourceId === 'gemini-cli') && update.version) return `release:${prefix}${update.version}`
-  if ((sourceId === 'anthropic-platform' || sourceId === 'gemini-api') && update.publishedAt) return `day:${prefix}${update.publishedAt}`
+  const definition = SOURCE_BY_ID.get(sourceId)
+  if (!definition) return null
+  const prefix = UNPREFIXED_GROUP_SOURCES.has(sourceId) ? '' : `${sourceId}:`
+  if (definition.kind === 'github-releases' && update.version) return `release:${prefix}${update.version}`
+  if (definition.splitBullets && update.publishedAt) return `day:${prefix}${update.publishedAt}`
   return null
 }
 

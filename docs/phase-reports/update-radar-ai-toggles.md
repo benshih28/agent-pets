@@ -32,6 +32,12 @@
    - 沒有警示時（最常見的情況），總覽一樣多一道間距（0.4.4 就有）。
    - 外掛關閉期間重新打開的 AI，啟動時只做到期同步、沒有立即抓取（0.4.4 就有）。
    - 佇列在最後一次檢查與清空之間有一小段空檔，這時的要求會被漏掉。
+10. 插件商店 PR #39 的第二次審查（`b608470`），逐項核對都成立：
+   - 從 0.4.4 升級後 Claude Code 仍只有 1 版：存檔的 ETag 沿用到新版，上游沒變時回 304，一直用舊規則解析出的結果（以實際 releases 模擬重現）。
+   - `normalizeUpdate` 為了保留舊識別碼另用 `identityTitle`／`singleLineBoldLead`，但 Gemini API 是 0.5.0 才加的來源，沒有已發布的舊識別碼要保留。
+   - 面板的 `groupKey` 與 GitHub 連結白名單寫死來源 id 與 repo，可改由 `SOURCE_DEFINITIONS` 推出。
+   - `packUpdates` 的摘要模式 2 與 `performRefresh` 的 `.slice(0, MAX_UPDATES)` 實際不會用到。
+   - 審查者另提同步佇列可改成單一 promise 串接（未驗證）；保留現有佇列，理由見修正。
 
 ## 修正
 
@@ -67,8 +73,14 @@
   - `ui/panel.js`：改為 `import { unpackUpdates } from '../dist/core.js'`，刪掉自己的一份與 `PACKED_*` 常數；AI 隱藏的註解移到 `visibleRadarState` 上方。
 - 0.4.4 起的全範圍審查修正（第 8 項）
   - `dist/main.js`：`refresh()` 把要求（全部強制、指定來源強制、到期）合併進 `queuedRequest`，`drainRefreshes` 逐次執行到清空，同步失敗只記錄、不中斷；第 7 項的 `pendingSourceIds` 併入這個佇列。設定變更排進 `pendingSettings`，由 `drainRefreshes` 在兩次同步之間套用（第 9 項；第 8 項原本等佇列清空）；`drainPromise` 在最後一次檢查佇列的同一步清空。`start()` 先訂閱再讀設定，讀取期間有變更就不套用舊值，讀不到設定時沿用存檔，有變動就存檔，重新打開的 AI 跟著第一次同步立即抓取。新增 `knownIdsAfterFit`：已被版本判斷涵蓋的 Claude Code 舊版本不記，其他來源被捨棄的項目排在前面。
-  - `dist/core.js`：粗體標題允許跨行並收成一個空白，識別碼仍用跨行修正前的標題（實際 24 筆 Gemini API 的識別碼不變）；`inferBoldTitleChangeType` 把 discontinued 歸為停用；`pullRequestEntries` 先依標題切成章節、各自拆條列，拿掉「**Full Changelog**」行；沒有 What's Changed 時收各章節的條列（不含 New Contributors）。否定說法只認 no longer available／supported／accessible 與「is／are／was／were／has been／have been (now) unavailable／turned off」，並排在修正判斷之後（第 9 項）。
+  - `dist/core.js`：粗體標題允許跨行並收成一個空白，識別碼仍用跨行修正前的標題（實際 24 筆 Gemini API 的識別碼不變；第 10 項改為直接用標題）；`inferBoldTitleChangeType` 把 discontinued 歸為停用；`pullRequestEntries` 先依標題切成章節、各自拆條列，拿掉「**Full Changelog**」行；沒有 What's Changed 時收各章節的條列（不含 New Contributors）。否定說法只認 no longer available／supported／accessible 與「is／are／was／were／has been／have been (now) unavailable／turned off」，並排在修正判斷之後（第 9 項）。
   - `ui/panel.css`：總覽的列間距改由各項的下邊距提供（`gap: 0 12px`，電腦版 `row-gap: 0`），隱藏的警示列、Codex 列與 X 今日列都不留空間距（第 9 項；第 8 項原本用 `:has()` 切換格線區域，沒涵蓋警示列）。
+- PR #39 第二次審查修正（第 10 項）
+  - `dist/core.js` 新增 `PARSER_VERSION`（目前 2）；`dist/main.js` 存檔與狀態帶 `parserVersion`，讀到不同或沒有這個欄位的存檔時，每個來源的 `validators` 與 `nextAttemptAt` 清空，啟動後立即完整讀取一次（第一次讀到的內容照常比對已知識別碼與已知最新版，不補發通知）。之後改了任何來源的解析方式就要加一。
+  - `dist/core.js`：識別碼直接用標題，移除 `identityTitle`／`singleLineBoldLead`；實際資料中跨行粗體標題的那 1 則 Gemini API 識別碼會變（0.5.0 尚未發布，沒有使用者存過舊的）。`packUpdates` 移除摘要模式 2，標題或摘要不是字串的項目不打包；`unpackUpdates` 只接受模式 0、1。
+  - `dist/main.js`：`performRefresh` 拿掉 `.slice(0, MAX_UPDATES)`（各來源已依 `maxItems` 截斷，總數不會超過）；`normalizeStoredState` 讀存檔時仍截斷。
+  - `ui/panel.js`：從 `../dist/core.js` 匯入 `SOURCE_DEFINITIONS`。`groupKey` 依來源的 `kind`（`github-releases` 依版本、`splitBullets` 依日期）分組，只有 `claude-code`、`anthropic-platform` 不加來源前綴（鍵與 0.4.4 相同）；GitHub 連結白名單由有 `repo` 的來源推出，只接受 `/<repo>/releases` 本身或其下路徑。
+  - 同步佇列保留：它要合併同步中重複的要求（全部強制、指定來源、到期）並在兩次同步之間套用設定，單一 promise 串接會讓每個要求各跑一次同步，或要另外記錄合併後的要求，結果跟現在的佇列差不多；現有行為都有測試。
 - `plugin.json`：0.5.0（原訂 0.4.5；第 6 項改了存檔格式並需要遷移，依 `UI_DESIGN_SPEC.md` §7 的規則屬於 minor，使用者決定用 0.5.0）。
 - `UI_DESIGN_SPEC.md`：新增 2.3.5、2.3.6。
 
@@ -76,12 +88,12 @@
 
 | Gate | 結果 |
 |---|---|
-| `tests/update-radar-plugin.test.mts` | 127／127 通過（第 9 項新增 2 個：同步中關掉 AI 後排隊的同步不再抓它；外掛關閉期間重新打開、尚未到期的 AI 啟動時立即抓取。另擴充：手寫說明含多章節、New Contributors 與 Full Changelog；What's Changed 後直接接 Full Changelog；can now be turned off、Fixed unavailable errors 不判為移除；總覽間距改檢查下邊距。換回第 8 項的 `dist/main.js` 2 個失敗、`core.js` 2 個失敗、`panel.css` 1 個失敗。佇列交接的空檔沒有測試，依程式結構確認）。以下為第 8 項時的 125／125（新增 9 個：同步中的手動重新整理會接著抓全部來源；同步失敗不擋設定變更；啟動讀不到設定時沿用存檔、沒有存檔全部顯示；啟動讀取期間的變更優先；沒有來源到期時設定仍存檔；`knownIdsAfterFit`；跨行粗體標題完整且識別碼不變；no longer available 判為移除；沒有 What's Changed 的版本保留條列；總覽格線規則另加在既有測試。換回第 7 項的 `dist/main.js` 6 個失敗、換回 `core.js` 3 個失敗、換回 `panel.css` 1 個失敗。同步測試改為等待條件成立）。以下為第 7 項時的 116／116（審查修正新增：重新打開後回 304 仍會通知下一個新版（Claude Code 與 Codex 重設都回到基準）；同步進行中連續重開兩個 AI 都會抓取；Claude Code 10 版各 100 條時其他來源筆數不變；面板改匯入 `dist/core.js` 的 `unpackUpdates` 且不再自訂；狀態不含 `aiGroups`。換回舊的 `dist/main.js` 時，304、同步中重開、Claude Code 擠掉其他來源與 `aiGroups` 四項失敗；換回舊的 `ui/panel.js` 時，面板匯入一項失敗）。以下為第 5、6 項時的 113／113（新增：分頁列不寫死欄數；精簡格式來回轉換一致、壞列略過、`__proto__` 不污染；面板還原與 worker 一致、舊格式原樣使用；存檔為精簡格式且重新載入後 updates 與 knownIds 相同；預算先整版捨棄 Claude Code 舊版本、保留其他來源的舊項目）。以下為第 1～4 項時的 109／109：AI 設定 4 項：`plugin.json` 每組一個預設開啟的布林設定且鍵與 `AI_GROUPS` 一致、`aiSettingsFrom` 的全關與讀不到；設定關掉的 AI 不抓取（含重新整理與單一來源重試）、全部關掉時全部顯示並存入 storage；在設定重新打開時立即抓取且不通知（含 Codex 重設）；啟動時設定優先於 storage 舊值。Gemini 新增 4 項：Gemini API 粗體標題、類型判斷、筆數與摘要上限、排除頁首；Gemini CLI 只收正式版、清理 PR 清單、cherry-pick 與只剩維護項目時的處理；Gemini 版本與同日通知與 Claude 分開；面板卡片鍵與連結白名單。其餘：`####` 日期標題與 What's new 排除且 id 與舊格式相同；每個來源都有 AI 組；面板過濾、Codex 頁籤處理、設定提示與全關說明，且面板沒有自畫開關 |
+| `tests/update-radar-plugin.test.mts` | 128／128 通過（第 10 項新增 1 個：存檔沒有 `parserVersion` 時不送 `if-none-match`、立即完整讀取，Claude Code 由 2 版變 3 版、不發通知並寫入 `parserVersion`；換回第 9 項的 `dist/main.js` 時失敗。改了 2 個既有預期：跨行粗體標題的測試原本斷言識別碼與舊算法相同，改為斷言不同（審查第 2 點）；訊息上限測試的假資料原本沒有標題，補上 `title`（精簡格式不再收沒有標題的項目）。另把 `groupKey`、`safeSourceUrl` 的測試改為連同 `SOURCE_DEFINITIONS` 與推出的常數一起載入，面板匯入檢查改為 `{ SOURCE_DEFINITIONS, unpackUpdates }`，並加一則 `/anthropics/claude-code/releases-other` 不放行）。以下為第 9 項時的 127／127（第 9 項新增 2 個：同步中關掉 AI 後排隊的同步不再抓它；外掛關閉期間重新打開、尚未到期的 AI 啟動時立即抓取。另擴充：手寫說明含多章節、New Contributors 與 Full Changelog；What's Changed 後直接接 Full Changelog；can now be turned off、Fixed unavailable errors 不判為移除；總覽間距改檢查下邊距。換回第 8 項的 `dist/main.js` 2 個失敗、`core.js` 2 個失敗、`panel.css` 1 個失敗。佇列交接的空檔沒有測試，依程式結構確認）。以下為第 8 項時的 125／125（新增 9 個：同步中的手動重新整理會接著抓全部來源；同步失敗不擋設定變更；啟動讀不到設定時沿用存檔、沒有存檔全部顯示；啟動讀取期間的變更優先；沒有來源到期時設定仍存檔；`knownIdsAfterFit`；跨行粗體標題完整且識別碼不變；no longer available 判為移除；沒有 What's Changed 的版本保留條列；總覽格線規則另加在既有測試。換回第 7 項的 `dist/main.js` 6 個失敗、換回 `core.js` 3 個失敗、換回 `panel.css` 1 個失敗。同步測試改為等待條件成立）。以下為第 7 項時的 116／116（審查修正新增：重新打開後回 304 仍會通知下一個新版（Claude Code 與 Codex 重設都回到基準）；同步進行中連續重開兩個 AI 都會抓取；Claude Code 10 版各 100 條時其他來源筆數不變；面板改匯入 `dist/core.js` 的 `unpackUpdates` 且不再自訂；狀態不含 `aiGroups`。換回舊的 `dist/main.js` 時，304、同步中重開、Claude Code 擠掉其他來源與 `aiGroups` 四項失敗；換回舊的 `ui/panel.js` 時，面板匯入一項失敗）。以下為第 5、6 項時的 113／113（新增：分頁列不寫死欄數；精簡格式來回轉換一致、壞列略過、`__proto__` 不污染；面板還原與 worker 一致、舊格式原樣使用；存檔為精簡格式且重新載入後 updates 與 knownIds 相同；預算先整版捨棄 Claude Code 舊版本、保留其他來源的舊項目）。以下為第 1～4 項時的 109／109：AI 設定 4 項：`plugin.json` 每組一個預設開啟的布林設定且鍵與 `AI_GROUPS` 一致、`aiSettingsFrom` 的全關與讀不到；設定關掉的 AI 不抓取（含重新整理與單一來源重試）、全部關掉時全部顯示並存入 storage；在設定重新打開時立即抓取且不通知（含 Codex 重設）；啟動時設定優先於 storage 舊值。Gemini 新增 4 項：Gemini API 粗體標題、類型判斷、筆數與摘要上限、排除頁首；Gemini CLI 只收正式版、清理 PR 清單、cherry-pick 與只剩維護項目時的處理；Gemini 版本與同日通知與 Claude 分開；面板卡片鍵與連結白名單。其餘：`####` 日期標題與 What's new 排除且 id 與舊格式相同；每個來源都有 AI 組；面板過濾、Codex 頁籤處理、設定提示與全關說明，且面板沒有自畫開關 |
 | `update-radar` 測試 | 36／36 通過 |
-| 根目錄單元測試 | 第 9 項後 2146 個、通過 2143、略過 2（第 8 項後 2144 個，第 6 項後 2132 個，第 1～4 項時 2128 個），失敗 1 個為既有的 `quota-parsing.test.mts` Codex `auth.json` 刷新，與本次無關 |
-| `vue-tsc --noEmit` | 通過（第 9 項後重跑） |
-| `tsc -p tsconfig.tests.json` | 24 個錯誤，與改動前相同（第 9 項後重跑） |
-| eslint | 307 個（改動前 306），多出 1 個是 `panel.js` 新程式用到 `document` 的 `no-undef`，與既有錯誤同一原因（`update-radar/` 未宣告 browser globals）；第 5～8 項沒有增加（第 9 項後重跑為 307） |
+| 根目錄單元測試 | 第 10 項後 2147 個、通過 2144、略過 2；第 9 項後 2146 個、通過 2143、略過 2（第 8 項後 2144 個，第 6 項後 2132 個，第 1～4 項時 2128 個），失敗 1 個為既有的 `quota-parsing.test.mts` Codex `auth.json` 刷新，與本次無關 |
+| `vue-tsc --noEmit` | 通過（第 10 項後重跑） |
+| `tsc -p tsconfig.tests.json` | 24 個錯誤，與改動前相同（第 10 項後重跑） |
+| eslint | 307 個（改動前 306），多出 1 個是 `panel.js` 新程式用到 `document` 的 `no-undef`，與既有錯誤同一原因（`update-radar/` 未宣告 browser globals）；第 5～8 項沒有增加（第 9、10 項後重跑為 307） |
 | `git diff --check` | 通過 |
 | 實際頁面 | 以實際下載的 `changelog.md` 解析出 48 則，與使用者 storage 中 48 則的 id 比對，只有 12/21 GPT-6.2 Cyber 一則是新的，舊項目不會重發通知 |
 | 畫面 | headless Chromium 載入面板與使用者實際的 `radar-state`：423 寬全開、關 Claude、關 OpenAI · Codex（淺色與深色）、278 寬，隱藏行為正確、無溢出；加入實際抓到的 Gemini 資料後，Gemini API 日期卡與 Gemini CLI 版本卡（含上一版）顯示正常；改為插件設定後，來源狀態的設定提示與全關說明列顯示正常 |
@@ -90,7 +102,8 @@
 | Claude Code 版本數 | 以實際下載的最近 10 版 releases（899 條）加上使用者 storage 的其他來源模擬：保留 6 版（v2.1.349～v2.1.354，498 條），其他來源筆數不變；存檔 223 KB、面板訊息 211 KB（原格式需 459 KB）。headless Chromium 以這份精簡格式狀態載入面板，更新動態依序顯示 v2.1.354（160 項）、v2.1.353（137 項）、v2.1.352 版本卡與上一版標示 |
 | 面板匯入 | 依插件目錄結構（`ui/`、`dist/`）以 http 提供給 headless Chrome，面板從 `../dist/core.js` 匯入後以精簡格式狀態載入，更新動態顯示 v2.1.354、v2.1.353、v2.1.352 版本卡 |
 | 總覽間距 | headless Chrome 以 `?off=openai` 載入：舊樣式手機版摘要與重要更新之間、電腦版摘要與來源狀態之間多一道間距（電腦版 36px），改為下邊距後都是 12px；全開時版面與改動前相同。沒有警示的情況未截圖，與 Codex 列同一機制 |
-| Gemini 識別碼 | 以實際 `changelog.md` 比對修改前後的 `parseSource`：24 筆識別碼完全相同；實際 Gemini CLI releases 解析結果前後完全相同；只有「Upcoming Gemini 4 prompt caching…」的標題由整段第一句變成完整粗體標題 |
+| 0.4.4 升級 | 以實際 Claude Code 最近 10 版 releases（899 條）模擬：用 `80a1df4` 的程式同步並存下 ETag，再以新版啟動，上游收到 `if-none-match` 就回 304。第 9 項的程式啟動後送出 304 請求，仍只有 1 版（v2.1.354，150 條）；第 10 項的程式第一次完整讀取，得到 10 版 899 條，之後的強制同步才送 `if-none-match`；兩者都沒有發通知 |
+| Gemini 識別碼 | 以實際 `changelog.md` 比對修改前後的 `parseSource`：24 筆識別碼完全相同；實際 Gemini CLI releases 解析結果前後完全相同；只有「Upcoming Gemini 4 prompt caching…」的標題由整段第一句變成完整粗體標題（第 10 項後這則的識別碼跟著標題改變，其餘 23 筆不變） |
 | 分頁列 | headless Chromium：關掉 OpenAI · Codex 時兩個分頁平分整列，全開時三等分 |
 | 訊息大小 | 使用者目前狀態 226 KB（上限預算 230 KB）。加入 Gemini 後模擬 `fitStateToMessageBudget`：捨棄 17 筆最舊的停用公告（OpenAI 13、Claude 4），生效日都已過去；仍在未來生效的項目沒有被捨棄 |
 

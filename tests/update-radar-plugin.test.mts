@@ -13,6 +13,7 @@ import {
   MAX_RETIREMENTS,
   PACKED_UPDATES_VERSION,
   PACKED_VALUE_FIELDS,
+  PARSER_VERSION,
   SOURCE_DEFINITIONS,
   extractRetirements,
   packUpdates,
@@ -45,7 +46,14 @@ function panelFunctionSource(name: string) {
   if (source.slice(start - 6, start) === 'async ') start -= 6
   const end = source.indexOf('\n}\n', start)
   assert.notEqual(end, -1, `unterminated panel function ${name}`)
-  return source.slice(start, end + 2)
+  const body = source.slice(start, end + 2)
+  // groupKey、safeSourceUrl 依來源定義判斷；面板從 dist/core.js 匯入，這裡帶進同一份定義與面板上推算的常數。
+  const derived = { groupKey: 'UNPREFIXED_GROUP_SOURCES', safeSourceUrl: 'GITHUB_RELEASE_PATHS' }[name]
+  if (!derived) return body
+  const line = source.match(new RegExp(`^const ${derived} = .*$`, 'm'))?.[0]
+  assert.ok(line, `missing ${derived}`)
+  const definitions = `const SOURCE_DEFINITIONS = ${JSON.stringify(SOURCE_DEFINITIONS)}\nconst SOURCE_BY_ID = new Map(SOURCE_DEFINITIONS.map(source => [source.id, source]))`
+  return `${definitions}\n${line}\n${body}`
 }
 
 function codexResetPayload(options: {
@@ -901,7 +909,8 @@ test('a new Claude Code version sends one notification with per-type counts', as
 })
 
 test('state that would exceed the panel message limit drops the oldest updates first', () => {
-  const update = (index: number) => ({ id: `u${index}`, sourceId: 'openai-api', summary: 'x'.repeat(2000) })
+  // 解析結果的標題一定是字串，精簡格式不收沒有標題的項目。
+  const update = (index: number) => ({ id: `u${index}`, sourceId: 'openai-api', title: `t${index}`, summary: 'x'.repeat(2000) })
   const state = {
     sources: [{ id: 'openai-api', itemCount: 200 }, { id: 'codex-resets', itemCount: 1 }],
     updates: Array.from({ length: 200 }, (_, index) => update(index)),
@@ -3101,6 +3110,49 @@ test('an AI turned back on while the plugin was off is fetched at startup even w
   assert.equal(fixture.notifications.length, 0)
 })
 
+test('stored state from older parse rules does not reuse validators, so an upgrade reparses even when upstream is unchanged', async () => {
+  const fixture = createApiFixture()
+  const claudeCodeUrl = SOURCE_DEFINITIONS.find(source => source.id === 'claude-code')!.url
+  fixture.setResponseHeaders(claudeCodeUrl, { etag: '"releases-1"' })
+  const first = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+  await first.start()
+  const stored = fixture.storage.get('radar-state') as { parserVersion?: number, sources: Array<{ id: string, validators?: unknown }> }
+  assert.equal(stored.parserVersion, PARSER_VERSION)
+  assert.ok(stored.sources.find(source => source.id === 'claude-code')?.validators, 'the first sync stored an ETag')
+
+  // 上游內容沒變：帶 ETag 就回 304；不帶時回同一份內容，新規則多讀出一個較舊的版本。
+  const fetch = fixture.api.net.fetch
+  fixture.api.net.fetch = async (url: string, options: { headers?: Record<string, string> } = {}) => {
+    if (url !== claudeCodeUrl) return fetch(url, options)
+    fixture.fetchCalls.push({ url, headers: structuredClone(options.headers ?? {}) })
+    if (options.headers?.['if-none-match']) return { status: 304, headers: {}, body: '' }
+    const releases = JSON.parse(githubReleases) as Array<Record<string, string>>
+    return { status: 200, headers: { etag: '"releases-1"' }, body: JSON.stringify([...releases, {
+      tag_name: 'v1.9.0', published_at: '2026-10-10T04:00:00Z',
+      html_url: 'https://github.com/anthropics/claude-code/releases/tag/v1.9.0', body: '- Added an older change.',
+    }]) }
+  }
+  const versions = (runtime: { getState: () => { updates: unknown[] } }) => [...new Set((runtime.getState().updates as Array<{ sourceId: string, version?: string }>)
+    .filter(update => update.sourceId === 'claude-code').map(update => update.version))]
+
+  const sameRules = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+  await sameRules.start()
+  await fixture.getPanelHandler()!({ type: 'radar:retry-source', sourceId: 'claude-code' })
+  assert.deepEqual(versions(sameRules), ['v2.1.0', 'v2.0.0'], 'with the same rules a 304 keeps the stored result')
+
+  const { parserVersion: _parserVersion, ...olderRules } = fixture.storage.get('radar-state') as Record<string, unknown>
+  fixture.storage.set('radar-state', olderRules)
+  const callsBefore = fixture.fetchCalls.length
+  const upgraded = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+  await upgraded.start()
+  const claudeCalls = fixture.fetchCalls.slice(callsBefore).filter(call => call.url === claudeCodeUrl)
+  assert.equal(claudeCalls.length, 1, 'the upgrade fetches right away instead of waiting for the next interval')
+  assert.equal(claudeCalls[0].headers['if-none-match'], undefined)
+  assert.deepEqual(versions(upgraded), ['v2.1.0', 'v2.0.0', 'v1.9.0'])
+  assert.equal(fixture.notifications.length, 0, 'older versions read again after the upgrade are not notified')
+  assert.equal((fixture.storage.get('radar-state') as { parserVersion?: number }).parserVersion, PARSER_VERSION)
+})
+
 test('plugin settings win over the AI choice saved in storage at startup', async () => {
   const fixture = createApiFixture()
   const first = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
@@ -3186,14 +3238,15 @@ test('Gemini CLI keeps stable releases and cleans GitHub generated pull request 
   assert.deepEqual(parseGithubReleases(definition, maintenanceOnly).map(update => update.title), ['Bump version'])
 })
 
-test('Gemini API bold titles that wrap onto a second line stay whole and keep their old id', () => {
+test('Gemini API bold titles that wrap onto a second line stay whole', () => {
   const definition = SOURCE_DEFINITIONS.find(source => source.id === 'gemini-api')!
   const markdown = `## October 27, 2026 {#10-27-2026}\n\n*   **Gemini Old Pro and Gemini Old Flash models\n    deprecation**: \`gemini-old-pro\` shuts down on November 30, 2026. Use newer models.\n`
   const [update] = parseDatedMarkdown(definition, markdown)
   assert.equal(update.title, 'Gemini Old Pro and Gemini Old Flash models deprecation')
   assert.equal(update.changeType, 'deprecated')
   const [legacy] = parseDatedMarkdown({ ...definition, boldLeadTitles: false }, markdown)
-  assert.equal(update.id, legacy.id, 'the id still comes from the title used before wrapped bold titles were read')
+  // Gemini 是 0.5.0 才加的來源，沒有已發布的識別碼要相容；識別碼直接用讀到的完整標題。
+  assert.notEqual(update.id, legacy.id)
   const [single] = parseDatedMarkdown(definition, geminiChangelogMarkdown)
   assert.equal(single.title, 'Gemini Example ( gemini-example ) generally available (GA)')
 })
@@ -3242,13 +3295,14 @@ test('Gemini CLI versions and Gemini API days notify separately from Claude', ()
 })
 
 test('panel merges Gemini CLI versions and Gemini API days without colliding with Claude cards', () => {
-  const groupKey = runInNewContext(`(${panelFunctionSource('groupKey')})`) as (update: unknown) => string | null
+  const groupKey = runInNewContext(`(() => { ${panelFunctionSource('groupKey')}; return groupKey })()`) as (update: unknown) => string | null
   assert.equal(groupKey({ sourceId: 'claude-code', version: 'v2.1.0' }), 'release:v2.1.0')
   assert.equal(groupKey({ sourceId: 'gemini-cli', version: 'v2.1.0' }), 'release:gemini-cli:v2.1.0')
   assert.equal(groupKey({ sourceId: 'anthropic-platform', publishedAt: '2026-10-27' }), 'day:2026-10-27')
   assert.equal(groupKey({ sourceId: 'gemini-api', publishedAt: '2026-10-27' }), 'day:gemini-api:2026-10-27')
   assert.equal(groupKey({ sourceId: 'openai-api', publishedAt: '2026-10-27' }), null)
-  const safeSourceUrl = runInNewContext(`(${panelFunctionSource('safeSourceUrl')})`, { xProfileUsername: () => 'thsottiaux', URL }) as (value: string) => string | null
+  const safeSourceUrl = runInNewContext(`(() => { ${panelFunctionSource('safeSourceUrl')}; return safeSourceUrl })()`, { xProfileUsername: () => 'thsottiaux', URL }) as (value: string) => string | null
+  assert.equal(safeSourceUrl('https://github.com/anthropics/claude-code/releases-other'), null, 'only the releases page and below')
   assert.equal(safeSourceUrl('https://aistudio.google.com/docs/changelog'), 'https://aistudio.google.com/docs/changelog')
   assert.equal(safeSourceUrl('https://aistudio.google.com/apikey'), null)
   assert.equal(safeSourceUrl('https://github.com/google-gemini/gemini-cli/releases/tag/v0.2.0'), 'https://github.com/google-gemini/gemini-cli/releases/tag/v0.2.0')
@@ -3296,7 +3350,7 @@ test('packed updates round-trip exactly and repeated values are stored once', ()
 
 test('the panel restores packed updates with the worker\'s own unpackUpdates', () => {
   const panelSource = fs.readFileSync(path.join(pluginRoot, 'ui/panel.js'), 'utf8')
-  assert.match(panelSource, /^import \{ unpackUpdates \} from '\.\.\/dist\/core\.js'\n/)
+  assert.match(panelSource, /^import \{ SOURCE_DEFINITIONS, unpackUpdates \} from '\.\.\/dist\/core\.js'\n/)
   assert.doesNotMatch(panelSource, /function unpackUpdates\(|PACKED_UPDATES_VERSION|PACKED_VALUE_FIELDS/, 'only dist/core.js defines the packed format')
   const expand = runInNewContext(`(${panelFunctionSource('expandRadarState')})`, { unpackUpdates }) as (radar: unknown) => { updates: unknown[] }
   const packed = JSON.parse(JSON.stringify(packUpdates(packingSamples)))
