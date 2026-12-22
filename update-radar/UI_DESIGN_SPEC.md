@@ -241,7 +241,7 @@ X 貼文來源從 @ajambrosino 改回 @thsottiaux（Tibo）。行為與 2.3.1 �
 - 分組寫在 `dist/core.js` 的 `AI_GROUPS`（含對應的 `settingKey`），每個來源以 `ai` 欄位歸組：`openai`（OpenAI API、OpenAI Deprecations、@thsottiaux、Codex 重設）、`anthropic`（Claude Platform、Claude Models、Claude Code）、`google`（Gemini API、Gemini CLI，2026-12-22 使用者要求「幫我加上 gemini」）。
 - Gemini API 讀 `aistudio.google.com/docs/changelog.md`（原 `ai.google.dev/gemini-api/docs/changelog` 已轉址到這裡），以每條的粗體開頭當標題、依標題判斷類型，同一天合併成一張卡（同 Claude Platform）；因為每條都是整段說明，最多 24 筆、摘要 320 字。Gemini CLI 讀 GitHub releases 的正式版（略過 nightly 與 preview），只取 What's Changed，拿掉作者與 PR 連結，chore／docs／test 等維護項目不列；以版本合併成一張卡（同 Claude Code）。Gemini 停用頁是 HTML 表格，Google 說明停用公告也會發在變更紀錄，所以不另外讀。
 - 版本卡與日期卡的鍵：面板依 `SOURCE_DEFINITIONS` 的 `kind`（`github-releases` 依版本、`splitBullets` 依日期）分組；Claude 沿用 `release:<版本>`、`day:<日期>`，其他來源加來源前綴，例如 `release:gemini-cli:<版本>`，避免同版本號或同一天互相合併。GitHub 連結白名單同樣由有 `repo` 的來源推出，新增來源不必改面板。版本通知與同日通知也依來源分開。
-- worker 啟動時先訂閱 `settings.onChange` 再以 `api.settings.get()` 讀設定（讀取期間收到變更時以變更為準），套用後有變動就存檔，結果存成 `radar-state.disabledAi`（面板啟動時先讀 storage 也能立即套用）；設定優先於 storage 的舊值。關掉的來源不抓取、不通知，資料保留；重新打開時把它的來源移出基準並立即抓取，第一次讀到的內容（含 Codex 重設）只當新基準、不補發通知；回 304 時沿用的快取同樣算基準。同步進行中改設定時，在這次同步結束、下一次開始之前套用（同步進行中套用的話，它結束時會用開始時的基準覆寫）。外掛關閉期間重新打開的 AI，啟動時跟著第一次同步立即抓取。所有同步要求（手動重新整理、單一來源重試、重新打開的 AI、排程）在同步進行中合併排隊，目前這次結束後接著跑，不會被吞掉。設定表單擋不住全部關掉：全部關掉時照常全部顯示，`aiSettingsAllOff` 為 true，總覽警示列加一行「插件設定把 AI 全部關掉了，先全部顯示」。讀不到設定時沿用存檔裡的選擇，沒有存檔才全部顯示。
+- worker 啟動時先訂閱 `settings.onChange` 再以 `api.settings.get()` 讀設定（讀取期間收到變更時以變更為準），套用後有變動就存檔，結果存成 `radar-state.disabledAi`（面板啟動時先讀 storage 也能立即套用）；設定優先於 storage 的舊值。關掉的來源不抓取、不通知，資料保留；重新打開時把它的來源移出基準並立即抓取，第一次讀到的內容（含 Codex 重設）只當新基準、不補發通知；回 304 時沿用的快取同樣算基準。同步進行中改設定時，剛關掉的 AI 在這次同步裡就不再抓取、不通知，設定本身在這次同步結束、下一次開始之前套用（同步進行中套用的話，它結束時會用開始時的基準覆寫）。外掛關閉期間重新打開的 AI，啟動時跟著第一次同步立即抓取。所有同步要求（手動重新整理、單一來源重試、重新打開的 AI、排程）在同步進行中合併排隊，目前這次結束後接著跑，不會被吞掉。設定表單擋不住全部關掉：全部關掉時照常全部顯示，`aiSettingsAllOff` 為 true，總覽警示列加一行「插件設定把 AI 全部關掉了，先全部顯示」。讀不到設定時沿用存檔裡的選擇，沒有存檔才全部顯示。
 - 面板以 `visibleRadarState` 在收到狀態時濾掉關掉的來源、更新與 Codex 重設，其餘畫面沿用原本的 render 函式。關掉 OpenAI · Codex 時隱藏「Codex 重設」頁籤（左右鍵也跳過它，剩下的「總覽」「更新動態」平分整列，不留空欄）、總覽 Codex 列與 @thsottiaux 今日列；篩選的來源選項隱藏沒有可見來源的供應商。
 - 本節修改了 0.3 所列「worker、`plugin.json`、訊息格式不可改動」：`plugin.json` 新增 `contributes.settings`，`radar:state` 多 `disabledAi`、`aiSettingsAllOff` 兩欄。
 
@@ -275,7 +275,7 @@ Claude Code 近期每版有 110～160 條說明，原本「最多 150 條」只�
 - 舊版本補進來不會發通知：版本通知只發比已知最新版更新的版本。
 - 發布時間：GitHub releases 多存 `publishedAtTime`，面板與通知以本地時間顯示；`publishedAt` 仍是 UTC 日期並算進識別碼。
 - 總覽「重要更新」一個來源最多一格，避免多版 Claude Code 佔滿三格。
-- 版本順序與「上一版」都依版號，不依清單順序：GitHub releases 的日期只到天，同一天常發好幾版（例如 v2.1.349～v2.1.351）。`sortUpdates` 同日同來源時依版號排序，`withVersionComparisons` 取同來源收錄版本中比它小的最近一版。
+- 版本順序與「上一版」都依版號，不依清單順序：GitHub releases 的日期只到天，同一天常發好幾版（例如 v2.1.349～v2.1.351）。`sortUpdates` 同日同來源時依版號排序（即使較舊的版本較晚補發），`withVersionComparisons` 取同來源收錄版本中比它小的最近一版；找不到時（例如更舊的版本已被預算捨棄）沿用之前算出、確實比它舊的上一版。
 - 以使用者實際資料模擬：Claude Code 由 1 版增為 6 版（v2.1.349～v2.1.354，共 498 條），其他來源一筆都沒捨棄；存檔 223 KB、面板訊息 211 KB，原格式同樣內容需要 459 KB。
 
 ## 3. 互動規則

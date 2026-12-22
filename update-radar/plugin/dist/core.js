@@ -747,15 +747,42 @@ export function compareVersions(left, right) {
   return 0
 }
 
-// GitHub releases 的 publishedAt 只到日期，同一天發布多版時（例如 v2.1.349～v2.1.351）要再依版號排，新版在前。
+// 同一天發布多版（例如 v2.1.349～v2.1.351）時依版號排序、新版在前，即使較舊的版本當天較晚才補發。
+// 不在比較函式裡另外比版號（夾著其他來源的項目時會失去遞移性）：同來源、同一天的版本把當天的發布時間
+// 由晚到早依序分給由新到舊的版本，當成排序鍵。
+function versionSortKeys(updates) {
+  const days = new Map()
+  for (const update of updates) {
+    if (!update.version || !update.publishedAt) continue
+    const dayKey = `${update.sourceId}\n${update.publishedAt}`
+    if (!days.has(dayKey)) days.set(dayKey, new Map())
+    const versions = days.get(dayKey)
+    const time = String(update.publishedAtTime ?? update.publishedAt)
+    if (!versions.has(update.version) || time > versions.get(update.version)) versions.set(update.version, time)
+  }
+  const keys = new Map()
+  for (const [dayKey, versions] of days) {
+    if (versions.size < 2) continue
+    const byVersion = [...versions.keys()].sort((left, right) => compareVersions(right, left))
+    const times = [...versions.values()].sort().reverse()
+    byVersion.forEach((version, index) => keys.set(`${dayKey}\n${version}`, times[index]))
+  }
+  return keys
+}
+
 export function sortUpdates(updates) {
+  const keys = versionSortKeys(updates)
+  const sortKey = update => keys.get(`${update.sourceId}\n${update.publishedAt}\n${update.version}`)
+    ?? String(update.publishedAtTime ?? update.publishedAt ?? '')
   return [...updates].sort((left, right) => {
-    const date = String(right.publishedAtTime ?? right.publishedAt ?? '').localeCompare(String(left.publishedAtTime ?? left.publishedAt ?? ''))
+    const date = sortKey(right).localeCompare(sortKey(left))
     return date || left.sourceId.localeCompare(right.sourceId) || compareVersions(right.version, left.version) || left.id.localeCompare(right.id)
   })
 }
 
 // 上一版由版號決定：同來源收錄到的版本依版號排序，比它小的最近一版就是上一版，不依賴清單順序。
+// 收錄的版本裡沒有更舊的（最舊的一版，或更舊的版本已被訊息預算整版捨棄）時，沿用之前算出、確實比它舊的上一版；
+// 否則只重抓別的來源時，Claude Code 最舊保留版的「上一版」就會消失。
 export function withVersionComparisons(updates) {
   const versionsBySource = new Map()
   for (const update of updates) {
@@ -774,8 +801,11 @@ export function withVersionComparisons(updates) {
     previousBySource.set(sourceId, previous)
   }
   return sortUpdates(updates).map(update => {
-    const { previousVersion: _stale, ...rest } = update
-    const previousVersion = update.version ? previousBySource.get(update.sourceId)?.get(update.version) : undefined
+    const { previousVersion: earlier, ...rest } = update
+    if (!update.version) return rest
+    const computed = previousBySource.get(update.sourceId)?.get(update.version)
+    const kept = typeof earlier === 'string' && compareVersions(earlier, update.version) < 0 ? earlier : undefined
+    const previousVersion = computed ?? kept
     return previousVersion ? { ...rest, previousVersion } : rest
   })
 }

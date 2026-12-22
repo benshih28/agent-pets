@@ -717,6 +717,7 @@ export function createUpdateRadarRuntime(api, options = {}) {
       return state
     }
     const selectedIds = new Set(definitions.map(definition => definition.id))
+    const sourcesBeforeSync = state.sources
     state = {
       ...state,
       sources: state.sources.map((source) => {
@@ -741,9 +742,16 @@ export function createUpdateRadarRuntime(api, options = {}) {
 
     for (const definition of definitions) {
       const sourceIndex = nextSources.findIndex(source => source.id === definition.id)
+      const retained = definition.id === 'codex-resets' ? [] : cachedSourceUpdates(state, definition, now)
+      // 同步途中剛關掉的 AI：不再抓取，資料與來源狀態維持同步前的樣子；設定在這次同步結束後才套用。
+      if (turnedOffDuringSync(definition)) {
+        updates.push(...retained)
+        const before = sourcesBeforeSync.find(source => source.id === definition.id)
+        if (before && sourceIndex !== -1) nextSources[sourceIndex] = before
+        continue
+      }
       const previous = nextSources[sourceIndex] ?? emptySource(definition)
       const checkedAt = isoNow(now)
-      const retained = definition.id === 'codex-resets' ? [] : cachedSourceUpdates(state, definition, now)
       const hasCachedData = definition.id === 'codex-resets' ? Boolean(codexReset) : retained.length > 0
       try {
         const response = await fetchSource(api, definition, now, previous.validators, hasCachedData)
@@ -835,9 +843,16 @@ export function createUpdateRadarRuntime(api, options = {}) {
     state = { ...state, knownIds: knownIdsAfterFit(compared, state.updates, known) }
     await persist()
     await postState()
-    await notifyNewUpdates(notificationEntries(fresh, previousUpdates))
-    if (resetToNotify) await notifyCodexReset(resetToNotify)
+    // 抓取期間（含通知送出前）才關掉的 AI 也不通知。
+    await notifyNewUpdates(notificationEntries(fresh, previousUpdates)
+      .filter(entry => !turnedOffDuringSync(SOURCE_BY_ID.get(entry.sourceId ?? (entry.updates ?? [entry.update])[0]?.sourceId))))
+    if (resetToNotify && !turnedOffDuringSync(SOURCE_BY_ID.get('codex-resets'))) await notifyCodexReset(resetToNotify)
     return state
+  }
+
+  // 已收到、還沒套用的設定是否把這個來源關掉；同步途中改看它，剛關掉的 AI 就不會被抓取或通知。
+  function turnedOffDuringSync(definition) {
+    return Boolean(definition && pendingSettings && aiSettingsFrom(pendingSettings).disabledAi.includes(definition.ai))
   }
 
   async function readSettings() {

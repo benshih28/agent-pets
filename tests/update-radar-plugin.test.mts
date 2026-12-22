@@ -17,6 +17,7 @@ import {
   SOURCE_DEFINITIONS,
   extractRetirements,
   localDateKey,
+  sortUpdates,
   packUpdates,
   unpackUpdates,
   parseDatedMarkdown,
@@ -825,11 +826,54 @@ test('several Claude Code releases on the same day are ordered by version and ea
     for (const update of compared) assert.equal(update.previousVersion, expected.get(update.version!), `${update.version} ${update.title}`)
   }
 
-  // 已存的舊 previousVersion 不沿用：重新比較時以目前收錄的版本為準。
-  const stale = parseGithubReleases(definition, JSON.stringify(releases)).map(update => ({ ...update, previousVersion: 'v0.0.1' }))
+  // 算得出上一版時以目前收錄的版本為準，不沿用存著的值；最舊的一版算不出時，沿用之前算出、確實比它舊的上一版，
+  // 比它新的（舊程式依清單順序算錯的）不沿用。
+  const stale = parseGithubReleases(definition, JSON.stringify(releases)).map(update => ({ ...update, previousVersion: 'v2.1.300' }))
   const recompared = withVersionComparisons(stale)
   assert.equal(recompared.find(update => update.version === 'v2.1.350')!.previousVersion, 'v2.1.349')
-  assert.equal(recompared.find(update => update.version === 'v2.1.348')!.previousVersion, undefined)
+  assert.equal(recompared.find(update => update.version === 'v2.1.348')!.previousVersion, 'v2.1.300')
+  const wrongOrder = parseGithubReleases(definition, JSON.stringify(releases)).map(update => ({ ...update, previousVersion: 'v2.1.351' }))
+  assert.equal(withVersionComparisons(wrongOrder).find(update => update.version === 'v2.1.348')!.previousVersion, undefined)
+
+  // 同一天較舊的版本較晚才補發（v2.1.350 在 v2.1.351 之後發布）時，仍依版號排序。
+  const reissued = [
+    release('v2.1.351', '2026-12-16T19:00:00Z', ['Added c.', 'Fixed d.']),
+    release('v2.1.350', '2026-12-16T23:30:00Z', ['Fixed f.', 'Added g.']),
+    release('v2.1.349', '2026-12-16T18:15:07Z', ['Added h.']),
+  ]
+  const reissuedOrder = [...new Set(withVersionComparisons(parseGithubReleases(definition, JSON.stringify(reissued))).map(update => update.version))]
+  assert.deepEqual(reissuedOrder, ['v2.1.351', 'v2.1.350', 'v2.1.349'])
+  // 夾著其他來源同一天的項目時排序仍一致（比較函式維持遞移性）。
+  const mixed = [
+    ...parseGithubReleases(definition, JSON.stringify(reissued)),
+    { id: 'other-a', sourceId: 'anthropic-platform', publishedAt: '2026-12-16', publishedAtTime: '2026-12-16T21:00:00.000Z' },
+    { id: 'other-b', sourceId: 'gemini-api', publishedAt: '2026-12-16' },
+  ]
+  for (const input of [mixed, [...mixed].reverse()]) {
+    const order = sortUpdates(input as never[]).map((update: { version?: string }) => update.version).filter(Boolean)
+    assert.deepEqual([...new Set(order)], ['v2.1.351', 'v2.1.350', 'v2.1.349'])
+  }
+})
+
+test('retrying another source keeps the previous version of the oldest Claude Code release left after the message budget', async () => {
+  const fixture = createApiFixture()
+  const runtime = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+  // 每版多條長說明，放不進訊息預算時整版捨棄最舊的版本。
+  const long = (version: string, index: number) => `Fixed ${version} item ${index} ${'x'.repeat(1400)}.`
+  const versions = ['v1.0.9', 'v1.0.8', 'v1.0.7', 'v1.0.6', 'v1.0.5', 'v1.0.4']
+  fixture.setGithubBody(JSON.stringify(versions.map((version, offset) => release(version, `2026-10-${28 - offset}T04:00:00Z`, Array.from({ length: 60 }, (_, index) => long(version, index))))))
+  await runtime.start()
+  const kept = (runtime.getState().updates as Array<{ sourceId: string, version?: string, previousVersion?: string }>).filter(update => update.sourceId === 'claude-code')
+  const keptVersions = [...new Set(kept.map(update => update.version))]
+  assert.ok(keptVersions.length > 1 && keptVersions.length < versions.length, `budget dropped some versions: ${keptVersions.join(' ')}`)
+  const oldest = keptVersions.at(-1)!
+  const expectedPrevious = versions[versions.indexOf(oldest) + 1]
+  assert.ok(kept.filter(update => update.version === oldest).every(update => update.previousVersion === expectedPrevious))
+
+  await fixture.getPanelHandler()?.({ type: 'radar:retry-source', sourceId: 'gemini-cli' })
+  const after = (runtime.getState().updates as Array<{ sourceId: string, version?: string, previousVersion?: string }>).filter(update => update.sourceId === 'claude-code' && update.version === oldest)
+  assert.ok(after.length > 0)
+  assert.ok(after.every(update => update.previousVersion === expectedPrevious), `${oldest} still shows ${expectedPrevious}`)
 })
 
 test('OpenAI changelog parser reads h4 day headings under a Full changelog section with the same ids', () => {
@@ -3188,11 +3232,42 @@ test('turning an AI off during a sync applies before the next queued sync', asyn
   await Promise.all([running, queued])
   const urls = fixture.fetchCalls.slice(callsBefore).map(call => call.url)
   const count = (match: (url: string) => boolean) => urls.filter(match).length
-  // 進行中的那次已經開始，Gemini 仍會抓完一次；排在後面的那次不應再抓。
-  assert.equal(count(url => url.startsWith('https://api.github.com/repos/google-gemini/')), 1)
-  assert.equal(count(url => url.includes('aistudio.google.com')), 1)
+  // 進行中的那次停在第一個來源時就關掉了 Gemini：它不再抓 Gemini，排在後面的那次也不抓（第 13 項起；原本當輪仍會抓一次並通知）。
+  assert.equal(count(url => url.startsWith('https://api.github.com/repos/google-gemini/')), 0)
+  assert.equal(count(url => url.includes('aistudio.google.com')), 0)
   assert.equal(count(url => url.includes('platform.claude.com/docs/en/release-notes')), 2, 'both syncs ran')
   assert.deepEqual([...runtime.getState().disabledAi], ['google'])
+})
+
+test('an AI turned off during a sync is not notified, even when its source was already read in that sync', async () => {
+  const newGeminiRelease = JSON.stringify([
+    geminiRelease('v0.3.0', '2026-10-28T20:00:00Z', ['feat(cli): add a new command by @a in https://github.com/google-gemini/gemini-cli/pull/10']),
+    ...JSON.parse(geminiCliReleases),
+  ])
+  for (const when of ['before Gemini is read', 'after Gemini is read'] as const) {
+    const fixture = createApiFixture()
+    const runtime = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+    await runtime.start()
+    fixture.setGeminiCliBody(newGeminiRelease)
+    const fetch = fixture.api.net.fetch
+    const trigger = when === 'before Gemini is read' ? 'https://developers.openai.com/' : 'https://codex-resets.com/'
+    let switched = false
+    fixture.api.net.fetch = async (url, options) => {
+      if (!switched && url.startsWith(trigger)) {
+        switched = true
+        void fixture.changeSettings({ showGemini: false })
+      }
+      return fetch(url, options)
+    }
+    const callsBefore = fixture.fetchCalls.length
+    await runtime.refresh({ force: true })
+    assert.equal(switched, true, when)
+    assert.deepEqual(fixture.notifications.map(item => item.title), [], when)
+    const geminiFetches = fixture.fetchCalls.slice(callsBefore).filter(call => call.url.startsWith('https://api.github.com/repos/google-gemini/')).length
+    assert.equal(geminiFetches, when === 'before Gemini is read' ? 0 : 1, when)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual([...runtime.getState().disabledAi], ['google'], when)
+  }
 })
 
 test('an AI turned back on while the plugin was off is fetched at startup even when it is not due', async () => {
