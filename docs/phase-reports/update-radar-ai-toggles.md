@@ -3,7 +3,7 @@
 日期：2026-12-22  
 基準 commit：`80a1df4`（`feature/agent-updates-radar`）  
 基準版本：`update-radar` `0.4.4`  
-完成版本：`update-radar` `0.4.5`
+完成版本：`update-radar` `0.5.0`
 
 ## 問題與範圍
 
@@ -43,7 +43,7 @@
   - `fitStateToMessageBudget` 先整版捨棄 `trimByRelease` 來源最舊的版本（至少留一版），再照舊捨棄最舊項目；預算以存檔形式計算。`MAX_UPDATES` 改為 1000。
   - `packUpdates`／`unpackUpdates`：值表＋固定欄位的列，摘要以標題開頭時只存後半段；`storedStateFor` 寫入 storage（`schemaVersion` 6，`packedUpdates`、只存額外的 `knownIds`），`panelStateFor` 送面板（不帶 `knownIds`）。`normalizeStoredState` 讀新舊兩種格式，`knownIds` 與 updates 的識別碼合併。
   - 面板 `expandRadarState` 在 `receiveState` 開頭還原；舊格式原樣使用。
-- `plugin.json`：0.4.5。
+- `plugin.json`：0.5.0（原訂 0.4.5；第 6 項改了存檔格式並需要遷移，依 `UI_DESIGN_SPEC.md` §7 的規則屬於 minor，使用者決定用 0.5.0）。
 - `UI_DESIGN_SPEC.md`：新增 2.3.5、2.3.6。
 
 ## 驗證
