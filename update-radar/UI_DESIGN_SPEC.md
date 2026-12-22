@@ -242,7 +242,7 @@ X 貼文來源從 @ajambrosino 改回 @thsottiaux（Tibo）。行為與 2.3.1 �
 - Gemini API 讀 `aistudio.google.com/docs/changelog.md`（原 `ai.google.dev/gemini-api/docs/changelog` 已轉址到這裡），以每條的粗體開頭當標題、依標題判斷類型，同一天合併成一張卡（同 Claude Platform）；因為每條都是整段說明，最多 24 筆、摘要 320 字。Gemini CLI 讀 GitHub releases 的正式版（略過 nightly 與 preview），只取 What's Changed，拿掉作者與 PR 連結，chore／docs／test 等維護項目不列；以版本合併成一張卡（同 Claude Code）。Gemini 停用頁是 HTML 表格，Google 說明停用公告也會發在變更紀錄，所以不另外讀。
 - 版本卡與日期卡的鍵：Claude 沿用 `release:<版本>`、`day:<日期>`，其他來源加來源前綴，例如 `release:gemini-cli:<版本>`，避免同版本號或同一天互相合併。版本通知與同日通知也依來源分開。
 - worker 啟動時以 `api.settings.get()` 讀設定、以 `settings.onChange` 接收變更，結果存成 `radar-state.disabledAi`（面板啟動時先讀 storage 也能立即套用）；設定優先於 storage 的舊值。關掉的來源不抓取、不通知，資料保留；重新打開時把它的來源移出基準並立即抓取，第一次讀到的內容（含 Codex 重設）只當新基準、不補發通知。設定表單擋不住全部關掉：全部關掉時照常全部顯示，`aiSettingsAllOff` 為 true，總覽警示列加一行「插件設定把 AI 全部關掉了，先全部顯示」。讀不到設定時全部顯示。
-- 面板以 `visibleRadarState` 在收到狀態時濾掉關掉的來源、更新與 Codex 重設，其餘畫面沿用原本的 render 函式。關掉 OpenAI · Codex 時隱藏「Codex 重設」頁籤（左右鍵也跳過它）、總覽 Codex 列與 @thsottiaux 今日列；篩選的來源選項隱藏沒有可見來源的供應商。
+- 面板以 `visibleRadarState` 在收到狀態時濾掉關掉的來源、更新與 Codex 重設，其餘畫面沿用原本的 render 函式。關掉 OpenAI · Codex 時隱藏「Codex 重設」頁籤（左右鍵也跳過它，剩下的「總覽」「更新動態」平分整列，不留空欄）、總覽 Codex 列與 @thsottiaux 今日列；篩選的來源選項隱藏沒有可見來源的供應商。
 - 本節修改了 0.3 所列「worker、`plugin.json`、訊息格式不可改動」：`plugin.json` 新增 `contributes.settings`，`radar:state` 多 `aiGroups`、`disabledAi`、`aiSettingsAllOff` 三欄。
 
 ### 2.4 重用清單（不新增 UI 依賴）

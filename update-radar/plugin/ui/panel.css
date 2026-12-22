@@ -210,7 +210,9 @@ a:focus-visible {
   z-index: 6;
   top: 0;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  /* 欄數跟著顯示中的分頁走：關掉 OpenAI · Codex 時 Codex 重設分頁隱藏，剩下兩個分頁平分整列，不留空欄。 */
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
   min-width: 0;
   min-height: 40px;
   border-bottom: 1px solid var(--radar-border-soft);

@@ -2898,6 +2898,12 @@ test('the panel hides the sources, updates and Codex reset of an AI that is turn
   assert.match(panelFunctionSource('renderOverview'), /要隱藏某個 AI，到插件設定調整。/)
   assert.doesNotMatch(panelSource, /radar:set-ai|renderAiToggles|ai-toggle/)
   assert.match(panelFunctionSource('renderOverviewAlerts'), /state\.radar\?\.aiSettingsAllOff === true[\s\S]*插件設定把 AI 全部關掉了，先全部顯示/)
+  // Codex 重設分頁隱藏時，剩下的分頁要平分整列，不能留一個空欄。
+  const styles = fs.readFileSync(path.join(pluginRoot, 'ui/panel.css'), 'utf8')
+  const tabsRule = styles.match(/\n\.radar-tabs \{[^}]*\}/)?.[0] ?? ''
+  assert.match(tabsRule, /grid-auto-flow: column;/)
+  assert.match(tabsRule, /grid-auto-columns: minmax\(0, 1fr\);/)
+  assert.doesNotMatch(tabsRule, /grid-template-columns/)
 })
 
 test('Gemini API changelog uses the bold lead as title and judges the change type from it', () => {
