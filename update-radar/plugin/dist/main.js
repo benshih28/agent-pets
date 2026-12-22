@@ -609,10 +609,15 @@ export function createUpdateRadarRuntime(api, options = {}) {
   // 只看最後的設定值會漏掉「關掉又打開」（同步中、或前一筆設定還在寫入時都可能發生）：這些 AI 在進行中的同步裡
   // 一律不抓、不通知，套用時已重新打開的當成重新打開處理。這份記錄也寫進 TURNED_OFF_KEY，重啟後讀回。
   const turnedOffSinceApply = new Set()
+  // 已套用、但套用結果（移出基準、清掉下次讀取時間）還沒成功寫進主存檔的 AI。主存檔寫入失敗時
+  // （例如超過宿主的儲存上限）記錄不能清掉，否則重啟後既沒有套用結果也沒有記錄，新版會被當成一般更新通知。
+  const appliedNotPersisted = new Set()
+  // 啟動時讀不到設定：不知道宿主目前的開關，記錄裡的 AI 先維持跳過，每次同步前再讀一次設定。
+  let settingsKnown = false
   let turnedOffWrite = Promise.resolve()
 
   function saveTurnedOff() {
-    const value = [...turnedOffSinceApply]
+    const value = [...new Set([...turnedOffSinceApply, ...appliedNotPersisted])]
     turnedOffWrite = turnedOffWrite.then(async () => {
       try { await api.storage.set(TURNED_OFF_KEY, value) } catch (error) {
         await api.log.warn('Update Radar storage write failed', errorCode(error))
@@ -626,9 +631,18 @@ export function createUpdateRadarRuntime(api, options = {}) {
   }
 
   async function persist() {
-    try { await api.storage.set(STATE_KEY, storedStateFor(state)) } catch (error) {
+    const persistedApplied = [...appliedNotPersisted]
+    try {
+      await api.storage.set(STATE_KEY, storedStateFor(state))
+    } catch (error) {
       await api.log.warn('Update Radar storage write failed', errorCode(error))
+      return false
     }
+    if (persistedApplied.length) {
+      for (const id of persistedApplied) appliedNotPersisted.delete(id)
+      await saveTurnedOff()
+    }
+    return true
   }
 
   async function notify(item) {
@@ -914,9 +928,10 @@ export function createUpdateRadarRuntime(api, options = {}) {
     const next = aiSettingsFrom(settings)
     // 關掉後又打開的 AI 也算重新打開：進行中的同步沒抓它（或捨棄了讀到的結果），要立即補抓、只當基準。
     const reenabled = [...new Set([...state.disabledAi, ...turnedOffSinceApply])].filter(id => !next.disabledAi.includes(id))
-    const hadTurnedOff = turnedOffSinceApply.size > 0
+    // 記錄要等套用結果寫進主存檔後才清（見 persist）。
+    for (const id of turnedOffSinceApply) appliedNotPersisted.add(id)
     turnedOffSinceApply.clear()
-    if (hadTurnedOff) void saveTurnedOff()
+    settingsKnown = true
     const sourceIds = SOURCE_DEFINITIONS.filter(definition => reenabled.includes(definition.ai)).map(definition => definition.id)
     const changed = sourceIds.length > 0
       || next.aiSettingsAllOff !== state.aiSettingsAllOff
@@ -926,6 +941,8 @@ export function createUpdateRadarRuntime(api, options = {}) {
       ...state,
       ...next,
       baselineSourceIds: state.baselineSourceIds.filter(id => !sourceIds.includes(id)),
+      // 重新打開的來源清掉下次讀取時間並存檔：立即補抓在途中被中斷（例如停用外掛）時，重啟後仍會立即抓取。
+      sources: state.sources.map(source => (sourceIds.includes(source.id) ? { ...source, nextAttemptAt: null } : source)),
     }
     return { changed, sourceIds }
   }
@@ -934,6 +951,7 @@ export function createUpdateRadarRuntime(api, options = {}) {
   // 同步進行中不能套用：它結束時會用開始時的基準覆寫 baselineSourceIds，把剛移出的來源加回去。
   function onSettingsChange(settings) {
     settingsChanges += 1
+    settingsKnown = true
     pendingSettings = settings
     const before = turnedOffSinceApply.size
     for (const id of aiSettingsFrom(settings).disabledAi) if (!state.disabledAi.includes(id)) turnedOffSinceApply.add(id)
@@ -973,6 +991,15 @@ export function createUpdateRadarRuntime(api, options = {}) {
           await applyPendingSettings()
           continue
         }
+        // 啟動時讀不到設定：每次同步前再讀一次，讀到了先套用再同步。
+        if (!settingsKnown) {
+          const changesBeforeRead = settingsChanges
+          const settings = await readSettings()
+          if (settings && settingsChanges === changesBeforeRead) {
+            pendingSettings = settings
+            continue
+          }
+        }
         const request = queuedRequest
         queuedRequest = null
         try {
@@ -1002,10 +1029,6 @@ export function createUpdateRadarRuntime(api, options = {}) {
     // 讀取期間已收到變更時，那次變更已排進佇列，以它為準。外掛關閉期間重新打開的 AI 會跟著第一次同步立即抓取。
     if (settings && settingsChanges === changesBeforeRead) {
       pendingSettings = settings
-      await applyPendingSettings()
-    } else if (!settings && settingsChanges === changesBeforeRead && turnedOffSinceApply.size > 0) {
-      // 讀不到設定、存檔裡又有關掉後還沒套用的 AI：以存檔的開關套用一次，已打開的當成重新打開，否則它們會一直被跳過。
-      pendingSettings = Object.fromEntries(AI_GROUPS.map(group => [group.settingKey, !state.aiSettingsAllOff && !state.disabledAi.includes(group.id)]))
       await applyPendingSettings()
     }
     await postState()
