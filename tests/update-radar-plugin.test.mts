@@ -11,8 +11,12 @@ import { PluginUiMessageGuard } from '../electron/plugin-ui-messages.ts'
 import {
   AI_GROUPS,
   MAX_RETIREMENTS,
+  PACKED_UPDATES_VERSION,
+  PACKED_VALUE_FIELDS,
   SOURCE_DEFINITIONS,
   extractRetirements,
+  packUpdates,
+  unpackUpdates,
   parseDatedMarkdown,
   parseGithubReleases,
   parseXProfile,
@@ -23,6 +27,7 @@ import plugin, {
   compareVersions,
   createUpdateRadarRuntime,
   fitStateToMessageBudget,
+  storedStateFor,
   notificationEntries,
   parseCodexResetsStatus,
   parseOpenAiChangelog,
@@ -833,7 +838,9 @@ test('Claude Code parser keeps whole releases in order and drops a summary that 
     release('v3.0.0', '2026-10-28T04:00:00Z', ['Added a.', 'Added b.', 'Added c.', 'Added d.', 'Added e.']),
   ]))
   assert.equal(oversized.length, 4, 'the newest release is truncated rather than dropped')
-  assert.equal(SOURCE_DEFINITIONS.find(source => source.id === 'claude-code')!.maxItems, 150)
+  // Claude Code 以版本數計：讀最近 10 版，條目上限只防單一版本異常地長；放不進面板訊息時由 worker 整版捨棄舊版本。
+  assert.equal(SOURCE_DEFINITIONS.find(source => source.id === 'claude-code')!.maxItems, 1000)
+  assert.equal((SOURCE_DEFINITIONS.find(source => source.id === 'claude-code') as { trimByRelease?: boolean }).trimByRelease, true)
 })
 
 test('changelog bullets are classified by their leading verb before body keywords', () => {
@@ -892,7 +899,7 @@ test('state that would exceed the panel message limit drops the oldest updates f
   const fitted = fitStateToMessageBudget(state)
   assert.ok(fitted.updates.length < 200 && fitted.updates.length > 50)
   assert.equal(fitted.updates[0].id, 'u0')
-  assert.ok(new TextEncoder().encode(JSON.stringify({ type: 'radar:state', state: fitted })).byteLength <= 230 * 1024)
+  assert.ok(new TextEncoder().encode(JSON.stringify({ type: 'radar:state', state: storedStateFor(fitted) })).byteLength <= 230 * 1024)
   assert.equal(fitted.sources[0].itemCount, fitted.updates.length)
   assert.equal(fitted.sources[1].itemCount, 1)
   const small = { ...state, updates: state.updates.slice(0, 3) }
@@ -1849,6 +1856,7 @@ test('Update Radar expanded unit keys survive redraws and are pruned only when d
     tabController: { receiveState: (radar: unknown) => radar },
     renderXProfileLabels: () => {},
     visibleRadarState: (radar: unknown) => radar,
+    expandRadarState: (radar: unknown) => radar,
     renderAiVisibility: () => {},
     elements: { tabs: { reset: { hidden: false } } },
     activateTab: () => {},
@@ -2154,7 +2162,7 @@ test('runtime establishes a quiet baseline and notifies only later new updates',
 
   await fixture.getPanelHandler()?.({ type: 'radar:retry-source', sourceId: 'openai-api' })
   assert.equal(fixture.notifications.length, 1)
-  assert.equal((fixture.storage.get('radar-state') as { schemaVersion: number }).schemaVersion, 5)
+  assert.equal((fixture.storage.get('radar-state') as { schemaVersion: number }).schemaVersion, 6)
   assert.ok(fixture.panelMessages.some(message => message.type === 'radar:state'))
 })
 
@@ -2245,7 +2253,7 @@ test('validators are not sent when a source has no cached data', async () => {
     assert.equal(call?.headers['if-none-match'], undefined, url)
     assert.equal(call?.headers['if-modified-since'], undefined, url)
   }
-  assert.equal(runtime.getState().schemaVersion, 5)
+  assert.equal(runtime.getState().schemaVersion, 6)
 })
 
 test('304 without cached data clears validators and retries as a full fetch', async () => {
@@ -2422,8 +2430,10 @@ test('legacy tibo-x and x-ajambrosino state is discarded and the @thsottiaux sou
   const startup = runtime.start()
   await new Promise<void>(resolve => setImmediate(resolve))
 
-  const normalized = fixture.panelMessages.find(message => message.type === 'radar:state')?.state as any
-  assert.equal(normalized.schemaVersion, 5)
+  const posted = fixture.panelMessages.find(message => message.type === 'radar:state')?.state as { schemaVersion: number }
+  assert.equal(posted.schemaVersion, 6)
+  assert.equal(Object.hasOwn(posted, 'knownIds'), false, 'the panel does not need notification ids')
+  const normalized = runtime.getState() as any
   assert.equal(normalized.updates.some((update: any) => update.sourceId === 'x-ajambrosino'), false)
   assert.equal(normalized.knownIds.includes(`x-${previousPostId}`), false)
   assert.equal(normalized.knownIds.includes('openai-existing-id'), true)
@@ -2515,7 +2525,7 @@ test('schema version five quota snapshot fields are safely ignored during migrat
   })
   const runtime = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
   await runtime.start()
-  assert.equal(runtime.getState().schemaVersion, 5)
+  assert.equal(runtime.getState().schemaVersion, 6)
   assert.equal(runtime.getState().sources.length, SOURCE_DEFINITIONS.length)
   assert.equal('quotaSnapshot' in runtime.getState(), false)
   assert.equal('notifiedQuotaResetKeys' in runtime.getState(), false)
@@ -2893,7 +2903,7 @@ test('the panel hides the sources, updates and Codex reset of an AI that is turn
   const panelSource = fs.readFileSync(path.join(pluginRoot, 'ui/panel.js'), 'utf8')
   const receiveStart = panelSource.lastIndexOf('function receiveState(rawRadar)')
   const receive = panelSource.slice(receiveStart, panelSource.indexOf('\n}\n', receiveStart) + 2)
-  assert.match(receive, /const radar = visibleRadarState\(rawRadar\)/)
+  assert.match(receive, /const radar = visibleRadarState\(expandRadarState\(rawRadar\)\)/)
   assert.match(receive, /state\.activeTab === 'reset' && elements\.tabs\.reset\.hidden\) activateTab\('overview'\)/)
   assert.match(panelFunctionSource('renderOverview'), /要隱藏某個 AI，到插件設定調整。/)
   assert.doesNotMatch(panelSource, /radar:set-ai|renderAiToggles|ai-toggle/)
@@ -2965,4 +2975,108 @@ test('panel merges Gemini CLI versions and Gemini API days without colliding wit
   assert.equal(safeSourceUrl('https://aistudio.google.com/apikey'), null)
   assert.equal(safeSourceUrl('https://github.com/google-gemini/gemini-cli/releases/tag/v0.2.0'), 'https://github.com/google-gemini/gemini-cli/releases/tag/v0.2.0')
   assert.equal(safeSourceUrl('https://github.com/google-gemini/other/releases'), null)
+})
+
+const packingSamples = [
+  {
+    id: 'anthropic-1', sourceId: 'claude-code', provider: 'anthropic', product: 'claude-code', category: 'developer-tool',
+    changeType: 'improved', title: 'Changed effort to start at medium.', summary: 'Changed effort to start at medium. Set it again with /effort',
+    publishedAt: '2026-12-21', effectiveAt: null, version: 'v2.1.354', previousVersion: 'v2.1.353', subjects: ['/effort'], replacement: null,
+    sourceUrl: 'https://github.com/anthropics/claude-code/releases/tag/v2.1.354', position: 3,
+  },
+  {
+    id: 'anthropic-2', sourceId: 'claude-code', provider: 'anthropic', product: 'claude-code', category: 'developer-tool',
+    changeType: 'fixed', title: 'Fixed one.', summary: '', publishedAt: '2026-12-21', effectiveAt: null, version: 'v2.1.354',
+    subjects: [], replacement: null, sourceUrl: 'https://github.com/anthropics/claude-code/releases/tag/v2.1.354', position: 0,
+  },
+  {
+    id: 'openai-dep', sourceId: 'openai-deprecations', provider: 'openai', product: 'api', category: 'api-change', changeType: 'deprecated',
+    title: 'Legacy models…', summary: 'Legacy models will shut down', publishedAt: null, effectiveAt: '2027-01-01', version: null,
+    subjects: ['gpt-4'], replacement: 'gpt-6', sourceUrl: 'https://developers.openai.com/api/docs/deprecations',
+    retirements: [{ date: '2027-01-01', model: 'gpt-4', replacement: 'gpt-6' }],
+  },
+  { id: 'x-1', sourceId: 'x-thsottiaux', title: 'Post', summary: 'Post', publishedAt: '2026-12-21', publishedAtTime: '2026-12-21T01:00:00.000Z', postKind: 'self-reply', replyToId: 'x-0' },
+]
+
+test('packed updates round-trip exactly and repeated values are stored once', () => {
+  const packed = packUpdates(packingSamples)
+  assert.equal(packed.v, PACKED_UPDATES_VERSION)
+  assert.deepEqual(unpackUpdates(JSON.parse(JSON.stringify(packed))), packingSamples)
+  assert.equal(packed.values.filter((value: unknown) => value === 'https://github.com/anthropics/claude-code/releases/tag/v2.1.354').length, 1)
+  // 摘要以標題開頭時只存後半段。
+  assert.equal(packed.rows[0][PACKED_VALUE_FIELDS.length + 3], ' Set it again with /effort')
+  assert.ok(JSON.stringify(packed).length < JSON.stringify(packingSamples).length)
+  assert.deepEqual(unpackUpdates({ v: 99, values: [], rows: [] }), [])
+  assert.deepEqual(unpackUpdates(null), [])
+  const broken = { v: PACKED_UPDATES_VERSION, values: ['claude-code'], rows: [[5], [...PACKED_VALUE_FIELDS.map(() => 9), 'id', 't', 0, '', 0, -1]] }
+  assert.deepEqual(unpackUpdates(broken), [], 'rows with bad shape or value indexes are skipped')
+  const polluted = JSON.parse(`{"v":${PACKED_UPDATES_VERSION},"values":[],"rows":[[${PACKED_VALUE_FIELDS.map(() => -1).join(',')},"id","t",0,"",0,-1,{"__proto__":{"polluted":true}}]]}`)
+  const [restored] = unpackUpdates(polluted) as unknown as Array<Record<string, unknown>>
+  assert.equal(Object.getPrototypeOf(restored), Object.prototype)
+  assert.equal(restored.polluted, undefined)
+})
+
+test('the panel restores packed updates the same way as the worker', () => {
+  const context = { PACKED_UPDATES_VERSION, PACKED_VALUE_FIELDS }
+  const panelUnpack = runInNewContext(`(${panelFunctionSource('unpackUpdates')})`, context) as typeof unpackUpdates
+  const expand = runInNewContext(`(() => { const unpackUpdates = ${panelFunctionSource('unpackUpdates')}; return ${panelFunctionSource('expandRadarState')} })()`, context) as (radar: unknown) => { updates: unknown[] }
+  const packed = JSON.parse(JSON.stringify(packUpdates(packingSamples)))
+  assert.deepEqual(JSON.parse(JSON.stringify(panelUnpack(packed))), unpackUpdates(packed))
+  const expanded = expand({ schemaVersion: 6, packedUpdates: packed, knownIds: ['old'], sources: [] })
+  assert.equal(expanded.updates.length, packingSamples.length)
+  assert.equal(Object.hasOwn(expanded, 'packedUpdates'), false)
+  assert.equal(Object.hasOwn(expanded, 'knownIds'), false)
+  const legacy = { schemaVersion: 5, updates: [] }
+  assert.equal(expand(legacy), legacy, 'stored state from 0.4.4 and earlier is used as is')
+  const panelSource = fs.readFileSync(path.join(pluginRoot, 'ui/panel.js'), 'utf8')
+  assert.match(panelSource, new RegExp(`const PACKED_UPDATES_VERSION = ${PACKED_UPDATES_VERSION}\\n`))
+  assert.match(panelSource, new RegExp(PACKED_VALUE_FIELDS.map(field => `'${field}'`).join(',\\s*')))
+})
+
+test('state is stored packed with only the extra known ids and reloads to the same state', async () => {
+  const fixture = createApiFixture()
+  const runtime = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+  await runtime.start()
+  const state = runtime.getState()
+  const stored = fixture.storage.get('radar-state') as { schemaVersion: number, packedUpdates: unknown, knownIds: string[] }
+  assert.equal(stored.schemaVersion, 6)
+  assert.equal(Object.hasOwn(stored, 'updates'), false)
+  assert.deepEqual(unpackUpdates(stored.packedUpdates), state.updates)
+  const currentIds = new Set((state.updates as Array<{ id: string }>).map(update => update.id))
+  assert.equal(stored.knownIds.some((id: string) => currentIds.has(id)), false)
+
+  const reloaded = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+  const releaseFetches = fixture.pauseFetches()
+  const startup = reloaded.start()
+  await new Promise<void>(resolve => setImmediate(resolve))
+  assert.deepEqual(reloaded.getState().updates, state.updates)
+  assert.deepEqual(new Set(reloaded.getState().knownIds), new Set(state.knownIds))
+  releaseFetches()
+  await startup
+})
+
+test('the message budget drops whole old Claude Code versions before older items of other sources', () => {
+  const change = (version: string, date: string, index: number) => ({
+    id: `cc-${version}-${index}`, sourceId: 'claude-code', provider: 'anthropic', product: 'claude-code', category: 'developer-tool',
+    changeType: 'fixed', title: `Fixed thing ${index} in ${version} ${'detail '.repeat(80)}`, summary: '', publishedAt: date, effectiveAt: null,
+    version, subjects: [], replacement: null, sourceUrl: `https://github.com/anthropics/claude-code/releases/tag/${version}`, position: index,
+  })
+  const versions = [['v2.1.10', '2026-12-21'], ['v2.1.9', '2026-12-18'], ['v2.1.8', '2026-12-17'], ['v2.1.7', '2026-12-16']]
+  const claudeCode = versions.flatMap(([version, date]) => Array.from({ length: 160 }, (_, index) => change(version, date, index)))
+  const oldDeprecation = { ...packingSamples[2], id: 'old-deprecation', publishedAt: '2025-01-01' }
+  const state = {
+    sources: [{ id: 'claude-code', itemCount: 0 }, { id: 'openai-deprecations', itemCount: 0 }, { id: 'codex-resets', itemCount: 1 }],
+    updates: [...claudeCode, oldDeprecation],
+    knownIds: [],
+  }
+  const fitted = fitStateToMessageBudget(state)
+  const fittedUpdates = fitted.updates as Array<{ id: string, sourceId: string, version?: string | null }>
+  const keptVersions = [...new Set(fittedUpdates.filter(update => update.sourceId === 'claude-code').map(update => update.version))]
+  assert.ok(keptVersions.length >= 1 && keptVersions.length < versions.length)
+  assert.deepEqual(keptVersions, versions.slice(0, keptVersions.length).map(([version]) => version), 'the newest versions are kept')
+  for (const version of keptVersions) {
+    assert.equal(fittedUpdates.filter(update => update.version === version).length, 160, `${version} is kept whole`)
+  }
+  assert.equal(fittedUpdates.some(update => update.id === 'old-deprecation'), true)
+  assert.ok(new TextEncoder().encode(JSON.stringify({ type: 'radar:state', state: storedStateFor(fitted) })).byteLength <= 230 * 1024)
 })

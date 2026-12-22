@@ -41,7 +41,8 @@ export const SOURCE_DEFINITIONS = Object.freeze([
     id: 'claude-code', label: 'Claude Code', provider: 'anthropic', ai: 'anthropic', product: 'claude-code', kind: 'github-releases',
     repo: 'anthropics/claude-code',
     url: 'https://api.github.com/repos/anthropics/claude-code/releases?per_page=10',
-    publicUrl: 'https://github.com/anthropics/claude-code/releases', maxItems: 150, intervalSec: 3600,
+    // 近期每版常有 100 條以上，以版本數計：讀最近 10 版，放不進面板訊息時由 worker 從最舊的版本整版捨棄（trimByRelease）。
+    publicUrl: 'https://github.com/anthropics/claude-code/releases', maxItems: 1000, trimByRelease: true, intervalSec: 3600,
   },
   {
     id: 'gemini-api', label: 'Gemini API', provider: 'google', ai: 'google', product: 'api', kind: 'dated-markdown',
@@ -603,6 +604,89 @@ export function parseSource(definition, body) {
   if (definition.kind === 'dated-markdown') return parseDatedMarkdown(definition, body)
   if (definition.kind === 'github-releases') return parseGithubReleases(definition, body)
   throw new Error('unsupported_source_kind')
+}
+
+// storage 與面板訊息用的精簡格式：每則更新的物件鍵與重複值（來源、分類、版本、網址等）佔了一半以上的位元組，
+// 所以改成「值表＋固定欄位的列」。只在寫入 storage、送訊息時轉換，worker 與面板內部仍用原本的更新物件。
+// 列：[...PACKED_VALUE_FIELDS 在值表的索引（-1 表示沒有這個欄位）, id, title, 摘要模式, 摘要, subjects, position, 其他欄位?]
+// 摘要模式 0：摘要原文；1：摘要 = title + 這段；2：title 與摘要不是字串，放在其他欄位。subjects 沒有時為 0，position 沒有時為 -1。
+export const PACKED_UPDATES_VERSION = 1
+export const PACKED_VALUE_FIELDS = Object.freeze([
+  'sourceId', 'provider', 'product', 'category', 'changeType', 'publishedAt', 'publishedAtTime',
+  'version', 'previousVersion', 'sourceUrl', 'effectiveAt', 'replacement',
+])
+const PACKED_ROW_FIELDS = new Set([...PACKED_VALUE_FIELDS, 'id', 'title', 'summary', 'subjects', 'position'])
+
+export function packUpdates(updates) {
+  const values = []
+  const indexes = new Map()
+  const intern = (value) => {
+    const key = JSON.stringify(value)
+    let index = indexes.get(key)
+    if (index === undefined) {
+      index = values.length
+      values.push(value)
+      indexes.set(key, index)
+    }
+    return index
+  }
+  const rows = updates.map((update) => {
+    const row = PACKED_VALUE_FIELDS.map(field => (Object.hasOwn(update, field) && update[field] !== undefined ? intern(update[field]) : -1))
+    const textual = typeof update.title === 'string' && typeof update.summary === 'string'
+    const tail = textual && update.title.length > 0 && update.summary.startsWith(update.title)
+    const extra = {}
+    for (const [key, value] of Object.entries(update)) {
+      if (value !== undefined && (!PACKED_ROW_FIELDS.has(key) || (!textual && (key === 'title' || key === 'summary')))) extra[key] = value
+    }
+    row.push(
+      update.id,
+      textual ? update.title : 0,
+      textual ? (tail ? 1 : 0) : 2,
+      textual ? (tail ? update.summary.slice(update.title.length) : update.summary) : 0,
+      Array.isArray(update.subjects) ? update.subjects : 0,
+      Number.isSafeInteger(update.position) ? update.position : -1,
+    )
+    if (Object.keys(extra).length > 0) row.push(extra)
+    return row
+  })
+  return { v: PACKED_UPDATES_VERSION, values, rows }
+}
+
+// 讀不懂的列直接略過；欄位內容的檢查交給讀取端原本的驗證。
+export function unpackUpdates(packed) {
+  if (!packed || packed.v !== PACKED_UPDATES_VERSION || !Array.isArray(packed.values) || !Array.isArray(packed.rows)) return []
+  const { values } = packed
+  const fieldCount = PACKED_VALUE_FIELDS.length
+  const updates = []
+  for (const row of packed.rows) {
+    if (!Array.isArray(row) || row.length < fieldCount + 6 || row.length > fieldCount + 7) continue
+    const update = {}
+    let valid = true
+    for (const [column, field] of PACKED_VALUE_FIELDS.entries()) {
+      const index = row[column]
+      if (index === -1) continue
+      if (!Number.isSafeInteger(index) || index < 0 || index >= values.length) { valid = false; break }
+      update[field] = values[index]
+    }
+    const [id, title, summaryMode, summary, subjects, position, extra] = row.slice(fieldCount)
+    if (!valid || typeof id !== 'string') continue
+    update.id = id
+    if (summaryMode === 0 || summaryMode === 1) {
+      if (typeof title !== 'string' || typeof summary !== 'string') continue
+      update.title = title
+      update.summary = summaryMode === 1 ? `${title}${summary}` : summary
+    } else if (summaryMode !== 2) continue
+    if (subjects !== 0) update.subjects = subjects
+    if (position !== -1) update.position = position
+    if (extra !== undefined) {
+      if (!extra || typeof extra !== 'object' || Array.isArray(extra)) continue
+      for (const [key, value] of Object.entries(extra)) {
+        if (key !== '__proto__' && !Object.hasOwn(update, key)) update[key] = value
+      }
+    }
+    updates.push(update)
+  }
+  return updates
 }
 
 export function sortUpdates(updates) {

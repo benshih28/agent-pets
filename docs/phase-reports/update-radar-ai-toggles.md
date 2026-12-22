@@ -11,6 +11,8 @@
 2. 使用者想依設定精靈整合的 AI 決定預設顯示哪些雷達，之後會加 Gemini。插件 API 讀不到 adapter 安裝狀態，使用者決定只做面板手動勾選、預設全開，並和第 1 項一起發布。
 3. 使用者要求「幫我加上 gemini」：新增 Gemini 組與 Gemini API、Gemini CLI 兩個來源。
 4. 使用者問依 UI skill 是否有更好的位置，決定「改成插件設定頁的開關」：開關從面板「來源狀態」收合區移到宿主的插件設定表單。
+5. 使用者問「總覽／更新動態在兩個與三個時都一樣」：分頁列固定切三欄，關掉 OpenAI · Codex 後 Codex 重設分頁隱藏，剩下兩個分頁仍各佔 1/3、右邊空一格。
+6. 使用者要求「Claude Code 上限改成按版本數算」：近期每版 110～160 條，上限 150 條只放得下最新一版。完整收 3 版就超過面板訊息預算，使用者選「精簡資料格式後多收幾版」。
 
 ## 修正
 
@@ -35,24 +37,32 @@
   - `notificationEntries`：版本通知與同日通知改為依來源分組（任何 `github-releases` 來源、任何 `splitBullets` 來源），標題用來源名稱；Claude Code 的 dedupe key 不變。`isSafeSourceUrl` 對 GitHub 來源用 `repo` 判斷。
   - 面板：`groupKey` 支援 Gemini CLI 版本卡與 Gemini API 日期卡（加來源前綴，Claude 的鍵不變）；`safeSourceUrl` 允許 `aistudio.google.com/docs/` 與 `google-gemini/gemini-cli/releases`；來源標籤、供應商「Google」與篩選選項。
   - 權限：`network.hosts`、`links.hosts` 新增 `aistudio.google.com`（Gemini CLI 用既有的 `api.github.com`、`github.com`）。原本用 `ai.google.dev/gemini-api/docs/changelog.md.txt`，但它會 301 轉址到 `aistudio.google.com/docs/changelog.md.txt` 再到 `.md`，宿主擋下未宣告的主機而回 `host_not_allowed`；改成直接讀最終網址。
+- 分頁列（`ui/panel.css`）：`.radar-tabs` 改用 `grid-auto-flow: column` 與 `grid-auto-columns: minmax(0, 1fr)`，隱藏的分頁不佔欄。
+- Claude Code 以版本數收錄與精簡格式（`dist/core.js`、`dist/main.js`、`ui/panel.js`）
+  - `claude-code` 讀最近 10 版、整版收錄，`maxItems` 1000、`trimByRelease`。
+  - `fitStateToMessageBudget` 先整版捨棄 `trimByRelease` 來源最舊的版本（至少留一版），再照舊捨棄最舊項目；預算以存檔形式計算。`MAX_UPDATES` 改為 1000。
+  - `packUpdates`／`unpackUpdates`：值表＋固定欄位的列，摘要以標題開頭時只存後半段；`storedStateFor` 寫入 storage（`schemaVersion` 6，`packedUpdates`、只存額外的 `knownIds`），`panelStateFor` 送面板（不帶 `knownIds`）。`normalizeStoredState` 讀新舊兩種格式，`knownIds` 與 updates 的識別碼合併。
+  - 面板 `expandRadarState` 在 `receiveState` 開頭還原；舊格式原樣使用。
 - `plugin.json`：0.4.5。
-- `UI_DESIGN_SPEC.md`：新增 2.3.5。
+- `UI_DESIGN_SPEC.md`：新增 2.3.5、2.3.6。
 
 ## 驗證
 
 | Gate | 結果 |
 |---|---|
-| `tests/update-radar-plugin.test.mts` | 109／109 通過。AI 設定 4 項：`plugin.json` 每組一個預設開啟的布林設定且鍵與 `AI_GROUPS` 一致、`aiSettingsFrom` 的全關與讀不到；設定關掉的 AI 不抓取（含重新整理與單一來源重試）、全部關掉時全部顯示並存入 storage；在設定重新打開時立即抓取且不通知（含 Codex 重設）；啟動時設定優先於 storage 舊值。Gemini 新增 4 項：Gemini API 粗體標題、類型判斷、筆數與摘要上限、排除頁首；Gemini CLI 只收正式版、清理 PR 清單、cherry-pick 與只剩維護項目時的處理；Gemini 版本與同日通知與 Claude 分開；面板卡片鍵與連結白名單。其餘：`####` 日期標題與 What's new 排除且 id 與舊格式相同；每個來源都有 AI 組；面板過濾、Codex 頁籤處理、設定提示與全關說明，且面板沒有自畫開關 |
+| `tests/update-radar-plugin.test.mts` | 113／113 通過（第 5、6 項新增：分頁列不寫死欄數；精簡格式來回轉換一致、壞列略過、`__proto__` 不污染；面板還原與 worker 一致、舊格式原樣使用；存檔為精簡格式且重新載入後 updates 與 knownIds 相同；預算先整版捨棄 Claude Code 舊版本、保留其他來源的舊項目）。以下為第 1～4 項時的 109／109：AI 設定 4 項：`plugin.json` 每組一個預設開啟的布林設定且鍵與 `AI_GROUPS` 一致、`aiSettingsFrom` 的全關與讀不到；設定關掉的 AI 不抓取（含重新整理與單一來源重試）、全部關掉時全部顯示並存入 storage；在設定重新打開時立即抓取且不通知（含 Codex 重設）；啟動時設定優先於 storage 舊值。Gemini 新增 4 項：Gemini API 粗體標題、類型判斷、筆數與摘要上限、排除頁首；Gemini CLI 只收正式版、清理 PR 清單、cherry-pick 與只剩維護項目時的處理；Gemini 版本與同日通知與 Claude 分開；面板卡片鍵與連結白名單。其餘：`####` 日期標題與 What's new 排除且 id 與舊格式相同；每個來源都有 AI 組；面板過濾、Codex 頁籤處理、設定提示與全關說明，且面板沒有自畫開關 |
 | `update-radar` 測試 | 36／36 通過 |
-| 根目錄單元測試 | 2128 個，失敗 1 個為既有的 `quota-parsing.test.mts` Codex `auth.json` 刷新，與本次無關 |
+| 根目錄單元測試 | 第 6 項後 2132 個（第 1～4 項時 2128 個），失敗 1 個為既有的 `quota-parsing.test.mts` Codex `auth.json` 刷新，與本次無關 |
 | `vue-tsc --noEmit` | 通過 |
 | `tsc -p tsconfig.tests.json` | 24 個錯誤，與改動前相同 |
-| eslint | 307 個（改動前 306），多出 1 個是 `panel.js` 新程式用到 `document` 的 `no-undef`，與既有錯誤同一原因（`update-radar/` 未宣告 browser globals） |
+| eslint | 307 個（改動前 306），多出 1 個是 `panel.js` 新程式用到 `document` 的 `no-undef`，與既有錯誤同一原因（`update-radar/` 未宣告 browser globals）；第 5、6 項沒有增加 |
 | `git diff --check` | 通過 |
 | 實際頁面 | 以實際下載的 `changelog.md` 解析出 48 則，與使用者 storage 中 48 則的 id 比對，只有 12/21 GPT-6.2 Cyber 一則是新的，舊項目不會重發通知 |
 | 畫面 | headless Chromium 載入面板與使用者實際的 `radar-state`：423 寬全開、關 Claude、關 OpenAI · Codex（淺色與深色）、278 寬，隱藏行為正確、無溢出；加入實際抓到的 Gemini 資料後，Gemini API 日期卡與 Gemini CLI 版本卡（含上一版）顯示正常；改為插件設定後，來源狀態的設定提示與全關說明列顯示正常 |
 | 宿主網路實測 | 以 `electron/plugin-net.ts` 的 `PluginNetworkClient` 搭配 manifest 的主機清單實際請求：舊網址在只允許 `ai.google.dev` 時重現 `host_not_allowed`；新網址 `aistudio.google.com/docs/changelog.md` 回 200（93 KB）解析出 24 筆，Gemini CLI 回 200 解析出 19 筆 |
 | Gemini 實際資料 | `changelog.md`（93 KB）解析出 48 天份條目中的前 24 筆，標題為粗體開頭；Gemini CLI 前 10 筆 releases 只有 v0.74.0、v0.74.1 兩個正式版 |
+| Claude Code 版本數 | 以實際下載的最近 10 版 releases（899 條）加上使用者 storage 的其他來源模擬：保留 6 版（v2.1.349～v2.1.354，498 條），其他來源筆數不變；存檔 223 KB、面板訊息 211 KB（原格式需 459 KB）。headless Chromium 以這份精簡格式狀態載入面板，更新動態依序顯示 v2.1.354（160 項）、v2.1.353（137 項）、v2.1.352 版本卡與上一版標示 |
+| 分頁列 | headless Chromium：關掉 OpenAI · Codex 時兩個分頁平分整列，全開時三等分 |
 | 訊息大小 | 使用者目前狀態 226 KB（上限預算 230 KB）。加入 Gemini 後模擬 `fitStateToMessageBudget`：捨棄 17 筆最舊的停用公告（OpenAI 13、Claude 4），生效日都已過去；仍在未來生效的項目沒有被捨棄 |
 
 ## 已知限制
@@ -60,6 +70,7 @@
 - 不會依設定精靈自動決定；要自動需要主程式新增插件可讀的 adapter 狀態 API。
 - 插件設定頁由宿主繪製，本次只以 manifest 驗證與單元測試確認，未在實際 App 內操作設定表單。
 - 設定表單擋不住全部關掉，只能事後以全部顯示加說明處理。
-- 狀態訊息已接近 256 KB 上限，加入 Gemini 後最舊的停用公告會先被捨棄。
+- 狀態訊息仍以 230 KB 為預算：Claude Code 保留幾版取決於其他來源的大小與每版條數，至少留最新一版；還放不下時最舊的項目（例如已生效的停用公告）會先被捨棄。
+- 存檔格式改為 `schemaVersion` 6，降版回 0.4.4 以前會讀不懂新存檔而重新抓取（第一次只當基準、不通知）。
 - 不讀 Gemini 停用頁（HTML 表格），停用資訊以變更紀錄裡的公告為準。
 - 轉址修正前，從本資料夾執行的開發版 Gemini API 一直回 `host_not_allowed`（Gemini CLI 正常）；修正後需在實際 App 內確認讀取成功。

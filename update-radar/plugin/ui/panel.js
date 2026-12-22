@@ -385,6 +385,56 @@ function makeSkeletonBlock(parent, className, width = '') {
 }
 
 // 使用者在插件設定關掉的 AI：它的來源、更新與 Codex 重設都不顯示，worker 也不再抓取。
+// worker 以精簡格式（packedUpdates）存檔與送訊息，見 dist/core.js 的 packUpdates；面板沙盒載入不了 dist/，
+// 所以這裡另存一份還原函式，測試會比對兩邊結果一致。舊版存檔仍是 updates 陣列，原樣使用。
+const PACKED_UPDATES_VERSION = 1
+const PACKED_VALUE_FIELDS = Object.freeze([
+  'sourceId', 'provider', 'product', 'category', 'changeType', 'publishedAt', 'publishedAtTime',
+  'version', 'previousVersion', 'sourceUrl', 'effectiveAt', 'replacement',
+])
+
+function unpackUpdates(packed) {
+  if (!packed || packed.v !== PACKED_UPDATES_VERSION || !Array.isArray(packed.values) || !Array.isArray(packed.rows)) return []
+  const { values } = packed
+  const fieldCount = PACKED_VALUE_FIELDS.length
+  const updates = []
+  for (const row of packed.rows) {
+    if (!Array.isArray(row) || row.length < fieldCount + 6 || row.length > fieldCount + 7) continue
+    const update = {}
+    let valid = true
+    for (const [column, field] of PACKED_VALUE_FIELDS.entries()) {
+      const index = row[column]
+      if (index === -1) continue
+      if (!Number.isSafeInteger(index) || index < 0 || index >= values.length) { valid = false; break }
+      update[field] = values[index]
+    }
+    const [id, title, summaryMode, summary, subjects, position, extra] = row.slice(fieldCount)
+    if (!valid || typeof id !== 'string') continue
+    update.id = id
+    if (summaryMode === 0 || summaryMode === 1) {
+      if (typeof title !== 'string' || typeof summary !== 'string') continue
+      update.title = title
+      update.summary = summaryMode === 1 ? `${title}${summary}` : summary
+    } else if (summaryMode !== 2) continue
+    if (subjects !== 0) update.subjects = subjects
+    if (position !== -1) update.position = position
+    if (extra !== undefined) {
+      if (!extra || typeof extra !== 'object' || Array.isArray(extra)) continue
+      for (const [key, value] of Object.entries(extra)) {
+        if (key !== '__proto__' && !Object.hasOwn(update, key)) update[key] = value
+      }
+    }
+    updates.push(update)
+  }
+  return updates
+}
+
+function expandRadarState(radar) {
+  if (!radar || typeof radar !== 'object' || Array.isArray(radar.updates) || !radar.packedUpdates) return radar
+  const { packedUpdates, knownIds: _knownIds, ...rest } = radar
+  return { ...rest, updates: unpackUpdates(packedUpdates) }
+}
+
 function visibleRadarState(radar) {
   const disabled = Array.isArray(radar?.disabledAi) ? radar.disabledAi : []
   if (!radar || typeof radar !== 'object' || disabled.length === 0) return radar
@@ -2288,7 +2338,7 @@ const tabController = createTabController({
 })
 
 function receiveState(rawRadar) {
-  const radar = visibleRadarState(rawRadar)
+  const radar = visibleRadarState(expandRadarState(rawRadar))
   renderAiVisibility(radar)
   const updates = Array.isArray(radar?.updates) ? radar.updates : []
   const currentUnitKeys = new Set(groupUpdates(updates).map(group => {

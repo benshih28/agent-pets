@@ -3,19 +3,24 @@ import {
   SOURCE_DEFINITIONS,
   MAX_RETIREMENTS,
   localDateKey,
+  packUpdates,
   parseSource,
   parseXProfile,
   parseXSelfReplies,
   sortUpdates,
   truncate,
+  unpackUpdates,
   withVersionComparisons,
 } from './core.js'
 
 const STATE_KEY = 'radar-state'
-const STATE_SCHEMA_VERSION = 5
+// 6：updates 以 packUpdates 的精簡格式存成 packedUpdates，knownIds 只存不在 updates 裡的識別碼。
+const STATE_SCHEMA_VERSION = 6
 const HEARTBEAT_SECONDS = 300
-const MAX_UPDATES = 330
-const MAX_KNOWN_IDS = 800
+const MAX_UPDATES = 1000
+// 已不在 updates 裡、但仍要記得以免重發通知的識別碼上限；目前的 updates 本身一律算已知。
+const MAX_EXTRA_KNOWN_IDS = 800
+const MAX_KNOWN_IDS = MAX_UPDATES + MAX_EXTRA_KNOWN_IDS
 // 面板訊息上限是 256 KB（PLUGIN_UI_MESSAGE_MAX_BYTES）；超過時 postMessage 會被拒絕、面板整片空白，所以預留餘裕。
 const STATE_MESSAGE_BUDGET_BYTES = 230 * 1024
 const MAX_CONVERSATION_LOOKUPS = 5
@@ -287,8 +292,9 @@ function emptyState() {
 }
 
 function normalizeStoredState(value, now) {
-  if (!value || typeof value !== 'object' || ![1, 2, 3, 4, 5].includes(value.schemaVersion)) return null
-  const rawUpdates = Array.isArray(value.updates) ? value.updates.filter(isStoredUpdate) : []
+  if (!value || typeof value !== 'object' || ![1, 2, 3, 4, 5, 6].includes(value.schemaVersion)) return null
+  const storedUpdates = Array.isArray(value.updates) ? value.updates : unpackUpdates(value.packedUpdates)
+  const rawUpdates = storedUpdates.filter(isStoredUpdate)
   const today = localDateKey(new Date(now()), Intl.DateTimeFormat().resolvedOptions().timeZone)
   const xSourceId = SOURCE_DEFINITIONS.find(source => source.kind === 'x-public-profile')?.id
   const acceptedUpdates = rawUpdates.filter(update => update.sourceId !== xSourceId || update.publishedAt === today)
@@ -299,10 +305,12 @@ function normalizeStoredState(value, now) {
     const stored = Array.isArray(rawSources) ? rawSources.find(source => source?.id === definition.id) : null
     return normalizeSource(stored, definition, updates.filter(update => update.sourceId === definition.id).length)
   })
-  const knownIds = Array.isArray(value.knownIds)
+  const storedKnownIds = Array.isArray(value.knownIds)
     ? value.knownIds.filter(id => typeof id === 'string' && id.length <= 80
-      && (!/^x-\d{1,19}$/.test(id) || acceptedXIds.has(id))).slice(0, MAX_KNOWN_IDS)
+      && (!/^x-\d{1,19}$/.test(id) || acceptedXIds.has(id)))
     : []
+  // 第 6 版起 knownIds 不重複存 updates 的識別碼；舊版本兩邊都有，合併後結果相同。
+  const knownIds = [...new Set([...updates.map(update => update.id), ...storedKnownIds])].slice(0, MAX_KNOWN_IDS)
   const baselineSourceIds = value.schemaVersion === 1
     ? (knownIds.length ? ['openai-api'] : [])
     : (Array.isArray(value.baselineSourceIds)
@@ -412,13 +420,48 @@ async function fetchSource(api, definition, now, validators, hasCachedData) {
   }
 }
 
-function stateBytes(state) {
-  return new TextEncoder().encode(JSON.stringify({ type: 'radar:state', state })).byteLength
+// 寫進 storage 的形式。storage.set 與面板訊息都受 256 KB 上限，所以預算以這個（較大的）形式計算。
+export function storedStateFor(state) {
+  const { updates = [], knownIds = [], ...rest } = state
+  const currentIds = new Set(updates.map(update => update.id))
+  return {
+    ...rest,
+    packedUpdates: packUpdates(updates),
+    knownIds: knownIds.filter(id => !currentIds.has(id)).slice(0, MAX_EXTRA_KNOWN_IDS),
+  }
 }
 
-// 從最舊的項目開始捨棄，直到狀態放得進面板訊息；X 貼文只保留當天內容，通常已在最前面。
+// 面板不需要通知用的 knownIds。
+export function panelStateFor(state) {
+  const { knownIds: _knownIds, ...rest } = storedStateFor(state)
+  return rest
+}
+
+function stateBytes(state) {
+  return new TextEncoder().encode(JSON.stringify({ type: 'radar:state', state: storedStateFor(state) })).byteLength
+}
+
+// 以版本數計的來源（Claude Code）先整版捨棄最舊的版本，至少留最新一版；這樣其他來源的舊項目不會被它擠掉。
+function withoutOldestRelease(updates) {
+  for (const definition of SOURCE_DEFINITIONS) {
+    if (!definition.trimByRelease) continue
+    const versions = [...new Set(updates.filter(update => update.sourceId === definition.id && update.version)
+      .map(update => update.version))]
+    if (versions.length < 2) continue
+    const oldest = versions.sort(compareVersions)[0]
+    return updates.filter(update => update.sourceId !== definition.id || update.version !== oldest)
+  }
+  return null
+}
+
+// 放不進面板訊息時先整版捨棄版本來源的舊版本，仍放不下才從最舊的項目開始捨棄；X 貼文只保留當天內容，通常已在最前面。
 export function fitStateToMessageBudget(state) {
   let updates = state.updates
+  while (stateBytes({ ...state, updates }) > STATE_MESSAGE_BUDGET_BYTES) {
+    const trimmed = withoutOldestRelease(updates)
+    if (!trimmed) break
+    updates = trimmed
+  }
   while (updates.length > 0 && stateBytes({ ...state, updates }) > STATE_MESSAGE_BUDGET_BYTES) {
     updates = updates.slice(0, Math.max(0, updates.length - Math.max(1, Math.ceil(updates.length / 20))))
   }
@@ -519,11 +562,11 @@ export function createUpdateRadarRuntime(api, options = {}) {
   let refreshPromise = null
 
   async function postState() {
-    try { await api.ui.postMessage({ type: 'radar:state', state }) } catch {}
+    try { await api.ui.postMessage({ type: 'radar:state', state: panelStateFor(state) }) } catch {}
   }
 
   async function persist() {
-    try { await api.storage.set(STATE_KEY, state) } catch (error) {
+    try { await api.storage.set(STATE_KEY, storedStateFor(state)) } catch (error) {
       await api.log.warn('Update Radar storage write failed', errorCode(error))
     }
   }

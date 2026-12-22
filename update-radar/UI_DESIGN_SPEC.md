@@ -263,6 +263,17 @@ X 貼文來源從 @ajambrosino 改回 @thsottiaux（Tibo）。行為與 2.3.1 �
 
 ---
 
+### 2.3.6 Claude Code 以版本數收錄與精簡存檔格式（2026-12-22 使用者決策：「Claude Code 上限改成按版本數算」，方式選「精簡資料格式後多收幾版」）
+
+Claude Code 近期每版有 110～160 條說明，原本「最多 150 條」只放得下最新一版。面板訊息與 `storage.set` 都受 256 KB 上限（預算 230 KB），完整收 3 版就要 236 KB，所以同時改存檔格式。
+
+- 收錄：讀最近 10 版（`per_page=10`）、整版收錄；`maxItems` 改為 1000，只防單一版本異常地長。來源定義帶 `trimByRelease`。
+- 預算：放不進 230 KB 時，先從 Claude Code 最舊的版本整版捨棄（至少留最新一版），仍放不下才照舊從最舊的項目開始捨棄，其他來源的舊項目不會被 Claude Code 擠掉。整體上限 `MAX_UPDATES` 改為 1000。
+- 格式（`schemaVersion` 6）：`updates` 改存成 `packedUpdates`（`dist/core.js` 的 `packUpdates`：重複值放值表、每則一列固定欄位，摘要以標題開頭時只存後半段）；`knownIds` 只存不在 updates 裡的識別碼（最多 800），讀回時與 updates 的識別碼合併。worker 與面板內部仍用原本的更新物件，只在寫入 storage、送訊息時轉換。面板訊息不帶 `knownIds`。
+- 面板沙盒載入不了 `dist/`，所以 `ui/panel.js` 另存一份 `unpackUpdates`，測試比對兩邊結果一致。舊版存檔（`updates` 陣列）照常讀取。
+- 舊版本補進來不會發通知：版本通知只發比已知最新版更新的版本。
+- 以使用者實際資料模擬：Claude Code 由 1 版增為 6 版（v2.1.349～v2.1.354，共 498 條），其他來源一筆都沒捨棄；存檔 223 KB、面板訊息 211 KB，原格式同樣內容需要 459 KB。
+
 ## 3. 互動規則
 
 ### 3.1 頁籤
