@@ -9,6 +9,7 @@ import { parsePluginManifest } from '../electron/plugin-manifest.ts'
 import { PluginRegistry } from '../electron/plugin-registry.ts'
 import { PluginUiMessageGuard } from '../electron/plugin-ui-messages.ts'
 import {
+  AI_GROUPS,
   MAX_RETIREMENTS,
   SOURCE_DEFINITIONS,
   extractRetirements,
@@ -705,6 +706,43 @@ test('official parsers classify updates and compare Claude Code versions', () =>
   const compared = withVersionComparisons(parseGithubReleases(definition, githubReleases))
   assert.equal(compared[0].version, 'v2.1.0')
   assert.equal(compared[0].previousVersion, 'v2.0.0')
+})
+
+test('OpenAI changelog parser reads h4 day headings under a Full changelog section with the same ids', () => {
+  const nestedMarkdown = `# Changelog
+
+## What's new
+
+### Share live video in a voice session
+
+Set \`session.model\` to \`gpt-live-1.2\`.
+
+## Full changelog
+
+Upcoming deprecations are listed on the deprecations page.
+
+### October, 2026
+
+#### Oct 27
+
+Fix · Model: gpt-example
+
+Fixed image input handling for \`gpt-example\`.
+
+#### Oct 20
+
+Feature · API: v1/responses
+
+You can now choose 12-hour prompt caching in the API.
+
+### Not a date
+
+This trailing note is not part of any day.
+`
+  const nested = parseOpenAiChangelog(nestedMarkdown)
+  assert.deepEqual(nested.map(update => update.publishedAt), ['2026-10-27', '2026-10-20'])
+  assert.deepEqual(nested.map(update => update.id), parseOpenAiChangelog(updatedMarkdown).map(update => update.id))
+  assert.equal(nested.some(update => /live video|trailing note/.test(`${update.title} ${update.summary}`)), false)
 })
 
 function release(tag: string, publishedAt: string, bullets: string[]) {
@@ -1737,7 +1775,7 @@ test('Update Radar Phase 3 cards use one disclosure and retain accessible unit i
 
 test('Update Radar expanded unit keys survive redraws and are pruned only when data removes the card', () => {
   const panelSource = fs.readFileSync(path.join(pluginRoot, 'ui/panel.js'), 'utf8')
-  const receiveStateStart = panelSource.lastIndexOf('function receiveState(radar)')
+  const receiveStateStart = panelSource.lastIndexOf('function receiveState(rawRadar)')
   const receiveStateEnd = panelSource.indexOf('\n}\n', receiveStateStart)
   const receiveStateSource = panelSource.slice(receiveStateStart, receiveStateEnd + 2)
   const source = ['isXPost', 'findThreadRootId', 'groupKey', 'byPosition', 'groupUpdates'].map(panelFunctionSource).join('\n') + `\n${receiveStateSource}`
@@ -1746,6 +1784,10 @@ test('Update Radar expanded unit keys survive redraws and are pruned only when d
     state,
     tabController: { receiveState: (radar: unknown) => radar },
     renderXProfileLabels: () => {},
+    visibleRadarState: (radar: unknown) => radar,
+    renderAiVisibility: () => {},
+    elements: { tabs: { reset: { hidden: false } } },
+    activateTab: () => {},
   }) as (radar: unknown) => unknown
   const radar = { updates: [
     { id: 'release-item', sourceId: 'claude-code', version: 'v2.1.316', position: 0 },
@@ -2684,4 +2726,96 @@ test('the panel reads the X label and avatar from the state it receives', () => 
     assert.equal(fallback.xProfileUsername(), '')
     assert.equal(fallback.xProfileLabel(), 'X')
   }
+})
+
+test('every radar source belongs to one AI group the panel can turn off', () => {
+  const groupIds = new Set<string>(AI_GROUPS.map(group => group.id))
+  assert.ok(groupIds.size >= 2)
+  for (const definition of SOURCE_DEFINITIONS) assert.ok(groupIds.has(definition.ai), `${definition.id} has no AI group`)
+})
+
+test('turning an AI off stops its fetches and keeps at least one AI on', async () => {
+  const fixture = createApiFixture()
+  const runtime = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+  await runtime.start()
+  const handler = fixture.getPanelHandler()!
+  await handler({ type: 'radar:set-ai', ai: 'anthropic', enabled: false })
+  assert.deepEqual([...runtime.getState().disabledAi], ['anthropic'])
+  const panelState = fixture.panelMessages.filter(message => message.type === 'radar:state').at(-1)?.state as { disabledAi: string[], aiGroups: Array<{ id: string }> }
+  assert.deepEqual(panelState.disabledAi, ['anthropic'])
+  assert.deepEqual(panelState.aiGroups.map(group => group.id), AI_GROUPS.map(group => group.id))
+
+  const callsBefore = fixture.fetchCalls.length
+  await handler({ type: 'radar:refresh' })
+  const urls = fixture.fetchCalls.slice(callsBefore).map(call => call.url)
+  assert.ok(urls.some(url => url.endsWith('/changelog.md')))
+  assert.equal(urls.some(url => url.includes('platform.claude.com') || url.startsWith('https://api.github.com/')), false)
+  await handler({ type: 'radar:retry-source', sourceId: 'claude-code' })
+  assert.equal(fixture.fetchCalls.slice(callsBefore).some(call => call.url.startsWith('https://api.github.com/')), false)
+
+  await handler({ type: 'radar:set-ai', ai: 'openai', enabled: false })
+  assert.deepEqual([...runtime.getState().disabledAi], ['anthropic'])
+  await handler({ type: 'radar:set-ai', ai: 'gemini', enabled: false })
+  assert.deepEqual([...runtime.getState().disabledAi], ['anthropic'])
+  assert.deepEqual((fixture.storage.get('radar-state') as { disabledAi: string[] }).disabledAi, ['anthropic'])
+})
+
+test('turning an AI back on refetches it without notifying what appeared while it was off', async () => {
+  const fixture = createApiFixture()
+  const runtime = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+  await runtime.start()
+  const handler = fixture.getPanelHandler()!
+  await handler({ type: 'radar:set-ai', ai: 'openai', enabled: false })
+  fixture.setOpenAiBody(updatedMarkdown)
+  fixture.setCodexStatus(codexResetPayload({ id: '2115330127886463299', announcedAt: '2026-10-28T07:30:00.000Z' }))
+  fixture.setNow('2026-10-28T09:00:00.000Z')
+  const notificationsBefore = fixture.notifications.length
+  await handler({ type: 'radar:set-ai', ai: 'openai', enabled: true })
+  const after = runtime.getState() as unknown as {
+    disabledAi: string[], updates: Array<{ title: string }>, codexReset: { latestReset: { id: string } } | null, baselineSourceIds: string[]
+  }
+  assert.deepEqual([...after.disabledAi], [])
+  assert.equal(after.updates.some(update => update.title.includes('image input handling')), true)
+  assert.equal(after.codexReset?.latestReset.id, '2115330127886463299')
+  assert.equal(fixture.notifications.length, notificationsBefore)
+  assert.ok(after.baselineSourceIds.includes('openai-api'))
+})
+
+test('stored AI choices survive a restart, and a stored value that turns every AI off is ignored', async () => {
+  for (const [stored, expected] of [[['anthropic'], ['anthropic']], [['openai', 'anthropic'], []], [['gemini', 7], []]] as const) {
+    const fixture = createApiFixture()
+    const first = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+    await first.start()
+    fixture.storage.set('radar-state', { ...(fixture.storage.get('radar-state') as object), disabledAi: stored })
+    const second = createUpdateRadarRuntime(fixture.api, { now: fixture.now })
+    await second.start()
+    assert.deepEqual([...second.getState().disabledAi], expected)
+  }
+})
+
+test('the panel hides the sources, updates and Codex reset of an AI that is turned off', () => {
+  type VisibleRadar = { sources: Array<{ id: string }>, updates: Array<{ id: string }>, codexReset: unknown, baselineSourceIds: string[] }
+  const visibleRadarState = runInNewContext(`(${panelFunctionSource('visibleRadarState')})`) as (radar: unknown) => VisibleRadar
+  const radar = {
+    disabledAi: ['openai'],
+    sources: [{ id: 'openai-api', ai: 'openai' }, { id: 'codex-resets', ai: 'openai' }, { id: 'claude-code', ai: 'anthropic' }],
+    updates: [{ id: 'a', sourceId: 'openai-api' }, { id: 'b', sourceId: 'claude-code' }],
+    codexReset: { latestReset: { id: 'r' } },
+    baselineSourceIds: ['openai-api', 'claude-code'],
+  }
+  const visible = visibleRadarState(radar)
+  assert.deepEqual(visible.sources.map(source => source.id), ['claude-code'])
+  assert.deepEqual(visible.updates.map(update => update.id), ['b'])
+  assert.equal(visible.codexReset, null)
+  assert.deepEqual([...visible.baselineSourceIds], ['claude-code'])
+  const legacy = { sources: [{ id: 'openai-api' }], updates: [], codexReset: null }
+  assert.equal(visibleRadarState(legacy), legacy)
+
+  const panelSource = fs.readFileSync(path.join(pluginRoot, 'ui/panel.js'), 'utf8')
+  const receiveStart = panelSource.lastIndexOf('function receiveState(rawRadar)')
+  const receive = panelSource.slice(receiveStart, panelSource.indexOf('\n}\n', receiveStart) + 2)
+  assert.match(receive, /const radar = visibleRadarState\(rawRadar\)/)
+  assert.match(receive, /state\.activeTab === 'reset' && elements\.tabs\.reset\.hidden\) activateTab\('overview'\)/)
+  assert.match(panelFunctionSource('renderOverview'), /renderAiToggles\(disclosure\.region\)/)
+  assert.match(panelFunctionSource('setAiEnabled'), /type: 'radar:set-ai', ai, enabled/)
 })

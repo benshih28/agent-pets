@@ -34,6 +34,7 @@ const state = {
   expanded: new Set(),
   disclosures: new Map(),
   detail: null,
+  pendingAi: null,
 }
 let codexResetCountdownTimer = null
 let codexResetCountdownTick = null
@@ -380,6 +381,84 @@ function makeSkeletonBlock(parent, className, width = '') {
   block.setAttribute('aria-hidden', 'true')
   parent.append(block)
   return block
+}
+
+// 使用者在來源狀態關掉的 AI：它的來源、更新與 Codex 重設都不顯示，worker 也不再抓取。
+function visibleRadarState(radar) {
+  const disabled = Array.isArray(radar?.disabledAi) ? radar.disabledAi : []
+  if (!radar || typeof radar !== 'object' || disabled.length === 0) return radar
+  const sources = Array.isArray(radar.sources) ? radar.sources.filter(source => !disabled.includes(source.ai)) : []
+  const visibleIds = new Set(sources.map(source => source.id))
+  return {
+    ...radar,
+    sources,
+    updates: Array.isArray(radar.updates) ? radar.updates.filter(update => visibleIds.has(update.sourceId)) : [],
+    codexReset: visibleIds.has('codex-resets') ? radar.codexReset : null,
+    baselineSourceIds: Array.isArray(radar.baselineSourceIds) ? radar.baselineSourceIds.filter(id => visibleIds.has(id)) : [],
+  }
+}
+
+function isSourceTurnedOff(predicate, radar = state.radar) {
+  const disabled = Array.isArray(radar?.disabledAi) ? radar.disabledAi : []
+  const sources = Array.isArray(radar?.sources) ? radar.sources : []
+  return disabled.length > 0 && !sources.some(predicate)
+}
+
+function renderAiToggles(parent) {
+  const groups = Array.isArray(state.radar?.aiGroups) ? state.radar.aiGroups : []
+  if (groups.length < 2) return
+  const disabled = Array.isArray(state.radar?.disabledAi) ? state.radar.disabledAi : []
+  const enabledCount = groups.filter(group => !disabled.includes(group.id)).length
+  const focusedAi = document.activeElement?.dataset?.ai
+  const section = appendText(parent, 'div', 'ai-toggle-list', '')
+  section.setAttribute('role', 'group')
+  section.setAttribute('aria-labelledby', 'ai-toggle-heading')
+  appendText(section, 'p', 'ai-toggle-heading', '顯示的 AI').id = 'ai-toggle-heading'
+  for (const group of groups) {
+    const enabled = !disabled.includes(group.id)
+    const onlyOne = enabled && enabledCount === 1
+    const button = appendText(section, 'button', 'ai-toggle', '')
+    button.type = 'button'
+    button.dataset.ai = group.id
+    button.setAttribute('role', 'switch')
+    button.setAttribute('aria-checked', String(enabled))
+    appendText(button, 'span', 'ai-toggle-label', group.label)
+    const track = appendText(button, 'span', 'switch-track', '')
+    track.setAttribute('aria-hidden', 'true')
+    track.append(document.createElement('span'))
+    if (onlyOne) button.setAttribute('aria-describedby', 'ai-toggle-hint')
+    button.disabled = onlyOne || state.pendingAi !== null
+    setBusy(button, state.pendingAi === group.id)
+    button.addEventListener('click', () => { void setAiEnabled(group.id, !enabled) })
+    if (focusedAi === group.id) window.requestAnimationFrame(() => button.focus({ preventScroll: true }))
+  }
+  if (enabledCount === 1) appendText(section, 'p', 'ai-toggle-hint', '至少要顯示一個 AI。').id = 'ai-toggle-hint'
+}
+
+async function setAiEnabled(ai, enabled) {
+  if (state.pendingAi !== null) return
+  state.pendingAi = ai
+  renderOverview()
+  try {
+    const result = await api.ui.postMessage({ type: 'radar:set-ai', ai, enabled })
+    if (!result?.delivered) throw new Error('not_delivered')
+  } catch {
+    state.pendingAi = null
+    setGlobalStatus('插件沒有回應，請確認已啟用。')
+    renderOverview()
+  }
+}
+
+function renderAiVisibility(radar) {
+  const resetOff = isSourceTurnedOff(source => source.id === 'codex-resets', radar)
+  elements.tabs.reset.hidden = resetOff
+  elements.codexOverviewStatus.hidden = resetOff
+  elements.xSummarySection.hidden = isSourceTurnedOff(source => source.provider === 'x', radar)
+  for (const option of elements.provider.options) {
+    if (!option.value) continue
+    option.hidden = isSourceTurnedOff(source => source.provider === option.value, radar)
+    if (option.hidden && elements.provider.value === option.value) elements.provider.value = ''
+  }
 }
 
 function currentSources() {
@@ -2085,6 +2164,7 @@ function renderOverview() {
   }
   const sourceMessage = appendText(disclosure.region, 'p', 'source-status-message', '失敗的來源會自動重試，已有資料會保留。')
   sourceMessage.setAttribute('aria-live', 'off')
+  renderAiToggles(disclosure.region)
   elements.sources = appendText(disclosure.region, 'div', 'source-grid', '')
   elements.sourceStatus.replaceChildren(disclosure.root)
   renderSources()
@@ -2239,7 +2319,10 @@ const tabController = createTabController({
   },
 })
 
-function receiveState(radar) {
+function receiveState(rawRadar) {
+  const radar = visibleRadarState(rawRadar)
+  state.pendingAi = null
+  renderAiVisibility(radar)
   const updates = Array.isArray(radar?.updates) ? radar.updates : []
   const currentUnitKeys = new Set(groupUpdates(updates).map(group => {
     const first = group.updates[0]
@@ -2248,6 +2331,7 @@ function receiveState(radar) {
   for (const unitKey of state.expanded) {
     if (!currentUnitKeys.has(unitKey)) state.expanded.delete(unitKey)
   }
+  if (state.activeTab === 'reset' && elements.tabs.reset.hidden) activateTab('overview')
   const result = tabController.receiveState(radar)
   renderXProfileLabels()
   return result
@@ -2263,11 +2347,12 @@ for (const id of TAB_IDS) {
 }
 
 elements.tabList.addEventListener('keydown', (event) => {
-  const current = TAB_IDS.indexOf(state.activeTab)
-  const next = nextTabIndex(event.key, current, TAB_IDS.length)
+  const tabIds = TAB_IDS.filter(id => !elements.tabs[id].hidden)
+  const current = tabIds.indexOf(state.activeTab)
+  const next = nextTabIndex(event.key, current, tabIds.length)
   if (next === null) return
   event.preventDefault()
-  const id = TAB_IDS[next]
+  const id = tabIds[next]
   elements.tabs[id].focus()
   activateTab(id)
 })

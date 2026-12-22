@@ -226,6 +226,26 @@ X 貼文來源從 @ajambrosino 改回 @thsottiaux（Tibo）。行為與 2.3.1 �
 
 **歷史紀錄**：依使用者決策暫不實作，不修改 worker 或資料格式，也不留空殼或「即將推出」文字。
 
+### 2.3.5 面板選擇顯示的 AI（2026-12-22 使用者決策：「依照設定精靈整合的 AI 決定預設顯示哪些 AI 雷達，之後會加 Gemini」→ 選擇「只做面板手動勾選」）
+
+插件 API 讀不到設定精靈裝了哪些 AI，所以不自動偵測；在總覽「來源狀態」收合區內、來源列上方加「顯示的 AI」開關，預設全開：
+
+```
+來源狀態                         3/3 正常 · 上次檢查 …   ˄
+失敗的來源會自動重試，已有資料會保留。
+顯示的 AI
+OpenAI · Codex                                    (○  )
+Claude                                            (  ●)
+至少要顯示一個 AI。
+Claude Platform …
+```
+
+- 分組寫在 `dist/core.js` 的 `AI_GROUPS`，每個來源以 `ai` 欄位歸組：`openai`（OpenAI API、OpenAI Deprecations、@thsottiaux、Codex 重設）、`anthropic`（Claude Platform、Claude Models、Claude Code）。加 Gemini 時只加一組並標記它的來源，面板不必改。
+- worker 把關掉的組存在 `radar-state.disabledAi`，關掉的來源不抓取、不通知，資料保留；重新打開時把它的來源移出基準，第一次讀到的內容（含 Codex 重設）只當新基準、不補發通知。至少要留一組開著：最後一組的開關停用並顯示提示，worker 也拒絕全部關掉，讀到全部關掉的舊值時視為全開。
+- 面板以 `visibleRadarState` 在收到狀態時濾掉關掉的來源、更新與 Codex 重設，其餘畫面沿用原本的 render 函式。關掉 OpenAI · Codex 時隱藏「Codex 重設」頁籤（左右鍵也跳過它）、總覽 Codex 列與 @thsottiaux 今日列；篩選的來源選項隱藏沒有可見來源的供應商。
+- 開關為 `role="switch"` 的按鈕，沿用時間切換的 `switch-track`；送出後等 worker 回傳新狀態前全部停用並 `aria-busy`。
+- 本節修改了 0.3 所列「訊息格式不可改動」：`radar:state` 多 `aiGroups`、`disabledAi` 兩欄，面板多送 `radar:set-ai { ai, enabled }`。
+
 ### 2.4 重用清單（不新增 UI 依賴）
 
 | 需要 | 重用 |

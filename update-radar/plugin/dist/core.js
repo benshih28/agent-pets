@@ -3,40 +3,46 @@ const X_PROFILE_USERNAME = 'thsottiaux'
 function xProfileSource(username) {
   const profileUrl = `https://x.com/${username}`
   return {
-    id: `x-${username}`, label: `@${username}`, provider: 'x', product: 'social', kind: 'x-public-profile', username,
+    id: `x-${username}`, label: `@${username}`, provider: 'x', ai: 'openai', product: 'social', kind: 'x-public-profile', username,
     url: profileUrl, publicUrl: profileUrl, maxItems: 20, intervalSec: 600,
   }
 }
 
+// 面板可以整組關掉的 AI；每個來源用 ai 欄位歸到其中一組。之後加 Gemini 時在這裡加一組，再把它的來源標成同一個 id。
+export const AI_GROUPS = Object.freeze([
+  Object.freeze({ id: 'openai', label: 'OpenAI · Codex' }),
+  Object.freeze({ id: 'anthropic', label: 'Claude' }),
+])
+
 export const SOURCE_DEFINITIONS = Object.freeze([
   {
-    id: 'openai-api', label: 'OpenAI API', provider: 'openai', product: 'api', kind: 'dated-markdown',
+    id: 'openai-api', label: 'OpenAI API', provider: 'openai', ai: 'openai', product: 'api', kind: 'dated-markdown',
     url: 'https://developers.openai.com/api/docs/changelog.md',
     publicUrl: 'https://developers.openai.com/api/docs/changelog', splitBullets: false, maxItems: 48, intervalSec: 3600,
   },
   {
-    id: 'openai-deprecations', label: 'OpenAI Deprecations', provider: 'openai', product: 'api', kind: 'dated-markdown',
+    id: 'openai-deprecations', label: 'OpenAI Deprecations', provider: 'openai', ai: 'openai', product: 'api', kind: 'dated-markdown',
     url: 'https://developers.openai.com/api/docs/deprecations.md',
     publicUrl: 'https://developers.openai.com/api/docs/deprecations', splitBullets: false, maxItems: 32, intervalSec: 3600,
   },
   {
-    id: 'anthropic-platform', label: 'Claude Platform', provider: 'anthropic', product: 'api', kind: 'dated-markdown',
+    id: 'anthropic-platform', label: 'Claude Platform', provider: 'anthropic', ai: 'anthropic', product: 'api', kind: 'dated-markdown',
     url: 'https://platform.claude.com/docs/en/release-notes/overview.md',
     publicUrl: 'https://platform.claude.com/docs/en/release-notes/overview', splitBullets: true, maxItems: 48, intervalSec: 3600,
   },
   {
-    id: 'anthropic-model-deprecations', label: 'Claude Models', provider: 'anthropic', product: 'model', kind: 'dated-markdown',
+    id: 'anthropic-model-deprecations', label: 'Claude Models', provider: 'anthropic', ai: 'anthropic', product: 'model', kind: 'dated-markdown',
     url: 'https://platform.claude.com/docs/en/about-claude/model-deprecations.md',
     publicUrl: 'https://platform.claude.com/docs/en/about-claude/model-deprecations', splitBullets: false, maxItems: 24, intervalSec: 3600,
   },
   {
-    id: 'claude-code', label: 'Claude Code', provider: 'anthropic', product: 'claude-code', kind: 'github-releases',
+    id: 'claude-code', label: 'Claude Code', provider: 'anthropic', ai: 'anthropic', product: 'claude-code', kind: 'github-releases',
     url: 'https://api.github.com/repos/anthropics/claude-code/releases?per_page=10',
     publicUrl: 'https://github.com/anthropics/claude-code/releases', maxItems: 150, intervalSec: 3600,
   },
   xProfileSource(X_PROFILE_USERNAME),
   {
-    id: 'codex-resets', label: 'Codex 重設', provider: 'codex', product: 'quota', kind: 'codex-reset-status',
+    id: 'codex-resets', label: 'Codex 重設', provider: 'codex', ai: 'openai', product: 'quota', kind: 'codex-reset-status',
     url: 'https://codex-resets.com/api/v1/status', publicUrl: 'https://codex-resets.com/', maxItems: 0, intervalSec: 600,
   },
 ])
@@ -239,8 +245,9 @@ function extractDatedSections(markdown) {
     if (current?.lines.some(line => line.trim())) sections.push(current)
     current = null
   }
+  // OpenAI 變更紀錄在 2026-12 改成「## Full changelog / ### 月份 / #### 日期」，日期標題多降了一層。
   for (const line of lines) {
-    const heading = line.match(/^(#{2,3})\s+(.+?)\s*$/)
+    const heading = line.match(/^(#{2,4})\s+(.+?)\s*$/)
     if (heading) {
       const month = heading[2].match(/^[A-Za-z]+,\s*(\d{4})$/)
       if (month) { push(); contextYear = Number(month[1]); continue }
@@ -248,13 +255,15 @@ function extractDatedSections(markdown) {
       if (publishedAt) {
         push()
         current = {
+          level: heading[1].length,
           publishedAt,
           headingTitle: heading[2].replace(/^\d{4}-\d{2}-\d{2}:?\s*/, '').replace(/^[A-Za-z]+\s+\d{1,2}(?:,\s*\d{4})?:?\s*/, '').trim(),
           lines: [],
         }
         continue
       }
-      if (current && heading[1].length <= 2) push()
+      // 比日期標題高一層以上的非日期標題代表日期段落結束；日期在 ## 或 ### 時沿用只有 ## 才結束的規則。
+      if (current && heading[1].length < Math.max(current.level, 3)) push()
     }
     if (current) current.lines.push(line)
   }

@@ -1,4 +1,5 @@
 import {
+  AI_GROUPS,
   SOURCE_DEFINITIONS,
   MAX_RETIREMENTS,
   localDateKey,
@@ -24,6 +25,7 @@ const X_LOGIN_REQUIRED_RETRY_SECONDS = 6 * 60 * 60
 const SOURCE_BY_ID = new Map(SOURCE_DEFINITIONS.map(source => [source.id, source]))
 const CODEX_RESET_STATUS_URL = 'https://codex-resets.com/api/v1/status'
 const OBSERVED_RESET_DEDUPE_MS = 12 * 60 * 60 * 1000
+const AI_GROUP_IDS = new Set(AI_GROUPS.map(group => group.id))
 
 function isoNow(now) {
   return new Date(now()).toISOString()
@@ -208,6 +210,7 @@ function emptySource(definition) {
     id: definition.id,
     label: definition.label,
     provider: definition.provider,
+    ai: definition.ai,
     ...(definition.username ? { username: definition.username } : {}),
     status: 'idle',
     itemCount: 0,
@@ -249,9 +252,22 @@ function responseValidators(headers) {
   return normalizeValidators({ etag: headers?.etag, lastModified: headers?.['last-modified'] })
 }
 
+// 使用者在面板關掉的 AI；至少要留一組，所以全部關掉的值視為沒有關掉任何一組。
+function normalizeDisabledAi(value) {
+  if (!Array.isArray(value)) return []
+  const disabled = [...new Set(value.filter(id => AI_GROUP_IDS.has(id)))]
+  return disabled.length < AI_GROUPS.length ? disabled : []
+}
+
+function isSourceEnabled(state, definition) {
+  return !state.disabledAi.includes(definition.ai)
+}
+
 function emptyState() {
   return {
     schemaVersion: STATE_SCHEMA_VERSION,
+    aiGroups: AI_GROUPS,
+    disabledAi: [],
     sources: SOURCE_DEFINITIONS.map(emptySource),
     updates: [],
     codexReset: null,
@@ -287,6 +303,8 @@ function normalizeStoredState(value, now) {
         : [])
   return {
     schemaVersion: STATE_SCHEMA_VERSION,
+    aiGroups: AI_GROUPS,
+    disabledAi: normalizeDisabledAi(value.disabledAi),
     sources,
     updates,
     codexReset: normalizeStoredCodexReset(value.codexReset),
@@ -561,6 +579,7 @@ export function createUpdateRadarRuntime(api, options = {}) {
     const selected = sourceIds ? new Set(sourceIds) : null
     const current = now()
     return SOURCE_DEFINITIONS.filter((definition) => {
+      if (!isSourceEnabled(state, definition)) return false
       if (selected && !selected.has(definition.id)) return false
       if (force) return true
       const source = state.sources.find(item => item.id === definition.id)
@@ -635,7 +654,7 @@ export function createUpdateRadarRuntime(api, options = {}) {
         }
         const collected = response.value
         if (definition.id === 'codex-resets') {
-          if (shouldNotifyCodexReset(codexReset, collected, lastNotifiedCodexReset)) {
+          if (baseline.has(definition.id) && shouldNotifyCodexReset(codexReset, collected, lastNotifiedCodexReset)) {
             resetToNotify = collected.latestReset
             lastNotifiedCodexReset = { id: collected.latestReset.id, announcedAt: collected.latestReset.announcedAt }
           }
@@ -688,6 +707,8 @@ export function createUpdateRadarRuntime(api, options = {}) {
     const previousUpdates = state.updates
     state = fitStateToMessageBudget({
       schemaVersion: STATE_SCHEMA_VERSION,
+      aiGroups: AI_GROUPS,
+      disabledAi: state.disabledAi,
       sources: nextSources.map(source => ({
         ...source,
         itemCount: source.id === 'codex-resets' ? (codexReset ? 1 : 0) : compared.filter(update => update.sourceId === source.id).length,
@@ -707,6 +728,30 @@ export function createUpdateRadarRuntime(api, options = {}) {
     return state
   }
 
+  // 關掉的 AI 不再抓取，資料留著。重新打開時把它的來源移出基準，第一次讀到的內容只當成新基準、不補發通知。
+  async function setAiEnabled(ai, enabled) {
+    if (!AI_GROUP_IDS.has(ai) || typeof enabled !== 'boolean') return
+    if (refreshPromise) await refreshPromise
+    const disabledAi = enabled
+      ? state.disabledAi.filter(id => id !== ai)
+      : [...new Set([...state.disabledAi, ai])]
+    // 關掉最後一個開著的 AI 不算數，面板也會停用那個開關。
+    const unchanged = disabledAi.length === state.disabledAi.length
+    if (unchanged || disabledAi.length >= AI_GROUPS.length) {
+      await postState()
+      return
+    }
+    const sourceIds = SOURCE_DEFINITIONS.filter(definition => definition.ai === ai).map(definition => definition.id)
+    state = {
+      ...state,
+      disabledAi,
+      baselineSourceIds: enabled ? state.baselineSourceIds.filter(id => !sourceIds.includes(id)) : state.baselineSourceIds,
+    }
+    await persist()
+    await postState()
+    if (enabled) await refresh({ force: true, sourceIds })
+  }
+
   function refresh(options) {
     if (refreshPromise) return refreshPromise
     refreshPromise = performRefresh(options).finally(() => { refreshPromise = null })
@@ -723,6 +768,7 @@ export function createUpdateRadarRuntime(api, options = {}) {
       if (message.type === 'radar:retry-source' && SOURCE_BY_ID.has(message.sourceId)) {
         await refresh({ force: true, sourceIds: [message.sourceId] })
       }
+      if (message.type === 'radar:set-ai') await setAiEnabled(message.ai, message.enabled)
     })
     await refresh()
     api.schedule.every(HEARTBEAT_SECONDS, () => { void refresh() })
