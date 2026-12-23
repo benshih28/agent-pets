@@ -3010,7 +3010,7 @@ test('the X account is named once in the plugin bundle and everything else deriv
 
   const occurrences = pluginBundleFiles(pluginRoot).flatMap((file) => {
     const matches = fs.readFileSync(file, 'utf8').split('\n').filter(line => line.includes(username))
-    return matches.map(line => `${path.relative(pluginRoot, file)}: ${line.trim()}`)
+    return matches.map(line => `${path.relative(pluginRoot, file).replaceAll('\\', '/')}: ${line.trim()}`)
   })
   assert.deepEqual(occurrences, [`dist/core.js: const X_PROFILE_USERNAME = '${username}'`])
 })

@@ -663,16 +663,16 @@ export function parseSource(definition, body) {
   throw new Error('unsupported_source_kind')
 }
 
-// storage 與面板訊息用的精簡格式：每則更新的物件鍵與重複值（來源、分類、版本、網址等）佔了一半以上的位元組，
-// 所以改成「值表＋固定欄位的列」。只在寫入 storage、送訊息時轉換，worker 與面板內部仍用原本的更新物件。
-// 列：[...PACKED_VALUE_FIELDS 在值表的索引（-1 表示沒有這個欄位）, id, title, 摘要模式, 摘要, subjects, position, 其他欄位?]
-// 摘要模式 0：摘要原文；1：摘要 = title + 這段。subjects 沒有時為 0，position 沒有時為 -1。
 // GitHub 原文連結只接受該 repo 的 releases 頁本身或它底下的路徑；worker 與面板共用，`/releases-other` 這類前綴相同的路徑不放行。
 export function isGithubReleasePath(repo, pathname) {
   const base = `/${repo}/releases`
   return pathname === base || pathname.startsWith(`${base}/`)
 }
 
+// storage 與面板訊息用的精簡格式：每則更新的物件鍵與重複值（來源、分類、版本、網址等）佔了一半以上的位元組，
+// 所以改成「值表＋固定欄位的列」。只在寫入 storage、送訊息時轉換，worker 與面板內部仍用原本的更新物件。
+// 列：[...PACKED_VALUE_FIELDS 在值表的索引（-1 表示沒有這個欄位）, id, title, 摘要模式, 摘要, subjects, position, 其他欄位?]
+// 摘要模式 0：摘要原文；1：摘要 = title + 這段。subjects 沒有時為 0，position 沒有時為 -1。
 export const PACKED_UPDATES_VERSION = 1
 export const PACKED_VALUE_FIELDS = Object.freeze([
   'sourceId', 'provider', 'product', 'category', 'changeType', 'publishedAt', 'publishedAtTime',
