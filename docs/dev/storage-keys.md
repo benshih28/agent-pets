@@ -1,6 +1,6 @@
 # Renderer localStorage key registry
 
-renderer 存在 localStorage 的每個 key 都寫在 `src/utils/storage-keys.ts` 的 `STORAGE_KEYS`，讀寫一律經過 `src/utils/local-storage.ts`。表用 `as const satisfies Record<string, StorageKeyDefinition<…>>` 檢查形狀，並以 `deepFreeze`（`src/types/freeze.ts`）凍結。`src/` 內不要再直接呼叫 `localStorage`，也不要再寫 key 字面值。
+renderer 存在 localStorage 的每個 key 都寫在 `src/utils/storage-keys.ts` 的 `STORAGE_KEYS`，讀寫一律經過 `src/utils/local-storage.ts`。表用 `as const satisfies Record<string, StorageKeyDefinition<…>>` 檢查形狀，並以 `deepFreeze`（`shared/types/freeze.ts`）凍結。`src/` 內不要再直接呼叫 `localStorage`，也不要再寫 key 字面值。
 
 這裡只放單一使用者的介面偏好與快取。需要可靠持久化、跨裝置或主程序要讀的資料（XP、成就、桌面偏好、視窗位置）由主程序寫進 `userData`，不放這裡。
 
@@ -84,4 +84,4 @@ renderer 存在 localStorage 的每個 key 都寫在 `src/utils/storage-keys.ts`
 
 改名或刪除既有 key 等於清掉使用者的設定：先在 phase report 寫好遷移方式（讀舊 key、寫新 key），再更新測試的期望值。
 
-`src/utils/storage-keys.ts` 與 `local-storage.ts` 會被 Node 測試直接載入（經 `src/i18n.ts`、`useTheme.ts`、`pet-defaults.ts`），所以執行期 import 只用相對路徑（見 agent-pets-conventions §1）。主題的值域與型別因此搬到沒有 import 的 `src/types/theme.ts`，`useTheme.ts` 轉出原名稱。
+`src/utils/storage-keys.ts` 與 `local-storage.ts` 會被 Node 測試直接載入（經 `src/i18n.ts`、`useTheme.ts`、`pet-defaults.ts`），所以不能依賴 Vite 才有的東西。主題的值域與型別因此搬到沒有 import 的 `src/types/theme.ts`，`useTheme.ts` 轉出原名稱。

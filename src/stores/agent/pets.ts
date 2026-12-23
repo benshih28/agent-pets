@@ -1,9 +1,12 @@
 import { computed, ref } from 'vue'
-import { isAgentFamilyKey } from '@/types/agent'
-import type { PetBehaviorManifest, PluginSkinPetSource } from '@/types/pet'
-import { readStored, writeStored } from '@/utils/local-storage'
-import { isPluginSkinPetId } from '@/utils/pet-id'
-import { DEFAULT_PET_ID, STORAGE_KEYS } from '@/utils/storage-keys'
+import { isAgentFamilyKey } from '#shared/types/agent.ts'
+import type { PetAssetResult } from '#shared/types/pet-asset.ts'
+import type { PetBehaviorManifest, PluginSkinPetSource } from '#shared/types/pet.ts'
+import type { ElectronAPI } from '#shared/ipc/contract.ts'
+import { backend } from '#src/backend.ts'
+import { readStored, writeStored } from '#src/utils/local-storage.ts'
+import { isPluginSkinPetId } from '#shared/utils/pet-id.ts'
+import { DEFAULT_PET_ID, STORAGE_KEYS } from '#src/utils/storage-keys.ts'
 
 export interface PetEntry {
   id: string
@@ -83,17 +86,18 @@ export function usePets(deps: PetsDeps) {
     if (routedPetId && routedWasRemoved) activeRemovedIds.add(routedPetId)
 
     await loadPets()
-    if (selectedWasRemoved || routedWasRemoved) setPet(DEFAULT_PET_ID)
+    // 只退回被移除的那個選擇；路由指定的寵物消失時 activePetId 本來就會退回。
+    if (selectedWasRemoved) setPet(DEFAULT_PET_ID)
     for (const [familyKey] of removedFamilyEntries) setFamilyPet(familyKey, DEFAULT_PET_ID)
 
     if (activeRemovedIds.size > 0) {
-      void window.electronAPI?.notifyPluginSkinFallback([...activeRemovedIds])
+      void backend()?.notifyPluginSkinFallback([...activeRemovedIds])
     }
   }
 
   async function loadPets() {
     try {
-      const list = await window.electronAPI?.loadPets()
+      const list = await backend()?.loadPets()
       if (list) {
         pets.value = list
       }
@@ -102,16 +106,30 @@ export function usePets(deps: PetsDeps) {
     }
   }
 
-  async function renamePet(petId: string, newName: string) {
-    const ok = await window.electronAPI?.renameCustomPet(petId, newName)
-    if (ok) {
-      const pet = petsById.value.get(petId)
-      if (pet) pet.displayName = newName
+  const DONE: PetAssetResult = { ok: true, value: true }
+
+  /** 沒有後端或呼叫丟例外都當成失敗，呼叫端只需要看回傳值。 */
+  async function assetCall(call: (api: ElectronAPI) => Promise<PetAssetResult>): Promise<PetAssetResult> {
+    const api = backend()
+    if (!api) return { ok: false, error: 'failed' }
+    try {
+      return await call(api)
+    } catch {
+      return { ok: false, error: 'failed' }
     }
   }
 
-  async function removePet(petId: string) {
-    if (petId === DEFAULT_PET_ID) return
+  async function renamePet(petId: string, newName: string): Promise<PetAssetResult> {
+    const result = await assetCall(api => api.renameCustomPet(petId, newName))
+    if (result.ok) {
+      const pet = petsById.value.get(petId)
+      if (pet) pet.displayName = newName
+    }
+    return result
+  }
+
+  async function removePet(petId: string): Promise<PetAssetResult> {
+    if (petId === DEFAULT_PET_ID) return DONE
 
     const pet = petsById.value.get(petId)
     if (pet?.builtIn) {
@@ -120,7 +138,8 @@ export function usePets(deps: PetsDeps) {
         writeStored(STORAGE_KEYS.hiddenBuiltinPets, hiddenBuiltinIds.value)
       }
     } else {
-      await window.electronAPI?.removeCustomPet(petId)
+      const result = await assetCall(api => api.removeCustomPet(petId))
+      if (!result.ok) return result
       pets.value = pets.value.filter(p => p.id !== petId)
     }
 
@@ -134,6 +153,7 @@ export function usePets(deps: PetsDeps) {
       }
     }
     void deps.refreshProjectPets()
+    return DONE
   }
 
   return {

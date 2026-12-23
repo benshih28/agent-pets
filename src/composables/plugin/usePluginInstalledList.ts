@@ -1,8 +1,8 @@
 import { computed, ref, type ComputedRef, type Ref } from 'vue'
-import { locale, t } from '@/i18n'
-import type { PluginPanelPlugin, PluginPanelSnapshot } from '@/types/plugin'
-import { isKeyFingerprint } from '@/types/id-patterns'
-import { resolvePluginIconUrl } from '@/utils/plugin-icon'
+import { locale, t } from '#src/i18n.ts'
+import type { PluginPanelPlugin, PluginPanelSnapshot } from '#shared/types/plugin.ts'
+import { isKeyFingerprint } from '#shared/types/id-patterns.ts'
+import { resolvePluginIconUrl } from '#src/utils/plugin-icon.ts'
 
 export type PluginInstalledFilter = 'all' | 'enabled' | 'updates' | 'issues'
 

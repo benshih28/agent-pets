@@ -1,5 +1,5 @@
-import type { PetImportAtlas } from '../types/pet-import.ts'
-import { PET_ATLAS_MOTIONS, PET_ATLAS_ROW_NAMES } from '../types/pet-atlas.ts'
+import type { PetImportAtlas } from '#shared/types/pet-import.ts'
+import { PET_ATLAS_MOTIONS, PET_ATLAS_ROW_NAMES } from '#shared/types/pet-atlas.ts'
 
 /** 和 PetAnimation 播的 idle 格數一致。 */
 export const PREVIEW_IDLE_FRAMES = PET_ATLAS_MOTIONS.idle.frameDurations.length

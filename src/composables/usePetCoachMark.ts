@@ -1,8 +1,8 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { useAgentStore } from '@/stores/agentStore'
-import type { BubbleKind } from '@/utils/feed-arbiter'
-import { STORAGE_KEYS } from '@/utils/storage-keys'
-import { readStored, writeStored } from '@/utils/local-storage'
+import { useAgentStore } from '#src/stores/agentStore.ts'
+import type { BubbleKind } from '#src/utils/feed-arbiter.ts'
+import { STORAGE_KEYS } from '#src/utils/storage-keys.ts'
+import { readStored, writeStored } from '#src/utils/local-storage.ts'
 
 const COACH_VISIBLE_MS = 20_000
 

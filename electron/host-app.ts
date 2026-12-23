@@ -1,4 +1,4 @@
-import { HOST_APPS, type AgentHost, type HostAppId } from '../src/types/host-app.ts'
+import { HOST_APPS, type AgentHost, type HostAppId } from '#shared/types/host-app.ts'
 
 // Everything here is attacker-controllable by any local token holder, so each value is shape-checked and mapped onto the fixed allowlist.
 

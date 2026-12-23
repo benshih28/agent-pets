@@ -1,6 +1,7 @@
-import { isPluginErrorCode, type PluginErrorCode } from '../src/types/plugin.ts'
-import { clonePluginThemeSnapshot, isPluginThemeSnapshot, type PluginThemeSnapshot } from '../src/types/plugin-theme.ts'
-import { isRecord } from './value-guards.ts'
+import { CodedError } from './coded-error.ts'
+import { isPluginErrorCode, type PluginErrorCode } from '#shared/types/plugin-errors.ts'
+import { clonePluginThemeSnapshot, isPluginThemeSnapshot, type PluginThemeSnapshot } from '#shared/types/plugin-theme.ts'
+import { isRecord } from '#shared/utils/value-guards.ts'
 
 // preload 與主程序的 PluginPanelViewController 共用同一份白名單。
 export const PLUGIN_PANEL_API_METHODS = Object.freeze([
@@ -53,23 +54,19 @@ export interface PluginPanelPublicApi {
 
 const PANEL_METHODS: ReadonlySet<string> = new Set(PLUGIN_PANEL_API_METHODS)
 
-function codedError(code: PluginPanelApiErrorCode): Error & { code: PluginPanelApiErrorCode } {
-  return Object.assign(new Error(code), { code })
-}
-
 function unwrapResponse(response: unknown): unknown {
-  if (!isRecord(response) || typeof response.ok !== 'boolean') throw codedError('invalid_request')
+  if (!isRecord(response) || typeof response.ok !== 'boolean') throw new CodedError('invalid_request')
   if (response.ok) return response.value
   const code = isPluginErrorCode(response.error) ? response.error : 'invalid_request'
-  throw codedError(code)
+  throw new CodedError(code)
 }
 
 export function createPluginPanelPublicApi(transport: PluginPanelApiTransport): PluginPanelPublicApi {
   const invoke = async (method: PluginPanelApiMethod, args: unknown[]): Promise<unknown> => {
-    if (!PANEL_METHODS.has(method)) throw codedError('not_permitted')
+    if (!PANEL_METHODS.has(method)) throw new CodedError('not_permitted')
     try { return unwrapResponse(await transport.invoke(method, args)) } catch (error) {
       if (error && typeof error === 'object' && 'code' in error && isPluginErrorCode(error.code)) throw error
-      throw codedError('disabled')
+      throw new CodedError('disabled')
     }
   }
   return Object.freeze({
@@ -109,7 +106,7 @@ export function createPluginPanelPublicApi(transport: PluginPanelApiTransport): 
     ui: Object.freeze({
       postMessage: async (data: unknown) => await invoke('ui.postMessage', [data]) as { delivered: boolean },
       onMessage: (callback: (data: unknown) => void) => {
-        if (typeof callback !== 'function') throw codedError('invalid_request')
+        if (typeof callback !== 'function') throw new CodedError('invalid_request')
         return transport.onMessage(data => {
           try { callback(data) } catch {}
         })
@@ -118,11 +115,11 @@ export function createPluginPanelPublicApi(transport: PluginPanelApiTransport): 
     theme: Object.freeze({
       get: async () => {
         const value = await invoke('theme.get', [])
-        if (!isPluginThemeSnapshot(value)) throw codedError('invalid_request')
+        if (!isPluginThemeSnapshot(value)) throw new CodedError('invalid_request')
         return clonePluginThemeSnapshot(value)
       },
       onDidChange: (callback: (snapshot: PluginThemeSnapshot) => void) => {
-        if (typeof callback !== 'function') throw codedError('invalid_request')
+        if (typeof callback !== 'function') throw new CodedError('invalid_request')
         if (!transport.onThemeChange) return () => {}
         return transport.onThemeChange(value => {
           if (!isPluginThemeSnapshot(value)) return

@@ -7,7 +7,7 @@ const files = readdirSync(dir).filter(name => name.endsWith('.vue'))
 const srcRoot = new URL('../src/', import.meta.url)
 const read = (name: string) => {
   const source = readFileSync(new URL(name, dir), 'utf8')
-  const external = [...source.matchAll(/<style\b[^>]*\bsrc="@\/([^"]+)"/g)].map(match => readFileSync(new URL(match[1], srcRoot), 'utf8'))
+  const external = [...source.matchAll(/<style\b[^>]*\bsrc="#src\/([^"]+)"/g)].map(match => readFileSync(new URL(match[1], srcRoot), 'utf8'))
   return [source, ...external].join('\n')
 }
 

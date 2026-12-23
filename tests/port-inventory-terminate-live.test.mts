@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { PluginLocalPortsController } from '../electron/plugin-local-ports.ts'
 import { createPortInventory } from '../electron/port-inventory.ts'
 import { createProcessControl } from '../electron/port-inventory-process-control.ts'
+import { tempDirectory } from './support/temp-dir.mts'
 
 const SUPPORTED: ReadonlySet<string> = new Set(['darwin', 'linux', 'win32'])
 const PLUGIN = 'live-plugin'
@@ -95,12 +95,9 @@ function killQuietly(pid: number | undefined): void {
 }
 
 test('terminate ends exactly the spawned server and reports terminated', { skip: !SUPPORTED.has(process.platform), timeout: 90_000 }, async t => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-terminate-live-'))
+  const directory = tempDirectory(t, 'agent-pets-terminate-live-')
   const server = await start(SIMPLE_SERVER, directory)
-  t.after(() => {
-    killQuietly(server.child.pid)
-    fs.rmSync(directory, { recursive: true, force: true })
-  })
+  t.after(() => killQuietly(server.child.pid))
   const { controller, confirmed } = harness(() => [server.child.pid!])
   const id = await idForPid(controller, server.child.pid!, server.port)
   assert.deepEqual(await controller.terminate(PLUGIN, id, true), { ok: true, value: { result: 'terminated' } })
@@ -110,13 +107,9 @@ test('terminate ends exactly the spawned server and reports terminated', { skip:
 })
 
 test('terminate reports still_listening when another process keeps the shared listening socket open (terminated on Windows)', { skip: !SUPPORTED.has(process.platform), timeout: 90_000 }, async t => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-terminate-live-'))
+  const directory = tempDirectory(t, 'agent-pets-terminate-live-')
   const server = await start(SHARED_HANDLE_SERVER, directory)
-  t.after(() => {
-    killQuietly(server.worker)
-    killQuietly(server.child.pid)
-    fs.rmSync(directory, { recursive: true, force: true })
-  })
+  t.after(() => { killQuietly(server.worker); killQuietly(server.child.pid) })
   const { controller, confirmed } = harness(() => [server.child.pid!])
   const id = await idForPid(controller, server.child.pid!, server.port)
   // Windows 的 listening socket 隨建立它的程序一起關閉，即使另一個程序持有複製的 handle；POSIX 上 fd 由子程序持有，port 仍在監聽。
@@ -128,12 +121,9 @@ test('terminate reports still_listening when another process keeps the shared li
 })
 
 test('terminate on a token whose process already exited is gone and signals nothing', { skip: !SUPPORTED.has(process.platform), timeout: 90_000 }, async t => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-terminate-live-'))
+  const directory = tempDirectory(t, 'agent-pets-terminate-live-')
   const server = await start(SIMPLE_SERVER, directory)
-  t.after(() => {
-    killQuietly(server.child.pid)
-    fs.rmSync(directory, { recursive: true, force: true })
-  })
+  t.after(() => killQuietly(server.child.pid))
   const { controller } = harness(() => [server.child.pid!])
   const id = await idForPid(controller, server.child.pid!, server.port)
   server.child.kill('SIGKILL')
@@ -142,12 +132,9 @@ test('terminate on a token whose process already exited is gone and signals noth
 })
 
 test('process control signals only the process whose start time matches, and the start time is stable between reads', { skip: !SUPPORTED.has(process.platform), timeout: 90_000 }, async t => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-terminate-live-'))
+  const directory = tempDirectory(t, 'agent-pets-terminate-live-')
   const server = await start(SIMPLE_SERVER, directory)
-  t.after(() => {
-    killQuietly(server.child.pid)
-    fs.rmSync(directory, { recursive: true, force: true })
-  })
+  t.after(() => killQuietly(server.child.pid))
   const pid = server.child.pid!
   const read = async () => (await createPortInventory().list({ fresh: true })).entries.find(item => item.pid === pid && item.port === server.port)
   const first = await read()
@@ -155,9 +142,15 @@ test('process control signals only the process whose start time matches, and the
   assert.equal((await read())?.startedAt, first.startedAt)
   if (process.platform === 'linux') assert.equal(first.startedAt % 10, 0, 'Linux start times come from /proc ticks, not whole seconds')
   const control = createProcessControl()
-  assert.equal(await control.signal(pid, first.startedAt + 1000, true), 'gone')
+  const stale = control.target(pid, first.startedAt + 1000)
+  const target = control.target(pid, first.startedAt)
+  t.after(() => {
+    stale.close()
+    target.close()
+  })
+  assert.equal(await stale.signal(true), 'gone')
   assert.equal(control.isAlive(pid), true)
-  assert.equal(await control.signal(pid, first.startedAt, true), 'sent')
+  assert.equal(await target.signal(true), 'sent')
   await server.exited
   assert.equal(control.isAlive(pid), false)
 })

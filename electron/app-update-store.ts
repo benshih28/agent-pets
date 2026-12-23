@@ -1,8 +1,8 @@
 import * as path from 'node:path'
 import { isAppReleaseUrl, isValidAppVersion } from './app-update.ts'
-import { readBoundedJson, writeJsonAtomic } from './desktop-preferences.ts'
-import { isRecord } from './value-guards.ts'
-import type { AppUpdateResult } from '../src/types/app-update.ts'
+import { readJsonOrNull, writeJsonAtomic } from './storage/json-file.ts'
+import { isRecord } from '#shared/utils/value-guards.ts'
+import type { AppUpdateResult } from '#shared/types/app-update.ts'
 
 export interface AppUpdateStored {
   enabled: boolean
@@ -56,7 +56,7 @@ export class AppUpdateStore {
   }
 
   get(): AppUpdateStored {
-    this.cache ??= sanitizeAppUpdateStored(readBoundedJson(this.filePath))
+    this.cache ??= sanitizeAppUpdateStored(readJsonOrNull(this.filePath))
     return this.cache
   }
 

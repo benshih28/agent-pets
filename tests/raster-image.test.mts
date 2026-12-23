@@ -1,18 +1,15 @@
 import assert from 'node:assert/strict'
-import * as fs from 'node:fs'
-import * as os from 'node:os'
-import * as path from 'node:path'
 import test from 'node:test'
 import { strToU8, zipSync } from 'fflate'
 import { parsePetBehaviorManifest } from '../electron/pet-behavior-manifest.ts'
 import { sanitizePetId } from '../electron/pet-id.ts'
-import { parsePetZip, type ParsePetZipOptions } from '../electron/pet-import.ts'
-import { isSupportedRasterImage, rasterContentType, readImageAnimated, readImageOrientation, readImageSize, validateSpriteSheet } from '../electron/pet-sprite-validation.ts'
-import { checkPanelThemePackagedImage, checkPanelThemeUserImage } from '../electron/plugin-panel-themes.ts'
+import { parsePetZip, type ParsePetZipOptions } from '../electron/pet-import/kit.ts'
+import { isSupportedRasterImage, rasterContentType, readImageAnimated, readImageOrientation, readImageSize, validateSpriteSheet } from '#shared/utils/pet-sprite-validation.ts'
+import { checkPanelThemePackagedImage, checkPanelThemeUserImage } from '#shared/panel-theme/panel-themes.ts'
 import { PluginRegistry } from '../electron/plugin-registry.ts'
-import { rasterImageTypeIn, sniffRasterImageType } from '../electron/raster-image.ts'
+import { rasterImageTypeIn, sniffRasterImageType } from '#shared/utils/raster-image.ts'
 import { jpeg, png, webp } from './support/panel-theme-fixtures.mts'
-import { removeTempTree } from './support/temp-dir.mts'
+import { tempDirectory } from './support/temp-dir.mts'
 
 type RasterType = 'image/png' | 'image/jpeg' | 'image/webp'
 
@@ -125,11 +122,6 @@ test('pet import decides by content, not by the file extension', () => {
   }
 })
 
-function withUserData(run: (directory: string) => void): void {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-raster-image-'))
-  try { run(directory) } finally { removeTempTree(directory) }
-}
-
 const PLUGIN_BASE = { id: 'sample-plugin', name: { 'zh-TW': '測試', 'en-US': 'Test' }, version: '1.0.0', apiVersion: '1', author: 'Test', permissions: {} }
 
 function iconArchive(iconPath: string, icon: Uint8Array): Uint8Array {
@@ -147,27 +139,26 @@ function skinArchive(spritesheet: string, sprite: Uint8Array): Uint8Array {
   })
 }
 
-test('plugin archive icon and skin entries: PNG and WebP only, by content, whatever the extension', () => {
-  withUserData(userData => {
-    const registry = new PluginRegistry(userData)
-    for (const [name, data] of Object.entries(HEADER_SAMPLES) as [HeaderSample, Uint8Array][]) {
-      const accepted = PLUGIN_ARCHIVE_ACCEPTS[name]
-      for (const iconPath of ['icon.png', 'icon.webp']) {
-        const result = registry.planInstall(iconArchive(iconPath, data))
-        assert.equal(result.ok ? 'ok' : result.error, accepted ? 'ok' : 'invalid_icon', `${name} as ${iconPath}`)
-      }
-      for (const spritesheet of ['skins/fox.png', 'skins/fox.webp']) {
-        const result = registry.planInstall(skinArchive(spritesheet, data))
-        assert.equal(result.ok ? 'ok' : result.error, accepted ? 'ok' : 'invalid_manifest', `${name} as ${spritesheet}`)
-      }
+test('plugin archive icon and skin entries: PNG and WebP only, by content, whatever the extension', (t) => {
+  const userData = tempDirectory(t, 'agent-pets-raster-image-')
+  const registry = new PluginRegistry(userData)
+  for (const [name, data] of Object.entries(HEADER_SAMPLES) as [HeaderSample, Uint8Array][]) {
+    const accepted = PLUGIN_ARCHIVE_ACCEPTS[name]
+    for (const iconPath of ['icon.png', 'icon.webp']) {
+      const result = registry.planInstall(iconArchive(iconPath, data))
+      assert.equal(result.ok ? 'ok' : result.error, accepted ? 'ok' : 'invalid_icon', `${name} as ${iconPath}`)
     }
-    for (const [label, data, accepted] of [['png', png(64, 64), true], ['webp', webp(64, 64), true], ['jpeg', jpeg(64, 64), false]] as const) {
-      const icon = registry.planInstall(iconArchive('icon.png', data))
-      assert.equal(icon.ok ? 'ok' : icon.error, accepted ? 'ok' : 'invalid_icon', `${label} icon`)
-      const skin = registry.planInstall(skinArchive('skins/fox.webp', data))
-      assert.equal(skin.ok ? 'ok' : skin.error, accepted ? 'ok' : 'invalid_manifest', `${label} skin`)
+    for (const spritesheet of ['skins/fox.png', 'skins/fox.webp']) {
+      const result = registry.planInstall(skinArchive(spritesheet, data))
+      assert.equal(result.ok ? 'ok' : result.error, accepted ? 'ok' : 'invalid_manifest', `${name} as ${spritesheet}`)
     }
-  })
+  }
+  for (const [label, data, accepted] of [['png', png(64, 64), true], ['webp', webp(64, 64), true], ['jpeg', jpeg(64, 64), false]] as const) {
+    const icon = registry.planInstall(iconArchive('icon.png', data))
+    assert.equal(icon.ok ? 'ok' : icon.error, accepted ? 'ok' : 'invalid_icon', `${label} icon`)
+    const skin = registry.planInstall(skinArchive('skins/fox.webp', data))
+    assert.equal(skin.ok ? 'ok' : skin.error, accepted ? 'ok' : 'invalid_manifest', `${label} skin`)
+  }
 })
 
 test('panel theme images: packaged PNG and WebP, user PNG, JPEG and WebP; malformed headers are image_invalid', () => {

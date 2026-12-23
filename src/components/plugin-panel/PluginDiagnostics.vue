@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { t } from '@/i18n'
-import Button from '@/components/ui/Button.vue'
-import Chip from '@/components/ui/Chip.vue'
-import Select from '@/components/ui/Select.vue'
-import { usePluginController } from '@/composables/plugin/context'
-import type { PluginBrokerLogEntry } from '@/types/plugin'
+import { t } from '#src/i18n.ts'
+import Button from '#src/components/ui/Button.vue'
+import Chip from '#src/components/ui/Chip.vue'
+import Select from '#src/components/ui/Select.vue'
+import { usePluginController } from '#src/composables/plugin/context.ts'
+import type { PluginBrokerLogEntry } from '#shared/types/plugin.ts'
 
-const {
-  logs, diagnostics, selectedPluginId, refreshDiagnostics, diagnosticTime, diagnosticCodeLabel, diagnosticTechnical, setStatus,
-} = usePluginController()
+const controller = usePluginController()
+const { setStatus } = controller.shell
+const { selectedPluginId } = controller.list
+const { logs, diagnostics, refreshDiagnostics, diagnosticTime, diagnosticCodeLabel, diagnosticTechnical } = controller.diagnostics
 
 type LevelFilter = 'all' | 'error' | 'warn'
 const level = ref<LevelFilter>('all')

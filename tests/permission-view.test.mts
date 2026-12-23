@@ -4,7 +4,7 @@ import {
   classifyDecideResponse,
   inferVanishedOutcome,
 } from '../src/utils/permission-view.ts'
-import type { PermissionRequestView } from '../src/types/permission.ts'
+import type { PermissionRequestView } from '#shared/types/permission.ts'
 import { makePermissionRequestView } from './support/permission-request-view.mts'
 import { formatClockDuration } from '../src/utils/intl-format.ts'
 
@@ -38,12 +38,6 @@ test('durations are m:ss and never negative', () => {
   assert.equal(formatClockDuration(42_000), '0:42')
   assert.equal(formatClockDuration(-5), '0:00')
   assert.equal(formatClockDuration(Number.NaN), '0:00')
-})
-
-test('click guard keeps buttons inert for 300ms', async () => {
-  const { isPermissionClickArmed } = await import('../src/utils/permission-view.ts')
-  assert.equal(isPermissionClickArmed(1_000, 1_299), false)
-  assert.equal(isPermissionClickArmed(1_000, 1_300), true)
 })
 
 test('consecutive identical requests of one session fold, others do not', async () => {

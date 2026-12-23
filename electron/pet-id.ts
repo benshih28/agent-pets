@@ -1,6 +1,6 @@
 const WINDOWS_RESERVED_NAME = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i
 
-export function sanitizePetId(id: string): string | null {
+export function sanitizePetId(id: unknown): string | null {
   if (typeof id !== 'string') return null
   const cleaned = id.replace(/[^a-zA-Z0-9_\-.]/g, '')
   if (cleaned.length === 0 || cleaned.length > 64) return null

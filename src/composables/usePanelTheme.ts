@@ -1,15 +1,17 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { resolvedTheme } from '@/composables/useTheme'
-import { isPanelThemeFit, isPanelThemePosition, type PanelThemeCatalogEntry, type PanelThemeFit, type PanelThemeMode, type PanelThemePosition, type PanelThemeState } from '@/types/panel-theme'
+import { backend } from '#src/backend.ts'
+import { resolvedTheme } from '#src/composables/useTheme.ts'
+import { isPanelThemeFit, isPanelThemePosition, type PanelThemeCatalogEntry, type PanelThemeFit, type PanelThemeMode, type PanelThemePosition, type PanelThemeState } from '#shared/types/panel-theme.ts'
+import { PANEL_THEME_OVERLAY_CEILING, PANEL_THEME_OVERLAY_FLOOR } from '#shared/panel-theme/panel-themes.ts'
 import {
   activePanelTheme,
-  diffPanelThemeProperties,
   isPanelThemeAssetUrl,
   isPanelThemeFontAlias,
   isPanelThemePropertyValue,
   panelThemeTargetProperties,
   type PanelThemeMediaFlags,
-} from '@/utils/panel-theme-css'
+} from '#src/utils/panel-theme-css.ts'
+import { createRootStyleApplier } from '#src/utils/root-style-applier.ts'
 
 export interface PanelThemeBackdropView {
   url: string
@@ -24,6 +26,7 @@ export interface PanelThemeBackdropView {
 const FONT_LOAD_TIMEOUT_MS = 1500
 
 export const panelThemeState = shallowRef<PanelThemeState | null>(null)
+export const anyPanelThemeSlotSet = computed(() => Boolean(panelThemeState.value?.slots.light.ref || panelThemeState.value?.slots.dark.ref))
 
 export function setPanelThemeState(next: PanelThemeState | null): void {
   panelThemeState.value = next
@@ -34,7 +37,7 @@ let refreshInFlight: Promise<void> | null = null
 export function refreshPanelThemeState(): Promise<void> {
   refreshInFlight ??= (async () => {
     try {
-      const result = await window.electronAPI?.getPanelThemeState()
+      const result = await backend()?.getPanelThemeState()
       if (result?.ok) panelThemeState.value = result.value
     } catch {
       // 即時廣播（onPanelThemeChanged）之後仍會更新狀態。
@@ -69,34 +72,43 @@ export function validBackdrop(view: PanelThemeBackdropView | null): PanelThemeBa
   if (!view || !isPanelThemeAssetUrl(view.url) || !isPanelThemePropertyValue('--organic-bg', view.overlayColor)) return null
   if (!isPanelThemeFit(view.fit) || !isPanelThemePosition(view.position)) return null
   const inRange = (value: number, min: number, max: number) => typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max
-  if (!inRange(view.opacity, 0.2, 1) || !inRange(view.overlayOpacity, 0.5, 0.95) || !Number.isInteger(view.blur) || !inRange(view.blur, 0, 24)) return null
+  if (!inRange(view.opacity, 0.2, 1) || !inRange(view.overlayOpacity, PANEL_THEME_OVERLAY_FLOOR, PANEL_THEME_OVERLAY_CEILING) || !Number.isInteger(view.blur) || !inRange(view.blur, 0, 24)) return null
   return view
 }
 
-export function panelThemePreviewBackdrop(entry: PanelThemeCatalogEntry | null, mode: PanelThemeMode, forcedColors: boolean): PanelThemeBackdropView | null {
-  const modeState = entry?.modes[mode]
-  if (!modeState || forcedColors) return null
-  const user = modeState.userImage?.current
-  if (user) {
-    return validBackdrop({ url: user.url, fit: user.fit, position: user.position, opacity: 1, blur: user.blur, overlayColor: modeState.userImage!.overlayColor, overlayOpacity: user.dim })
+/** 使用者自己的圖優先，否則用主題的背景圖；網址不合格就退到下一個來源。 */
+function backdropOf(modeState: PanelThemeCatalogEntry['modes'][PanelThemeMode]): PanelThemeBackdropView | null {
+  const user = modeState?.userImage?.current
+  if (user && isPanelThemeAssetUrl(user.url)) {
+    return { url: user.url, fit: user.fit, position: user.position, opacity: 1, blur: user.blur, overlayColor: modeState!.userImage!.overlayColor, overlayOpacity: user.dim }
   }
-  const background = modeState.background
-  return background.type === 'image'
-    ? validBackdrop({ url: background.url, fit: background.fit, position: background.position, opacity: background.opacity, blur: background.blur, overlayColor: background.overlay.color, overlayOpacity: background.overlay.opacity })
-    : null
+  const background = modeState?.background
+  if (background?.type !== 'image' || !isPanelThemeAssetUrl(background.url)) return null
+  return {
+    url: background.url,
+    fit: background.fit,
+    position: background.position,
+    opacity: background.opacity,
+    blur: background.blur,
+    overlayColor: background.overlay.color,
+    overlayOpacity: background.overlay.opacity,
+  }
+}
+
+export function panelThemePreviewBackdrop(entry: PanelThemeCatalogEntry | null, mode: PanelThemeMode, forcedColors: boolean): PanelThemeBackdropView | null {
+  return forcedColors ? null : validBackdrop(backdropOf(entry?.modes[mode]))
 }
 
 function logRejected(names: string[]): void {
   if (names.length === 0) return
   try {
-    window.electronAPI?.reportRendererError?.({ message: `panel theme values rejected: ${names.slice(0, 8).join(', ')}`, kind: 'error' })
+    backend()?.reportRendererError({ message: `panel theme values rejected: ${names.slice(0, 8).join(', ')}`, kind: 'error' })
   } catch {}
 }
 
 export function usePanelTheme() {
-  const applied = new Map<string, string>()
+  const styles = createRootStyleApplier()
   const loadedFaces = new Map<string, FontFace>()
-  let frame = 0
   let generation = 0
   let unsubscribe: (() => void) | null = null
   const queries: Array<[MediaQueryList, () => void]> = []
@@ -104,29 +116,10 @@ export function usePanelTheme() {
   const mode = computed<PanelThemeMode>(() => resolvedTheme.value)
   const entry = computed(() => activePanelTheme(panelThemeState.value, mode.value))
 
-  const backdrop = computed<PanelThemeBackdropView | null>(() => validBackdrop(rawBackdrop()))
-
-  function rawBackdrop(): PanelThemeBackdropView | null {
-    const modeState = entry.value?.modes[mode.value]
-    if (!modeState || panelThemeMedia.value.forcedColors || panelThemeMedia.value.reducedTransparency) return null
-    const user = modeState.userImage?.current
-    if (user && isPanelThemeAssetUrl(user.url)) {
-      return { url: user.url, fit: user.fit, position: user.position, opacity: 1, blur: user.blur, overlayColor: modeState.userImage!.overlayColor, overlayOpacity: user.dim }
-    }
-    const background = modeState.background
-    if (background.type === 'image' && isPanelThemeAssetUrl(background.url)) {
-      return {
-        url: background.url,
-        fit: background.fit,
-        position: background.position,
-        opacity: background.opacity,
-        blur: background.blur,
-        overlayColor: background.overlay.color,
-        overlayOpacity: background.overlay.opacity,
-      }
-    }
-    return null
-  }
+  const backdrop = computed<PanelThemeBackdropView | null>(() =>
+    panelThemeMedia.value.forcedColors || panelThemeMedia.value.reducedTransparency
+      ? null
+      : validBackdrop(backdropOf(entry.value?.modes[mode.value])))
 
   async function syncFonts(): Promise<void> {
     if (typeof FontFace === 'undefined' || typeof document === 'undefined') return
@@ -165,23 +158,10 @@ export function usePanelTheme() {
     if (current !== generation) return
     const plan = panelThemeTargetProperties(entry.value, mode.value, panelThemeMedia.value)
     logRejected(plan.rejected)
-    if (frame) cancelAnimationFrame(frame)
-    frame = requestAnimationFrame(() => {
-      frame = 0
-      const element = document.documentElement
-      if (current !== generation) return
-      const { remove, set } = diffPanelThemeProperties(applied, plan.properties)
-      for (const name of remove) {
-        element.style.removeProperty(name)
-        applied.delete(name)
-      }
-      for (const [name, value] of set) {
-        element.style.setProperty(name, value)
-        applied.set(name, value)
-      }
+    styles.schedule(plan.properties, element => {
       if (plan.properties.size > 0) element.dataset.panelTheme = 'plugin'
       else delete element.dataset.panelTheme
-    })
+    }, () => current !== generation)
   }
 
   watch([panelThemeState, mode, panelThemeMedia], () => { void apply() }, { deep: false })
@@ -189,7 +169,7 @@ export function usePanelTheme() {
   watch(
     [mode, () => panelThemeMedia.value.forcedColors],
     ([currentMode, forcedColors]) => {
-      try { window.electronAPI?.setPanelThemeAppearance?.({ mode: currentMode, forcedColors }) } catch {}
+      try { backend()?.setPanelThemeAppearance({ mode: currentMode, forcedColors }) } catch {}
     },
     { immediate: true },
   )
@@ -202,16 +182,15 @@ export function usePanelTheme() {
       list.addEventListener('change', readMedia)
       queries.push([list, readMedia])
     }
-    unsubscribe = window.electronAPI?.onPanelThemeChanged?.(state => setPanelThemeState(state)) ?? null
+    unsubscribe = backend()?.onPanelThemeChanged(state => setPanelThemeState(state)) ?? null
     void refreshPanelThemeState()
   })
 
   onBeforeUnmount(() => {
     unsubscribe?.()
     for (const [list, listener] of queries) list.removeEventListener('change', listener)
-    if (frame) cancelAnimationFrame(frame)
-    for (const name of applied.keys()) document.documentElement.style.removeProperty(name)
-    applied.clear()
+    styles.cancel()
+    styles.clear()
     delete document.documentElement.dataset.panelTheme
     for (const face of loadedFaces.values()) document.fonts.delete(face)
     loadedFaces.clear()

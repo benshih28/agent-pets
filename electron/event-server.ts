@@ -1,21 +1,21 @@
+import { agentSessionKey } from '#shared/utils/session-key.ts'
 import { createServer, IncomingMessage, ServerResponse } from 'node:http'
 import type { BrowserWindow } from 'electron'
-import { app } from 'electron'
-import type { AgentStatusEvent } from '../src/types/agent'
+import { isNotifiableState, type AgentStatusEvent } from '#shared/types/agent.ts'
 import { createOrderedBatchCoalescer } from './ipc/broadcast-coalescer.ts'
-import { IPC_CHANNELS } from './ipc/channels.ts'
+import { IPC } from '#shared/ipc/contract.ts'
+import { emit } from './ipc/emit.ts'
 import { createEventRateLimiter } from './event-rate-limit.ts'
 import { eventPipelineStats } from './event-stats.ts'
 import { hasJsonContentType, readBoundedJson, sendJson, tokenMatches } from './loopback-http.ts'
 import { listenOnLocalPort, type LocalServerListenHandle, type LocalServerListenOptions } from './local-server-listen.ts'
 import { AGENT_PETS_SERVER_HEADER } from './main/server-health.ts'
-import { DEFAULT_LOCAL_PORTS, LOCAL_WIRE_HEADERS, LOCAL_WIRE_HOST, LOCAL_WIRE_PATHS } from '../src/types/local-wire.ts'
-import { normalizeAgentStatusEvent, type EventNormalizationResult } from './event-normalizer'
-export type { AgentStatusEvent } from '../src/types/agent'
+import { DEFAULT_LOCAL_PORTS, LOCAL_WIRE_HEADERS, LOCAL_WIRE_HOST, LOCAL_WIRE_PATHS } from '#shared/types/local-wire.ts'
+import { normalizeAgentStatusEvent, type EventNormalizationResult } from './event-normalizer.ts'
+export type { AgentStatusEvent } from '#shared/types/agent.ts'
 
 const MAX_BODY_BYTES = 64 * 1024
 const MAX_QUEUED_EVENTS = 1_000
-const TERMINAL_STATES = new Set(['success', 'error', 'waiting-permission', 'waiting-input'])
 const SEND_FAILURE_LOG_INTERVAL_MS = 10_000
 
 export type EventIngressNormalizer = (
@@ -34,6 +34,7 @@ export function createEventServer(
   listenHooks: Pick<LocalServerListenOptions, 'onStatus' | 'onPersistentFailure'> & {
     onHandle?: (handle: LocalServerListenHandle) => void
     port?: number
+    verbose?: boolean
     // 事件必須已是正規化過的；不經過 HTTP、token 與流量限制。
     onDispatcher?: (dispatch: (event: AgentStatusEvent) => void) => void
   } = {},
@@ -49,7 +50,7 @@ export function createEventServer(
     }
     for (const [window, events] of eventsByWindow) {
       if (window.isDestroyed()) continue
-      try { window.webContents.send(IPC_CHANNELS.agentStatusEvent, events) } catch (error) {
+      try { emit(window, IPC.agentEvents.onAgentStatusEvent, events) } catch (error) {
         eventPipelineStats.sendFailures += events.length
         const current = Date.now()
         if (current - lastSendFailureLogAt >= SEND_FAILURE_LOG_INTERVAL_MS) {
@@ -61,7 +62,7 @@ export function createEventServer(
   }, undefined, {
     maxPending: MAX_QUEUED_EVENTS,
     // Under backpressure keep completions/errors/permission prompts and shed heartbeats first.
-    isPriority: ({ event }) => TERMINAL_STATES.has(event.state),
+    isPriority: ({ event }) => isNotifiableState(event.state),
     onDrop: () => { eventPipelineStats.droppedByBackpressure += 1 },
   })
 
@@ -154,7 +155,7 @@ export function createEventServer(
       return
     }
 
-    if (!limiter.allowEvent(`${event.source}:${event.sessionId}`, TERMINAL_STATES.has(event.state))) {
+    if (!limiter.allowEvent(agentSessionKey(event), isNotifiableState(event.state))) {
       eventPipelineStats.rateLimited += 1
       sendJson(response, 429, { error: 'too many events' }, { 'retry-after': '10' })
       return
@@ -179,7 +180,7 @@ export function createEventServer(
     onStatus: listenHooks.onStatus,
     onPersistentFailure: listenHooks.onPersistentFailure,
     onListening: () => {
-      if (!app.isPackaged) console.log(`Event server listening on http://${LOCAL_WIRE_HOST}:${port}${LOCAL_WIRE_PATHS.events}`)
+      if (listenHooks.verbose) console.log(`Event server listening on http://${LOCAL_WIRE_HOST}:${port}${LOCAL_WIRE_PATHS.events}`)
     },
   })
 

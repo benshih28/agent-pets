@@ -1,6 +1,6 @@
 // A user who ever flipped a switch has an explicit '0' / '1' stored and keeps that choice;
 // only never-touched settings follow the new defaults.
-import { STORAGE_KEYS } from './storage-keys.ts'
+import { STORAGE_KEYS } from '#src/utils/storage-keys.ts'
 
 export interface PetPrefStorage {
   getItem(key: string): string | null

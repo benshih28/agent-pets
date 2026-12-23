@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import type { PluginFeedItem } from '../src/types/plugin.ts'
+import type { PluginFeedItem } from '#shared/types/plugin.ts'
 import { PluginFeedQueue } from '../electron/plugin-feed-queue.ts'
 
 function seededRandom(seed: number): () => number {
@@ -24,7 +24,7 @@ function item(id: string, priority: 'low' | 'normal'): PluginFeedItem {
   }
 }
 
-test('priority-bucket feed queue preserves FIFO order and Map de-duplication across 1,000 seeded cases', () => {
+test('the feed queue preserves FIFO order and Map de-duplication across 1,000 seeded cases', () => {
   const random = seededRandom(0x18_03_2026)
 
   for (let sample = 0; sample < 1_000; sample += 1) {
@@ -40,7 +40,7 @@ test('priority-bucket feed queue preserves FIFO order and Map de-duplication acr
         const candidate = item(id, random() < 0.5 ? 'low' : 'normal')
         const expected = !reference.some(entry => entry.id === id)
         if (expected) reference.push(candidate)
-        assert.equal(queue.push(candidate), expected, `push ${sample}:${step}`)
+        assert.equal(queue.push(candidate, 1), expected, `push ${sample}:${step}`)
       } else if (operation === 1) {
         assert.deepEqual(queue.shift(), reference.shift(), `shift ${sample}:${step}`)
       } else if (operation === 2) {
@@ -56,7 +56,7 @@ test('priority-bucket feed queue preserves FIFO order and Map de-duplication acr
 
       assert.equal(queue.length, reference.length, `length ${sample}:${step}`)
       assert.deepEqual(queue.peek(), reference[0], `peek ${sample}:${step}`)
-      assert.deepEqual(queue.last(), reference.at(-1), `last ${sample}:${step}`)
+      assert.deepEqual(queue.last()?.item, reference.at(-1), `last ${sample}:${step}`)
       assert.deepEqual(queue.values(), reference, `values ${sample}:${step}`)
     }
   }

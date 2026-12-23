@@ -1,3 +1,5 @@
+import { evictOldest } from '#shared/utils/bounded-map.ts'
+import { createFixedWindow } from '../fixed-window.ts'
 import { EventEmitter } from 'node:events'
 
 export type CrashLevel = 'error' | 'warn'
@@ -75,7 +77,7 @@ const DEFAULT_WINDOW_MS = 60_000
 const MAX_TRACKED_SIGNATURES = 200
 const MAX_TRACKED_OCCURRENCES = 500
 
-function describe(value: unknown): { message: string; stack?: string } {
+export function describeError(value: unknown): { message: string; stack?: string } {
   if (value instanceof Error) return { message: value.message, stack: value.stack }
   if (typeof value === 'string') return { message: value }
   try {
@@ -94,8 +96,7 @@ export function installCrashGuard(options: CrashGuardOptions): CrashGuard {
   const windowMs = options.windowMs ?? DEFAULT_WINDOW_MS
 
   const signatures = new Map<string, number>()
-  let windowStartedAt = now()
-  let logsInWindow = 0
+  const logWindow = createFixedWindow(maxLogs, windowMs)
   let lastToastAt = Number.NEGATIVE_INFINITY
   let total = 0
   let suppressed = 0
@@ -105,13 +106,11 @@ export function installCrashGuard(options: CrashGuardOptions): CrashGuard {
 
   const handle = (kind: string, value: unknown): void => {
     total += 1
-    const { message, stack } = describe(value)
+    const { message, stack } = describeError(value)
     const signature = `${kind}:${message}`
     const count = (signatures.get(signature) ?? 0) + 1
-    if (signatures.size >= MAX_TRACKED_SIGNATURES && !signatures.has(signature)) {
-      signatures.delete(signatures.keys().next().value as string)
-    }
     signatures.set(signature, count)
+    evictOldest(signatures, MAX_TRACKED_SIGNATURES)
 
     const current = now()
     // Only true uncaught exceptions count; stray promise rejections are logged but never prompt.
@@ -127,17 +126,12 @@ export function installCrashGuard(options: CrashGuardOptions): CrashGuard {
         // The escalation prompt must never re-enter the handler.
       }
     }
-    if (current - windowStartedAt >= windowMs) {
-      windowStartedAt = current
-      logsInWindow = 0
-    }
     // Only log the first occurrence and then powers of two for a repeating error.
     const repeated = count > 1 && (count & (count - 1)) !== 0
-    if (repeated || logsInWindow >= maxLogs) {
+    if (repeated || !logWindow.admit(current)) {
       suppressed += 1
       return
     }
-    logsInWindow += 1
     try {
       options.log('error', `${kind}: ${message}${count > 1 ? ` (x${count})` : ''}`, stack)
     } catch {
@@ -163,30 +157,6 @@ export function installCrashGuard(options: CrashGuardOptions): CrashGuard {
       proc.off?.('unhandledRejection', onRejection)
     },
     stats: () => ({ total, suppressed, distinct: signatures.size }),
-  }
-}
-
-export interface StartupStepResult {
-  name: string
-  ok: boolean
-  error?: unknown
-}
-
-export async function runStartupStep(
-  name: string,
-  step: () => void | Promise<void>,
-  log: CrashGuardOptions['log'],
-  results?: StartupStepResult[],
-): Promise<boolean> {
-  try {
-    await step()
-    results?.push({ name, ok: true })
-    return true
-  } catch (error) {
-    results?.push({ name, ok: false, error })
-    const { message, stack } = describe(error)
-    log('error', `startup step "${name}" failed: ${message}`, stack)
-    return false
   }
 }
 

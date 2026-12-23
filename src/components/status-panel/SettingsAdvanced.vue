@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { t } from '@/i18n'
-import { useAgentStore } from '@/stores/agentStore'
-import { useAppUpdateStore } from '@/stores/appUpdateStore'
-import Button from '@/components/ui/Button.vue'
-import Card from '@/components/ui/Card.vue'
-import Chip from '@/components/ui/Chip.vue'
-import RelativeTime from '@/components/ui/RelativeTime.vue'
-import ToggleRow from '@/components/ui/ToggleRow.vue'
+import { backend } from '#src/backend.ts'
+import { t } from '#src/i18n.ts'
+import { useAgentStore } from '#src/stores/agentStore.ts'
+import { useAppUpdateStore } from '#src/stores/appUpdateStore.ts'
+import Button from '#src/components/ui/Button.vue'
+import Card from '#src/components/ui/Card.vue'
+import Chip from '#src/components/ui/Chip.vue'
+import RelativeTime from '#src/components/ui/RelativeTime.vue'
+import ToggleRow from '#src/components/ui/ToggleRow.vue'
 
 const store = useAgentStore()
 const updates = useAppUpdateStore()
@@ -37,7 +38,7 @@ const updateStatus = computed(() => {
 })
 
 function restartApp(): void {
-  window.electronAPI?.restartApp()
+  backend()?.restartApp()
 }
 
 const diagnosticsMessage = ref('')
@@ -45,7 +46,7 @@ const diagnosticsMessage = ref('')
 async function exportDiagnostics(): Promise<void> {
   diagnosticsMessage.value = ''
   try {
-    const result = await window.electronAPI?.exportDiagnostics()
+    const result = await backend()?.exportDiagnostics()
     if (result?.ok) diagnosticsMessage.value = t('reliability.diagnostics.saved')
     else if (!result?.canceled) diagnosticsMessage.value = t('reliability.diagnostics.failed')
   } catch {
@@ -54,7 +55,7 @@ async function exportDiagnostics(): Promise<void> {
 }
 
 function quitApp(): void {
-  window.electronAPI?.quitApp()
+  backend()?.quitApp()
 }
 </script>
 

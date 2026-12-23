@@ -1,12 +1,12 @@
 <script setup lang="ts">
 // 刻意沒有「全部允許」。
 import { computed, onBeforeUnmount, ref } from 'vue'
-import { useAgentStore } from '@/stores/agentStore'
-import { t, tPlural } from '@/i18n'
-import { permissionSourceName } from '@/utils/permission-source'
-import Button from '@/components/ui/Button.vue'
-import { formatClockDuration } from '@/utils/intl-format'
-import { groupPermissionRequests, permissionRemainingMs } from '@/utils/permission-view'
+import { useAgentStore } from '#src/stores/agentStore.ts'
+import { t, tPlural } from '#src/i18n.ts'
+import { permissionSourceName } from '#src/utils/permission-source.ts'
+import Button from '#src/components/ui/Button.vue'
+import { formatClockDuration } from '#src/utils/intl-format.ts'
+import { groupPermissionRequests, permissionRemainingMs } from '#src/utils/permission-view.ts'
 
 defineProps<{
   now: number

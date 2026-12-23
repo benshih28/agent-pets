@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { t } from '@/i18n'
-import Toast from '@/components/ui/Toast.vue'
+import { t } from '#src/i18n.ts'
+import Toast from '#src/components/ui/Toast.vue'
 
 export interface PluginToastItem {
   id: number

@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { t } from '@/i18n'
-import Checkbox from '@/components/ui/Checkbox.vue'
-import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
+import { t } from '#src/i18n.ts'
+import Checkbox from '#src/components/ui/Checkbox.vue'
+import ConfirmDialog from '#src/components/ui/ConfirmDialog.vue'
 
 defineProps<{
   removeName: string

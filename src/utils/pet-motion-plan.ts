@@ -1,8 +1,8 @@
-import type { AgentState } from '@/types/agent'
-import type { PetAutonomousBehavior } from '@/types/pet'
+import type { AgentState } from '#shared/types/agent.ts'
+import type { PetAutonomousBehavior } from '#shared/types/pet.ts'
 // tests/pet-motion-plan.test.mts 用 Node 直接執行，值 import 必須是相對路徑。
-import { AGENT_STATE_POLICY } from '../types/agent.ts'
-import { PET_ATLAS_MOTIONS, type PetMotionName } from '../types/pet-atlas.ts'
+import { AGENT_STATE_POLICY, isWaitingState } from '#shared/types/agent.ts'
+import { PET_ATLAS_MOTIONS, type PetMotionName } from '#shared/types/pet-atlas.ts'
 
 export type PlannedMotion = PetMotionName
 
@@ -117,11 +117,9 @@ export function frameDelayMultiplier(input: {
   return 1
 }
 
-const WAITING_STATES: ReadonlySet<AgentState> = new Set(['waiting-permission', 'waiting-input'])
-
 /** thinking ↔ tool-running、offline ↔ idle 一直在跳，必須保持安靜。 */
 export function isSignificantTransition(from: AgentState | undefined, to: AgentState): boolean {
   if (from === undefined || from === to) return false
-  if (to === 'success' || to === 'error' || WAITING_STATES.has(to)) return true
-  return WAITING_STATES.has(from)
+  if (to === 'success' || to === 'error' || isWaitingState(to)) return true
+  return isWaitingState(from)
 }

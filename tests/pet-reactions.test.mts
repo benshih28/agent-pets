@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { PRESENTATION_REACTIONS } from '../src/types/presentation.ts'
+import { PRESENTATION_REACTIONS } from '#shared/types/presentation.ts'
 
 const animation = ['../src/components/PetAnimation.vue', '../src/composables/usePetReactions.ts']
   .map(path => readFileSync(new URL(path, import.meta.url), 'utf8')).join('\n')

@@ -1,15 +1,18 @@
 import { ref, type ComputedRef, type Ref } from 'vue'
-import { t, tPlural, type TranslationKey } from '@/i18n'
+import { backend } from '#src/backend.ts'
+import { t, tPlural } from '#src/i18n.ts'
+import type { TranslationKey } from '#shared/i18n.ts'
 import type {
   PluginGlobalPreferencesPatch, PluginPanelPlugin, PluginPanelSnapshot, PluginResourceLimits,
-} from '@/types/plugin'
-import { DEFAULT_PLUGIN_CATALOG_URL } from '@/types/plugin-catalog'
-import { resourceValueFromInput } from '@/utils/plugin-resource-limits'
+} from '#shared/types/plugin.ts'
+import { DEFAULT_PLUGIN_CATALOG_URL } from '#shared/types/plugin-catalog.ts'
+import { PLUGIN_RESOURCE_BOUNDS } from '#shared/types/plugin-resources.ts'
+import { resourceValueFromInput } from '#src/utils/plugin-resource-limits.ts'
 import {
   applyPreferencePatch, mergePreferencesResult, rollbackPreferencePatch, type PluginPreferencePatch,
-} from '@/composables/plugin/plugin-state-sync'
-import { pluginScope, type PluginBusyScopes, type PluginPanelFeedback } from '@/composables/plugin/panel-deps'
-import type { PluginNotifyInput } from '@/composables/plugin/usePluginNotify'
+} from '#src/composables/plugin/plugin-state-sync.ts'
+import { pluginScope, type PluginBusyScopes, type PluginPanelFeedback, type RunPluginAction } from '#src/composables/plugin/panel-deps.ts'
+import type { PluginNotifyInput } from '#src/composables/plugin/usePluginNotify.ts'
 
 export interface PluginPreferencesDeps {
   snapshot: Ref<PluginPanelSnapshot | null>
@@ -18,11 +21,23 @@ export interface PluginPreferencesDeps {
   busy: Pick<PluginBusyScopes, 'setBusy'>
   enqueueSerial: (scope: string, task: () => Promise<void>) => Promise<void>
   feedback: Pick<PluginPanelFeedback, 'setError'>
+  runPluginAction: RunPluginAction
   notify(input: PluginNotifyInput): number
   resetCatalog(): void
   /** 以回呼傳入，避免與快照刷新互相依賴。 */
   refreshPanel(options?: { silent?: boolean }): Promise<void>
 }
+
+const RESOURCE_LABELS = [
+  ['maxEnabledPlugins', 'pluginResourceMaxEnabled'],
+  ['memoryMbPerPlugin', 'pluginResourceMemory'],
+  ['netMaxResponseBytes', 'pluginResourceNetBytes'],
+  ['netTimeoutSeconds', 'pluginResourceNetTimeout'],
+  ['netRequestsPerMinute', 'pluginResourceNetRate'],
+  ['storageBytesPerPlugin', 'pluginResourceStorage'],
+  ['globalFeedPer10Min', 'pluginResourceGlobalFeed'],
+  ['scheduleMinIntervalSeconds', 'pluginResourceSchedule'],
+] as const satisfies ReadonlyArray<readonly [keyof PluginResourceLimits, TranslationKey]>
 
 const RESOURCE_FIELDS: ReadonlyArray<{
   key: keyof PluginResourceLimits
@@ -30,22 +45,17 @@ const RESOURCE_FIELDS: ReadonlyArray<{
   defaultValue: number
   min: number
   max: number
-}> = [
-  { key: 'maxEnabledPlugins', label: 'pluginResourceMaxEnabled', defaultValue: 10, min: 1, max: 50 },
-  { key: 'memoryMbPerPlugin', label: 'pluginResourceMemory', defaultValue: 64, min: 16, max: 512 },
-  { key: 'netMaxResponseBytes', label: 'pluginResourceNetBytes', defaultValue: 2 * 1024 * 1024, min: 64 * 1024, max: 20 * 1024 * 1024 },
-  { key: 'netTimeoutSeconds', label: 'pluginResourceNetTimeout', defaultValue: 15, min: 5, max: 60 },
-  { key: 'netRequestsPerMinute', label: 'pluginResourceNetRate', defaultValue: 30, min: 1, max: 300 },
-  { key: 'storageBytesPerPlugin', label: 'pluginResourceStorage', defaultValue: 1024 * 1024, min: 64 * 1024, max: 50 * 1024 * 1024 },
-  { key: 'globalFeedPer10Min', label: 'pluginResourceGlobalFeed', defaultValue: 60, min: 10, max: 300 },
-  { key: 'scheduleMinIntervalSeconds', label: 'pluginResourceSchedule', defaultValue: 60, min: 30, max: 3_600 },
-]
+}> = RESOURCE_LABELS.map(([key, label]) => {
+  const { default: defaultValue, min, max } = PLUGIN_RESOURCE_BOUNDS[key]
+  return { key, label, defaultValue, min, max }
+})
 const RESOURCE_FIELD_BY_KEY = new Map(RESOURCE_FIELDS.map(field => [field.key, field]))
 
 export function usePluginPreferences(deps: PluginPreferencesDeps) {
   const { snapshot, plugins, enabledGlobally, enqueueSerial, notify, resetCatalog, refreshPanel } = deps
   const { setBusy } = deps.busy
   const { setError } = deps.feedback
+  const { runPluginAction } = deps
 
   const catalogUrlDraft = ref('')
   // 對外維持可變陣列型別（控制器契約），內容固定。
@@ -58,15 +68,9 @@ export function usePluginPreferences(deps: PluginPreferencesDeps) {
       const stoppedCount = patch.pluginsEnabled === false && enabledGlobally.value
         ? plugins.value.filter(plugin => plugin.preference.enabled).length
         : 0
-      setBusy('global', true)
-      try {
-        const result = await window.electronAPI?.setPluginGlobalPreferences(patch)
-        if (!result?.ok) {
-          if (result && !result.ok) setError(result.error)
-          return
-        }
-        if (snapshot.value) mergePreferencesResult(snapshot.value, result.value)
-        catalogUrlDraft.value = result.value.catalogUrl
+      await runPluginAction('global', () => backend()?.setPluginGlobalPreferences(patch), preferences => {
+        if (snapshot.value) mergePreferencesResult(snapshot.value, preferences)
+        catalogUrlDraft.value = preferences.catalogUrl
         if (patch.pluginsEnabled === false && stoppedCount > 0) {
           notify({
             tone: 'success',
@@ -79,18 +83,12 @@ export function usePluginPreferences(deps: PluginPreferencesDeps) {
           || (patch.catalogUrl !== undefined && patch.catalogUrl !== previousCatalogUrl)) {
           resetCatalog()
         }
-      } catch {
-        setError('plugin_action_failed')
-      } finally {
-        setBusy('global', false)
-      }
+      })
     })
   }
 
   async function saveCatalogUrl(): Promise<void> {
-    const previousUrl = snapshot.value?.preferences.catalogUrl ?? ''
     await updateGlobalPreferences({ catalogUrl: catalogUrlDraft.value })
-    if (previousUrl !== snapshot.value?.preferences.catalogUrl) resetCatalog()
   }
 
   async function restoreCatalogUrl(): Promise<void> {
@@ -117,37 +115,16 @@ export function usePluginPreferences(deps: PluginPreferencesDeps) {
     const scope = pluginScope(pluginId)
     setBusy(scope, true)
     try {
-      await enqueueSerial(scope, async () => {
-        try {
-          const result = await window.electronAPI?.setPluginInstancePreferences(pluginId, patch)
-          if (!result?.ok) {
-            if (snapshot.value) rollbackPreferencePatch(snapshot.value, pluginId, previous)
-            setError(result && !result.ok ? result.error : 'plugin_service_unavailable')
-            return
-          }
-          if (snapshot.value) mergePreferencesResult(snapshot.value, result.value)
-          if (patch.enabled !== undefined) void refreshPanel({ silent: true })
-        } catch {
-          if (snapshot.value) rollbackPreferencePatch(snapshot.value, pluginId, previous)
-          setError('plugin_action_failed')
-        }
-      })
+      await enqueueSerial(scope, () => runPluginAction(null, () => backend()?.setPluginInstancePreferences(pluginId, patch), preferences => {
+        if (snapshot.value) mergePreferencesResult(snapshot.value, preferences)
+        if (patch.enabled !== undefined) void refreshPanel({ silent: true })
+      }, code => {
+        if (snapshot.value) rollbackPreferencePatch(snapshot.value, pluginId, previous)
+        setError(code)
+      }))
     } finally {
       setBusy(scope, false)
     }
-  }
-
-  async function updatePluginRate(pluginId: string, raw: string): Promise<void> {
-    const value = Number(raw)
-    if (!Number.isSafeInteger(value) || value < 1 || value > 30) {
-      notify({ tone: 'error', text: t('pluginPerPluginRateRange') })
-      return
-    }
-    await updatePluginPreference(pluginId, { rateLimitPer10Min: value })
-  }
-
-  async function updatePluginTarget(pluginId: string, targetPetId: string): Promise<void> {
-    await updatePluginPreference(pluginId, { targetPetId: targetPetId || null })
   }
 
   // 撤銷後插件再連線會重新詢問使用者。
@@ -178,8 +155,6 @@ export function usePluginPreferences(deps: PluginPreferencesDeps) {
     restoreCatalogUrl,
     updateResourceLimit,
     updatePluginPreference,
-    updatePluginRate,
-    updatePluginTarget,
     revokeGrantedHost,
     enableInstalledPlugin,
   }

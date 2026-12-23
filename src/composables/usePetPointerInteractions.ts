@@ -1,6 +1,7 @@
 import { onBeforeUnmount, ref, type Ref } from 'vue'
-import { useAgentStore } from '@/stores/agentStore'
-import type { PresentationReaction } from '@/types/presentation'
+import { backend } from '#src/backend.ts'
+import { useAgentStore } from '#src/stores/agentStore.ts'
+import type { PresentationReaction } from '#shared/types/presentation.ts'
 
 interface PetAnimationHandle {
   playReaction: (reaction?: PresentationReaction) => void
@@ -74,7 +75,7 @@ export function usePetPointerInteractions(options: {
         dragStarted = true
         hasMoved.value = true
         dragLift.value = true
-        window.electronAPI?.startDrag()
+        backend()?.startDrag()
       }
     }
 
@@ -84,7 +85,7 @@ export function usePetPointerInteractions(options: {
       window.removeEventListener('mousemove', onMove)
       window.removeEventListener('mouseup', onUp)
       // Must fire even on a plain click: it is the only signal that stops the main process' cursor-poll loop.
-      window.electronAPI?.notifyDragEnd(hasMoved.value)
+      backend()?.notifyDragEnd(hasMoved.value)
       if (dragStarted) options.animations().forEach(anim => anim.playReaction())
     }
 
@@ -117,8 +118,8 @@ export function usePetPointerInteractions(options: {
     if (!target) return
     // Only the sprite and its Edge form are hide targets, not permission cards, toasts or other controls.
     if (!target.closest('[data-pet-context-target="hide"]')) return
-    if (store.rightClickHideEnabled) window.electronAPI?.requestPetHide()
-    else window.electronAPI?.showPetContextMenu()
+    if (store.rightClickHideEnabled) backend()?.requestPetHide()
+    else backend()?.showPetContextMenu()
   }
 
   onBeforeUnmount(() => {

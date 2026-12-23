@@ -1,8 +1,8 @@
 import { constants as fsConstants } from 'node:fs'
 import { lstat, open, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { AgentFamilyKey } from '../src/types/agent.ts'
-import { asRecord } from './value-guards.ts'
+import type { AgentFamilyKey } from '#shared/types/agent.ts'
+import { asRecord } from '#shared/utils/value-guards.ts'
 
 // 安全邊界：
 // - 檔案位置由主程序從 agent 設定目錄與 session id 自己組出來，不接受事件帶來的路徑。

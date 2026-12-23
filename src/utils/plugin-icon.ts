@@ -1,4 +1,4 @@
-import { isPluginId } from '../types/id-patterns.ts'
+import { isPluginId } from '#shared/types/id-patterns.ts'
 const ICON_PATH = /^(?!\/)(?!.*(?:^|\/)\.\.?\/)[^\\:]+\.(?:png|webp)$/i
 
 export function resolvePluginIconUrl(

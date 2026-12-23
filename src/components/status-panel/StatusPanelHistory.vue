@@ -1,33 +1,33 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { t, tPlural, type TranslationKey } from '@/i18n'
-import { useHistoryFormat } from '@/composables/useHistoryFormat'
-import { useProgressionLabels } from '@/composables/useProgressionLabels'
-import { useQuotaFormat } from '@/composables/useQuotaFormat'
-import { useAgentStore } from '@/stores/agentStore'
+import { computed, ref } from 'vue'
+import { t, tPlural } from '#src/i18n.ts'
+import type { TranslationKey } from '#shared/i18n.ts'
+import { useHistorySummary } from '#src/composables/useHistorySummary.ts'
+import { useHistoryFormat } from '#src/composables/useHistoryFormat.ts'
+import { useProgressionLabels } from '#src/composables/useProgressionLabels.ts'
+import { useQuotaFormat } from '#src/composables/useQuotaFormat.ts'
+import { useAgentStore } from '#src/stores/agentStore.ts'
 import {
   HISTORY_RANGE_OPTIONS,
   type HistoryAgentStat,
-  type HistoryRangeDays,
   type HistorySummary,
-} from '@/types/history'
-import { agentDisplayName } from '@/utils/agent-label'
-import { localDateKey } from '@/utils/local-date'
-import GrowthEmptyState from '@/components/growth/GrowthEmptyState.vue'
-import HistoryChart from '@/components/growth/HistoryChart.vue'
-import HistoryModelList from '@/components/growth/HistoryModelList.vue'
-import HistorySessions from '@/components/growth/HistorySessions.vue'
-import Button from '@/components/ui/Button.vue'
-import Card from '@/components/ui/Card.vue'
-import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
-import Icon from '@/components/ui/Icon.vue'
-import ProgressTrack from '@/components/ui/ProgressTrack.vue'
-import Select from '@/components/ui/Select.vue'
-import TabPanel from '@/components/ui/TabPanel.vue'
-import Tabs from '@/components/ui/Tabs.vue'
-import { formatDate } from '@/utils/intl-format'
-import { STORAGE_KEYS, type HistoryView } from '@/utils/storage-keys'
-import { readStored, writeStored } from '@/utils/local-storage'
+} from '#shared/types/history.ts'
+import { agentDisplayName } from '#src/utils/agent-label.ts'
+import GrowthEmptyState from '#src/components/growth/GrowthEmptyState.vue'
+import HistoryChart from '#src/components/growth/HistoryChart.vue'
+import HistoryModelList from '#src/components/growth/HistoryModelList.vue'
+import HistorySessions from '#src/components/growth/HistorySessions.vue'
+import Button from '#src/components/ui/Button.vue'
+import Card from '#src/components/ui/Card.vue'
+import ConfirmDialog from '#src/components/ui/ConfirmDialog.vue'
+import Icon from '#src/components/ui/Icon.vue'
+import ProgressTrack from '#src/components/ui/ProgressTrack.vue'
+import Select from '#src/components/ui/Select.vue'
+import TabPanel from '#src/components/ui/TabPanel.vue'
+import Tabs from '#src/components/ui/Tabs.vue'
+import { formatDate } from '#src/utils/intl-format.ts'
+import { STORAGE_KEYS, type HistoryView } from '#src/utils/storage-keys.ts'
+import { readStored, writeStored } from '#src/utils/local-storage.ts'
 
 const props = defineProps<{ active: boolean }>()
 const store = useAgentStore()
@@ -35,22 +35,14 @@ const { tokens, duration } = useHistoryFormat()
 const { evolutionLabel, moodStage } = useProgressionLabels()
 const { formatAge } = useQuotaFormat(() => Date.now())
 
-const historySummary = ref<HistorySummary | null>(null)
-const historyLoading = ref(false)
-const HISTORY_REFRESH_DEBOUNCE_MS = 500
-let historyRefreshTimer: ReturnType<typeof setTimeout> | null = null
-const historyError = ref('')
-const historyAction = ref('')
-const historyProjectFilter = ref('')
-const historyExporting = ref(false)
-const lastExportPath = ref('')
+const {
+  historySummary, historyLoading, historyError, historyAction, historyProjectFilter, historyExporting, lastExportPath,
+  historyRange, selectRange, onProjectChange, refreshHistory, dismissAction, exportHistory, revealExport,
+  confirmClear, performClearHistory,
+} = useHistorySummary(() => props.active)
 const agentMetric = ref<'tokens' | 'time'>('tokens')
 const progression = computed(() => store.progression)
-let cleanupHistoryUpdated: (() => void) | null = null
-let actionTimer: ReturnType<typeof setTimeout> | null = null
-let dayWatchTimer: ReturnType<typeof setInterval> | null = null
 
-const historyRange = ref<HistoryRangeDays>(readStored(STORAGE_KEYS.historyRange))
 const collapsed = ref<Record<string, boolean>>(readStored(STORAGE_KEYS.historyCollapsed))
 const historyView = ref<HistoryView>(readStored(STORAGE_KEYS.historyView))
 const viewItems = computed(() => [
@@ -66,13 +58,6 @@ const introDismissed = ref(readStored(STORAGE_KEYS.historyIntroDismissed))
 const RANGE_LABEL_KEYS = { 7: 'growth.range7', 30: 'growth.range30', 90: 'growth.range90' } as const
 const TOKEN_LABEL_KEYS: Partial<Record<HistorySummary['tokenQuality'], TranslationKey>> = {
   exact: 'historyTokenExact', estimated: 'historyTokenEstimated',
-}
-
-function selectRange(days: HistoryRangeDays): void {
-  if (historyRange.value === days) return
-  historyRange.value = days
-  writeStored(STORAGE_KEYS.historyRange, days)
-  void refreshHistory()
 }
 
 function toggleSection(key: string, event: Event): void {
@@ -161,112 +146,6 @@ const skippedLine = computed(() => {
 const deferredLine = computed(() => {
   const deferred = historySummary.value?.scan?.filesDeferred ?? 0
   return deferred > 0 ? tPlural('growth.scanDeferred', deferred) : ''
-})
-
-async function refreshHistory(): Promise<void> {
-  if (historyLoading.value) return
-  historyLoading.value = true
-  historyError.value = ''
-  try {
-    const summary = await window.electronAPI?.getHistorySummary(historyProjectFilter.value || undefined, historyRange.value)
-    // Keep the previous numbers on screen if a refresh comes back empty.
-    if (summary) historySummary.value = summary
-    else if (!historySummary.value) historyError.value = t('historyDataUnavailable')
-  } catch {
-    if (!historySummary.value) historyError.value = t('historyDataUnavailable')
-  } finally {
-    historyLoading.value = false
-  }
-}
-
-function onProjectChange(value: string): void {
-  historyProjectFilter.value = value
-  void refreshHistory()
-}
-
-function announce(message: string, path = ''): void {
-  historyAction.value = message
-  lastExportPath.value = path
-  if (actionTimer) clearTimeout(actionTimer)
-  actionTimer = setTimeout(() => { historyAction.value = ''; lastExportPath.value = '' }, 8_000)
-}
-
-function dismissAction(): void {
-  historyAction.value = ''
-  lastExportPath.value = ''
-  if (actionTimer) clearTimeout(actionTimer)
-}
-
-async function exportHistory(format: 'json' | 'csv'): Promise<void> {
-  dismissAction()
-  historyExporting.value = true
-  try {
-    const result = await window.electronAPI?.exportHistory({
-      format,
-      rangeDays: historyRange.value,
-      ...(historyProjectFilter.value ? { projectId: historyProjectFilter.value } : {}),
-    })
-    if (result?.ok) announce(t('growth.exportedTo', { path: result.path ?? '' }), result.path ?? '')
-    else if (result?.error === 'cancelled') announce(t('historyExportCancelled'))
-    else if (result?.error === 'write_failed') announce(t('growth.exportWriteFailed'))
-    else if (result?.error === 'unavailable') announce(t('growth.exportUnavailable'))
-    else announce(t('historyActionFailed'))
-  } catch {
-    announce(t('historyActionFailed'))
-  } finally {
-    historyExporting.value = false
-  }
-}
-
-async function revealExport(): Promise<void> {
-  try { await window.electronAPI?.revealHistoryExport() } catch { /* nothing to reveal */ }
-}
-
-const confirmClear = ref(false)
-
-async function performClearHistory(): Promise<void> {
-  confirmClear.value = false
-  dismissAction()
-  try {
-    const result = await window.electronAPI?.clearHistory()
-    if (result?.ok) {
-      announce(t('historyCleared'))
-      await refreshHistory()
-    } else announce(t('historyActionFailed'))
-  } catch {
-    announce(t('historyActionFailed'))
-  }
-}
-
-watch(() => props.active, active => {
-  if (active && !historySummary.value) void refreshHistory()
-})
-watch(() => store.projectPets, projects => {
-  if (historyProjectFilter.value && !projects.some(project => project.projectId === historyProjectFilter.value)) {
-    historyProjectFilter.value = ''
-    if (props.active) void refreshHistory()
-  }
-})
-
-// A panel left open past midnight must not keep showing yesterday as "today".
-function refreshWhenDayChanges(): void {
-  const summary = historySummary.value
-  if (props.active && summary && summary.localDate !== localDateKey(Date.now())) void refreshHistory()
-}
-
-onMounted(() => {
-  dayWatchTimer = setInterval(refreshWhenDayChanges, 60_000)
-  cleanupHistoryUpdated = window.electronAPI?.onHistoryUpdated(() => {
-    if (!props.active) return
-    if (historyRefreshTimer) clearTimeout(historyRefreshTimer)
-    historyRefreshTimer = setTimeout(() => { historyRefreshTimer = null; void refreshHistory() }, HISTORY_REFRESH_DEBOUNCE_MS)
-  }) ?? null
-})
-onUnmounted(() => {
-  cleanupHistoryUpdated?.()
-  if (historyRefreshTimer) clearTimeout(historyRefreshTimer)
-  if (actionTimer) clearTimeout(actionTimer)
-  if (dayWatchTimer) clearInterval(dayWatchTimer)
 })
 </script>
 
@@ -443,4 +322,4 @@ onUnmounted(() => {
   </div>
 </template>
 
-<style scoped src="@/components/status-panel/StatusPanelHistory.css"></style>
+<style scoped src="#src/components/status-panel/StatusPanelHistory.css"></style>

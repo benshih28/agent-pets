@@ -1,7 +1,9 @@
-import type { AgentSource, AgentState, AgentStatusEvent } from '../../src/types/agent.ts'
-import type { AgentAdapterId } from '../../src/types/agent-adapter.ts'
-import type { AgentHost } from '../../src/types/host-app.ts'
-import { SESSION_REMOVE_MS } from '../../src/utils/session-lifecycle.ts'
+import { agentSessionKey } from '#shared/utils/session-key.ts'
+import { evictOldest } from '#shared/utils/bounded-map.ts'
+import { isIntegrationTestEvent, type AgentSource, type AgentState, type AgentStatusEvent } from '#shared/types/agent.ts'
+import type { AgentAdapterId } from '#shared/types/agent.ts'
+import type { AgentHost } from '#shared/types/host-app.ts'
+import { SESSION_REMOVE_MS } from '#shared/utils/session-lifecycle.ts'
 
 export interface SessionSnapshotEntry {
   /** 主程序替這個 session 補送事件時要帶上，歷史才會記在同一筆。 */
@@ -22,10 +24,6 @@ export interface SessionSnapshotEntry {
 const MAX_ENTRIES = 200
 const MAX_AGE_MS = SESSION_REMOVE_MS
 
-function snapshotKey(source: AgentSource, sessionId: string): string {
-  return `${source}:${sessionId}`
-}
-
 // host 是巢狀物件，只做淺拷貝的話呼叫端改得到鏡像內容。
 function cloneEntry(entry: SessionSnapshotEntry): SessionSnapshotEntry {
   return { ...entry, ...(entry.host ? { host: { ...entry.host } } : {}) }
@@ -42,8 +40,8 @@ export class SessionSnapshotStore {
   }
 
   record(event: AgentStatusEvent): void {
-    if (event.originalEvent === 'AgentPetsIntegrationTest') return
-    const key = snapshotKey(event.source, event.sessionId)
+    if (isIntegrationTestEvent(event)) return
+    const key = agentSessionKey(event)
     if (event.state === 'offline') {
       this.entries.delete(key)
       return
@@ -66,9 +64,7 @@ export class SessionSnapshotStore {
       toolName: event.toolName,
       ...(host ? { host: { ...host } } : {}),
     })
-    while (this.entries.size > MAX_ENTRIES) {
-      this.entries.delete(this.entries.keys().next().value as string)
-    }
+    evictOldest(this.entries, MAX_ENTRIES)
   }
 
   list(): SessionSnapshotEntry[] {
@@ -79,7 +75,7 @@ export class SessionSnapshotStore {
 
   /** 過期判斷跟 list() 一致：list() 看不到的項目這裡也看不到，並同樣順手刪掉。 */
   get(source: AgentSource, sessionId: string): SessionSnapshotEntry | undefined {
-    const key = snapshotKey(source, sessionId)
+    const key = agentSessionKey({ source, sessionId })
     const entry = this.entries.get(key)
     if (!entry) return undefined
     if (entry.lastSeenAt < this.now() - MAX_AGE_MS) {

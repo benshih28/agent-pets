@@ -1,5 +1,6 @@
-import type { PetStatusChange } from '../src/types/plugin.ts'
-import type { PresentationStatusSnapshot } from '../src/types/presentation.ts'
+import { readClock } from './read-clock.ts'
+import type { PetStatusChange } from '#shared/types/plugin.ts'
+import type { PresentationStatusSnapshot } from '#shared/types/presentation.ts'
 import { normalizePresentationStatus } from './presentation-controller.ts'
 
 interface PendingStatusChange {
@@ -37,7 +38,7 @@ export class PluginAgentStatusController {
     const next = normalizePresentationStatus(value)
     const oldById = new Map(this.current.activePets.map(pet => [pet.petId, pet] as const))
     const nextIds = new Set(next.activePets.map(pet => pet.petId))
-    const at = this.safeNow()
+    const at = readClock(this.now)
     if (at === null) return
 
     for (const pet of next.activePets) {
@@ -73,7 +74,7 @@ export class PluginAgentStatusController {
   }
 
   getStatus(): PetStatusChange[] {
-    const at = this.safeNow() ?? 0
+    const at = readClock(this.now) ?? 0
     return this.current.activePets.map(pet => ({
       petId: pet.petId,
       name: pet.name,
@@ -121,15 +122,6 @@ export class PluginAgentStatusController {
     }, PLUGIN_STATUS_COALESCE_MS)
     this.previousStates.set(value.petId, value.previousState)
     this.pending.set(value.petId, { value: copyStatusChange(value), initialDnd, timer })
-  }
-
-  private safeNow(): number | null {
-    try {
-      const value = this.now()
-      return Number.isSafeInteger(value) && value >= 0 ? value : null
-    } catch {
-      return null
-    }
   }
 }
 

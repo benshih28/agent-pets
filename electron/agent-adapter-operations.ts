@@ -1,68 +1,30 @@
-import { isAbsolute, join } from 'node:path'
-import type { AgentAdapterId, AdapterInstallTarget, InstallReport } from '../src/types/agent-adapter'
+import { isAbsolute } from 'node:path'
+import type { AdapterInstallTarget, InstallReport } from '#shared/types/agent-adapter.ts'
 import { reportFromWrites } from './install-outcome.ts'
-import { projectAdapterCapabilities, type AgentAdapterOperations, type AdapterInspection } from './agent-adapter.ts'
-import { configuredHookExecutableFromRoot, isCodexHooksFeatureEnabled } from './hook-config.ts'
+import { check, projectAdapterCapabilities, type AgentAdapterOperations, type AdapterInspection, type InspectedAdapterId } from './agent-adapter.ts'
+import { configuredHookExecutableFromRoot, rootRunsHook, type HookAgentArgument } from './hook-config.ts'
 import { agentConfigEnvReady } from './agent-config-dirs.ts'
-import { LOCAL_WIRE_PATHS } from '../src/types/local-wire.ts'
-import {
-  agentConfigDirStatus,
-  agentPresence,
-  claudeCodeSettingsPath,
-  codexConfigPath,
-  codexHooksPath,
-  fileExistsAsync,
-  hookScriptDeployPath,
-  hookScriptIsCurrent,
-  hookNodeExecutable,
-  hookScriptPath,
-  inspectNodeBin,
-  installIntegration,
-  openCodeCliPluginPath,
-  openCodeDesktopPluginPath,
-  openCodePluginIsCurrent,
-  prepareNodeForInstall,
-  readFileAsync,
-  uninstallIntegration,
-} from './setup.ts'
+import { isRecord } from '#shared/utils/value-guards.ts'
+import { claudeCodeSettingsPath } from './integrations/claude.ts'
+import { codexConfigPath, codexHooksPath } from './integrations/codex.ts'
+import { isCodexHooksFeatureEnabled } from './integrations/codex-config.ts'
+import { fileExistsAsync, readFileAsync } from './integrations/files.ts'
+import { hookScriptIsCurrent } from './integrations/hook-script.ts'
+import { hookNodeExecutable, inspectNodeBin, prepareNodeForInstall } from './integrations/node-runtime.ts'
+import { openCodeCliPluginPath, openCodeDesktopPluginPath, openCodePluginIsCurrent } from './integrations/opencode.ts'
+import { hookScriptPath, hookWrapperPath } from './integrations/paths.ts'
+import { AGENT_INSTALLERS, agentConfigDirStatus, agentPresence, installIntegration, uninstallIntegration } from './integrations/registry.ts'
 
-// `code` is localized by the renderer; `message` is only a fallback for unknown codes.
-function check(id: string, status: 'pass' | 'warn' | 'fail', message: string) {
-  return { id, status, code: `${id}.${status}`, message }
-}
-
-async function readHookConfig(settingsPath: string, expectedArg: string): Promise<{ configured: boolean, root: Record<string, unknown> | null }> {
+async function readHookConfig(settingsPath: string, agent: HookAgentArgument): Promise<{ configured: boolean, root: Record<string, unknown> | null }> {
   const raw = await readFileAsync(settingsPath)
   if (!raw) return { configured: false, root: null }
   try {
-    const root = JSON.parse(raw) as Record<string, unknown>
-    return { configured: root !== null && typeof root === 'object' && hasConfiguredHook(root, expectedArg), root }
+    const root: unknown = JSON.parse(raw)
+    if (!isRecord(root)) return { configured: false, root: null }
+    return { configured: rootRunsHook(root, [hookScriptPath(), hookWrapperPath()], agent), root }
   } catch {
     return { configured: false, root: null }
   }
-}
-
-function hasConfiguredHook(config: { hooks?: unknown }, expectedArg: string): boolean {
-  const events = config.hooks
-  if (!events || typeof events !== 'object') return false
-  const hookPaths = [hookScriptPath(), join(hookScriptDeployPath(), 'agent-hook.cmd')]
-  return Object.values(events as Record<string, unknown>).some(groups => {
-    if (!Array.isArray(groups)) return false
-    return groups.some(group => {
-      if (!group || typeof group !== 'object' || !Array.isArray((group as { hooks?: unknown }).hooks)) return false
-      return (group as { hooks: unknown[] }).hooks.some(hook => {
-        if (!hook || typeof hook !== 'object' || (hook as { type?: unknown }).type !== 'command') return false
-        const command = typeof (hook as { command?: unknown }).command === 'string'
-          ? (hook as { command: string }).command
-          : ''
-        const args = Array.isArray((hook as { args?: unknown }).args)
-          ? (hook as { args: unknown[] }).args.join(' ')
-          : ''
-        const combined = `${command} ${args}`
-        return hookPaths.some(hookPath => combined.includes(hookPath)) && combined.includes(expectedArg)
-      })
-    })
-  })
 }
 
 async function nodeCheck(root: Record<string, unknown> | null) {
@@ -112,7 +74,7 @@ async function inspectCodex(): Promise<AdapterInspection> {
     fileExistsAsync(codexHooksPath()),
     fileExistsAsync(hookScriptPath()),
     readFileAsync(codexConfigPath()),
-    readHookConfig(codexHooksPath(), ' codex'),
+    readHookConfig(codexHooksPath(), 'codex'),
     agentPresence(),
     agentConfigDirStatus('codex'),
   ])
@@ -175,28 +137,16 @@ export interface AgentAdapterOperationsOptions {
 export function createAgentAdapterOperations(options: AgentAdapterOperationsOptions = {}): AgentAdapterOperations {
   return {
     capabilities: (id, base) => projectAdapterCapabilities(id, base, options.claudePermissionRespondEnabled?.() === true),
-    async inspect(id: AgentAdapterId): Promise<AdapterInspection> {
+    async inspect(id: InspectedAdapterId): Promise<AdapterInspection> {
       switch (id) {
         case 'opencode': return inspectOpenCode()
         case 'codex': return inspectCodex()
         case 'claude-code': return inspectClaudeCode()
-        case 'generic-http':
-          return {
-            installed: true,
-            health: 'ready',
-            message: `The local ${LOCAL_WIRE_PATHS.events} ingress is available through the authenticated receiver.`,
-            checks: [
-              check('loopback', 'pass', 'The receiver binds to loopback only.'),
-              check('token', 'pass', 'Requests need the token created at install time.'),
-              check('permissions', 'pass', 'Generic HTTP is observe-only and cannot answer Permission.'),
-            ],
-          }
       }
     },
     ready: agentConfigEnvReady,
     async prepare(target: AdapterInstallTarget): Promise<void> {
-      // Codex and Claude Code write a Node command into their hooks; OpenCode's plugin does not.
-      if (target !== 'opencode') await prepareNodeForInstall()
+      if (AGENT_INSTALLERS[target].needsNode) await prepareNodeForInstall()
     },
     async install(target: AdapterInstallTarget): Promise<InstallReport> {
       return reportFromWrites(await installIntegration(target))

@@ -1,24 +1,25 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
-import { useAgentStore } from '@/stores/agentStore'
-import { t, tPlural } from '@/i18n'
-import type { AchievementUnlock } from '@/types/achievement'
-import { selectBubble } from '@/utils/feed-arbiter'
-import { stateAriaLabel } from '@/utils/state-aria'
-import { AGENT_STATE_PRESENTATION } from '@/utils/agent-state-presentation'
-import PetAnimation from '@/components/PetAnimation.vue'
-import PetBubbleStack from '@/components/desktop-pet/PetBubbleStack.vue'
-import PetEdgePeekHandle from '@/components/desktop-pet/PetEdgePeekHandle.vue'
-import PetStatusLine from '@/components/desktop-pet/PetStatusLine.vue'
-import { useKeyedRefs, usePetBubbleAnchor } from '@/composables/usePetBubbleAnchor'
-import Icon from '@/components/ui/Icon.vue'
-import { usePetTheme } from '@/composables/usePetTheme'
-import { usePetCoachMark } from '@/composables/usePetCoachMark'
-import { usePetPluginBadges } from '@/composables/usePetPluginBadges'
-import { usePetPointerInteractions } from '@/composables/usePetPointerInteractions'
-import { EMPTY_STATUS_LINE_VIEW, usePetStatusLines } from '@/composables/usePetStatusLines'
-import { useShimejiBehavior } from '@/composables/useShimejiBehavior'
-import { PET_CELL_HEIGHT } from '@/types/pet-atlas'
+import { backend } from '#src/backend.ts'
+import { useAgentStore } from '#src/stores/agentStore.ts'
+import { t, tPlural } from '#src/i18n.ts'
+import type { AchievementUnlock } from '#shared/types/achievement.ts'
+import { selectBubble } from '#src/utils/feed-arbiter.ts'
+import { stateAriaLabel } from '#src/utils/state-aria.ts'
+import { AGENT_STATE_PRESENTATION } from '#src/utils/agent-state-presentation.ts'
+import PetAnimation from '#src/components/PetAnimation.vue'
+import PetBubbleStack from '#src/components/desktop-pet/PetBubbleStack.vue'
+import PetEdgePeekHandle from '#src/components/desktop-pet/PetEdgePeekHandle.vue'
+import PetStatusLine from '#src/components/desktop-pet/PetStatusLine.vue'
+import { useKeyedRefs, usePetBubbleAnchor } from '#src/composables/usePetBubbleAnchor.ts'
+import Icon from '#src/components/ui/Icon.vue'
+import { usePetTheme } from '#src/composables/usePetTheme.ts'
+import { usePetCoachMark } from '#src/composables/usePetCoachMark.ts'
+import { usePetPluginBadges } from '#src/composables/usePetPluginBadges.ts'
+import { usePetPointerInteractions } from '#src/composables/usePetPointerInteractions.ts'
+import { EMPTY_STATUS_LINE_VIEW, usePetStatusLines } from '#src/composables/usePetStatusLines.ts'
+import { useShimejiBehavior } from '#src/composables/useShimejiBehavior.ts'
+import { PET_CELL_HEIGHT } from '#shared/types/pet-atlas.ts'
 
 const store = useAgentStore()
 const clickAreaRef = ref<HTMLElement | null>(null)
@@ -76,9 +77,6 @@ const bubbleSelection = computed(() => {
     pluginFeed: pluginFeed ? {
       priority: pluginFeed.priority,
       controls: {
-        pluginsEnabled: true,
-        enabled: true,
-        muted: false,
         dnd: store.dndEnabled,
         visible: store.petWindowMode.mode === 'normal' && document.visibilityState === 'visible',
       },
@@ -144,9 +142,9 @@ let contentObserver: ResizeObserver | null = null
 
 onMounted(() => {
   store.loadPets()
-  if (!clickAreaRef.value || !window.electronAPI?.reportContentHeight) return
+  if (!clickAreaRef.value || !backend()) return
   contentObserver = new ResizeObserver(([entry]) => {
-    window.electronAPI?.reportContentHeight(Math.ceil(entry.contentRect.height))
+    backend()?.reportContentHeight(Math.ceil(entry.contentRect.height))
   })
   contentObserver.observe(clickAreaRef.value)
 })
@@ -324,4 +322,4 @@ watch(() => store.levelUpEvent, (event) => {
   </div>
 </template>
 
-<style scoped src="@/components/DesktopPet.css"></style>
+<style scoped src="#src/components/DesktopPet.css"></style>

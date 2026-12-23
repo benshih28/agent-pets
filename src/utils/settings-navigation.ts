@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import type { SettingsSectionId } from '@/utils/settingsRegistry'
+import type { SettingsSectionId } from '#src/utils/settingsRegistry.ts'
 
 // nonce 讓同一區塊的重複請求也會觸發。
 export const settingsSectionRequest = ref<{ section: SettingsSectionId; nonce: number } | null>(null)

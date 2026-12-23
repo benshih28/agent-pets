@@ -2,19 +2,19 @@
 // 以 e2e-isolated-electron.mjs 啟動隔離的真實 Electron（一律螢幕外、showInactive），安裝 docs/plugins/examples/port-manager，
 // 驗證面板列出本測試自己啟動的 server、可信任點擊才會開啟或結束，以及宣告 localPorts 的面板頁無法把資料送出本機。
 // 只會對本腳本自己啟動的 server 動作（結束程序只對另外啟動的子程序）；shell.openExternal 與 dialog.showMessageBox 由啟動器攔截，不會開啟真實瀏覽器或對話框。
-import { spawn, spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { createSocket } from 'node:dgram'
 import { createServer as createHttpServer } from 'node:http'
 import { createConnection, createServer as createNetServer } from 'node:net'
-import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { CdpClient, evaluateIn, listTargets } from './lib/cdp.mjs'
+import { createIsolatedApp, findBusyPort, freePort, guard, sleep } from './lib/isolated-app.mjs'
 
 const repoRoot = resolve(import.meta.dirname, '..')
 const exampleRoot = join(repoRoot, 'docs', 'plugins', 'examples', 'port-manager')
 const PLUGIN_ID = 'port-manager'
-const REQUEST_TIMEOUT_MS = 5_000
 const STEP_TIMEOUT_MS = 30_000
 const NOTIFICATION_TIMEOUT_MS = 100_000
 const WATCHDOG_MS = 420_000
@@ -25,109 +25,26 @@ const argValue = (name, fallback) => {
   if (!Number.isInteger(value) || value <= 0) throw new Error(`${name} must be a positive integer`)
   return value
 }
-const freePort = () => new Promise((done, reject) => {
-  const server = createNetServer()
-  server.once('error', reject)
-  server.listen(0, '127.0.0.1', () => {
-    const { port } = server.address()
-    server.close(() => done(port))
-  })
-})
 const onlyProbes = process.argv.includes('--only-probes')
 const hookPortBase = argValue('--hook-port-base', 28_700)
 const inspectPort = process.argv.includes('--inspect-port') ? argValue('--inspect-port') : await freePort()
 const debugPort = process.argv.includes('--debug-port') ? argValue('--debug-port') : await freePort()
 
-let log = ''
-let launcher = null
-let appPid = null
-let root = null
+let app = null
+let run = null
 const servers = []
 const children = []
 const checks = []
 
-const sleep = ms => new Promise(done => setTimeout(done, ms))
 const fail = message => { throw new Error(message) }
 function check(name, ok, detail = '') {
   checks.push({ name, ok: Boolean(ok), detail: String(detail) })
   console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ` - ${detail}` : ''}`)
 }
 
-async function waitFor(description, probe, ms = STEP_TIMEOUT_MS) {
-  const deadline = Date.now() + ms
-  for (;;) {
-    const value = await Promise.resolve().then(probe).catch(() => null)
-    if (value) return value
-    if (launcher?.exitCode !== null && launcher?.exitCode !== undefined) fail(`app exited early while waiting for ${description}`)
-    if (Date.now() > deadline) fail(`timed out waiting for ${description}`)
-    await sleep(150)
-  }
-}
+const waitFor = (description, probe, ms = STEP_TIMEOUT_MS) =>
+  run.waitFor(description, () => Promise.resolve().then(probe).catch(() => null), { timeoutMs: ms, intervalMs: 150 })
 
-class Cdp {
-  static async connect(url) {
-    const ws = new WebSocket(url)
-    await new Promise((done, reject) => {
-      ws.addEventListener('open', done, { once: true })
-      ws.addEventListener('error', () => reject(new Error('inspector socket error')), { once: true })
-    })
-    return new Cdp(ws)
-  }
-
-  constructor(ws) {
-    this.ws = ws
-    this.nextId = 1
-    this.pending = new Map()
-    this.handlers = new Map()
-    ws.addEventListener('message', event => {
-      const data = JSON.parse(String(event.data))
-      if (data.id !== undefined) {
-        const entry = this.pending.get(data.id)
-        this.pending.delete(data.id)
-        if (!entry) return
-        if (data.error) entry.reject(new Error(JSON.stringify(data.error)))
-        else entry.resolve(data.result)
-      } else {
-        for (const handler of this.handlers.get(data.method) ?? []) handler(data.params)
-      }
-    })
-  }
-
-  on(method, handler) {
-    this.handlers.set(method, [...(this.handlers.get(method) ?? []), handler])
-  }
-
-  send(method, params = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
-    const id = this.nextId++
-    return new Promise((resolvePromise, reject) => {
-      const timer = setTimeout(() => { this.pending.delete(id); reject(new Error(`${method} timed out`)) }, timeoutMs)
-      this.pending.set(id, {
-        resolve: value => { clearTimeout(timer); resolvePromise(value) },
-        reject: error => { clearTimeout(timer); reject(error) },
-      })
-      this.ws.send(JSON.stringify({ id, method, params }))
-    })
-  }
-
-  async evaluate(expression, timeoutMs) {
-    const result = await this.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, timeoutMs)
-    if (result.exceptionDetails) fail(`evaluate failed: ${result.exceptionDetails.exception?.description ?? result.exceptionDetails.text}`)
-    return result.result?.value
-  }
-
-  close() { try { this.ws.close() } catch {} }
-}
-
-const listTargets = async port => (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })).json()
-async function connectTarget(port, filter) {
-  const target = (await listTargets(port)).find(filter)
-  if (!target) fail('inspector target not found')
-  return Cdp.connect(target.webSocketDebuggerUrl)
-}
-const evaluateIn = async (port, filter, expression) => {
-  const cdp = await connectTarget(port, filter)
-  try { return await cdp.evaluate(expression) } finally { cdp.close() }
-}
 const mainEval = expression => evaluateIn(inspectPort, () => true, expression)
 const isPluginView = target => target.type === 'page' && target.url.startsWith('agent-pets://plugin/') && !target.url.includes('/_shared/')
 const e2eCall = async (port, filter, expression) => evaluateIn(port, filter, `(async () => { ${expression} })()`)
@@ -299,41 +216,11 @@ function killChildren() {
   for (const child of children) { try { child.kill('SIGKILL') } catch {} }
 }
 
-function killApp() {
-  if (appPid === null) return
-  if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(appPid), '/t', '/f'], { stdio: 'ignore' })
-  else { try { process.kill(appPid, 'SIGKILL') } catch {} }
-  try { launcher?.kill() } catch {}
-}
-
-function removeRoot() {
-  if (!root || !basename(root).startsWith('agent-pets-e2e-') || !existsSync(root)) return
-  if (realpathSync(dirname(root)) !== realpathSync(tmpdir())) return
-  rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
-}
-
 async function launch() {
-  for (const port of [hookPortBase, hookPortBase + 1, hookPortBase + 2, inspectPort, debugPort]) {
-    const free = await new Promise(done => {
-      const probe = createNetServer()
-      probe.once('error', () => done(false))
-      probe.listen(port, '127.0.0.1', () => probe.close(() => done(true)))
-    })
-    if (!free) fail(`port ${port} is already in use`)
-  }
-  launcher = spawn(process.execPath, [
-    join(repoRoot, 'scripts/e2e-isolated-electron.mjs'), '--offscreen',
-    '--hook-port-base', String(hookPortBase), '--inspect-port', String(inspectPort), '--debug-port', String(debugPort),
-  ], { cwd: repoRoot, stdio: ['ignore', 'pipe', 'pipe'] })
-  for (const stream of [launcher.stdout, launcher.stderr]) stream.on('data', chunk => { log += chunk })
-  const info = await waitFor('launcher info', () => {
-    const line = log.split('\n').find(text => text.startsWith('{"root"'))
-    return line ? JSON.parse(line) : null
-  })
-  root = info.root
-  appPid = info.pid
-  await waitFor('AGENT_PETS_E2E_READY', () => log.includes('AGENT_PETS_E2E_READY'))
-  if (log.includes('AGENT_PETS_E2E_ABORT')) fail('isolation check aborted the app')
+  const busy = await findBusyPort([hookPortBase, hookPortBase + 1, hookPortBase + 2, inspectPort, debugPort])
+  if (busy !== null) fail(`port ${busy} is already in use`)
+  run = app.start(['--offscreen', '--hook-port-base', String(hookPortBase), '--inspect-port', String(inspectPort), '--debug-port', String(debugPort)])
+  await run.ready({ timeoutMs: STEP_TIMEOUT_MS, intervalMs: 150 })
 }
 
 // webContents.sendInputEvent 走與真實滑鼠相同的輸入管線，事件的 isTrusted 為 true；程式化的 element.click() 則不是。
@@ -356,7 +243,7 @@ const probeManifest = (id, version, permissions, panel) => JSON.stringify({
   contributes: { feed: true, ...(panel ? { panelView: { entry: 'ui/index.html', title: { 'zh-TW': id, 'en-US': id }, preferredSize: { width: 400, height: 300 } } } : {}) },
 })
 function writeProbePlugin(name, files) {
-  const directory = join(root, 'probe-plugins', name)
+  const directory = join(app.root, 'probe-plugins', name)
   for (const [relative, content] of Object.entries(files)) {
     const target = join(directory, relative)
     mkdirSync(dirname(target), { recursive: true })
@@ -432,7 +319,7 @@ const feedItem = (panel, id, title, ms = 60_000) => waitFor(`feed ${title}`, asy
 const probePanelView = (description, id) => waitFor(description, async () => {
   const target = (await listTargets(debugPort)).find(isPluginView)
   if (!target) return null
-  const cdp = await Cdp.connect(target.webSocketDebuggerUrl)
+  const cdp = await CdpClient.connect(target.webSocketDebuggerUrl)
   if (await cdp.evaluate('!!document.body?.dataset.result').catch(() => false)) return cdp
   cdp.close()
   return null
@@ -545,7 +432,7 @@ const panelTarget = target => target.type === 'page' && target.url.endsWith('ind
 
 async function main() {
   await launch()
-  check('isolated launch (fake safeStorage, offscreen)', /"fakeSafeStorage":true/.test(log))
+  check('isolated launch (fake safeStorage, offscreen)', /"fakeSafeStorage":true/.test(run.log))
   const fixture = await startServer()
   const sink = await startSink()
   console.log(`test server 127.0.0.1:${fixture.port}, sink http ${sink.httpPort} udp ${sink.udpPort}, driver pid ${process.pid}`)
@@ -582,7 +469,7 @@ async function main() {
   const view = await waitFor('plugin panel view', async () => {
     const target = (await listTargets(debugPort)).find(isPluginView)
     if (!target) return null
-    const cdp = await Cdp.connect(target.webSocketDebuggerUrl)
+    const cdp = await CdpClient.connect(target.webSocketDebuggerUrl)
     const ready = await cdp.evaluate('document.querySelectorAll(".port-row").length > 0').catch(() => false)
     if (ready) return cdp
     cdp.close()
@@ -718,7 +605,7 @@ async function terminateScenarios(view) {
   await mainEval('globalThis.__agentPetsE2E.messageBoxResponses.length = 0; true')
   await Promise.race([victim.exited, sleep(15_000)])
   check('confirming ends exactly the chosen child server', !isAlive(victim.pid) && isAlive(keep.pid), `victim alive=${isAlive(victim.pid)} keep alive=${isAlive(keep.pid)}`)
-  check('the driver and the app were not ended', isAlive(process.pid) && appPid !== null && isAlive(appPid))
+  check('the driver and the app were not ended', isAlive(process.pid) && run.appPid !== null && isAlive(run.appPid))
   const used = (await dialogCount()) - before
   check('one dialog on POSIX, one or two on Windows (second one force-ends)', process.platform === 'win32' ? used >= 1 && used <= 2 : used === 1, used)
 
@@ -733,28 +620,29 @@ async function terminateScenarios(view) {
   check('the locked-out call left the server running', isAlive(keep.pid))
 }
 
-const printLogTail = () => { console.error('--- app log tail ---'); console.error(log.split('\n').slice(-40).join('\n')) }
+const printLogTail = () => { console.error('--- app log tail ---'); console.error(run?.logTail(40) ?? '') }
 function teardown() {
   for (const server of servers) { try { server.close() } catch {} }
   killChildren()
-  killApp()
-  try { removeRoot() } catch (error) { console.error(`could not remove temp root: ${error.message}`) }
+  try { app?.close() } catch (error) { console.error(`could not remove temp root: ${error.message}`) }
 }
-const watchdog = setTimeout(() => {
-  console.error('E2E FAIL: watchdog fired')
-  printLogTail()
-  teardown()
-  process.exit(1)
-}, WATCHDOG_MS)
+const disarm = guard(teardown, {
+  watchdogMs: WATCHDOG_MS,
+  onWatchdog: () => {
+    console.error('E2E FAIL: watchdog fired')
+    printLogTail()
+  },
+})
 
 try {
+  app = createIsolatedApp({ cwd: repoRoot })
   await main()
 } catch (error) {
   process.exitCode = 1
   console.error(`E2E FAIL: ${error.message}`)
   printLogTail()
 } finally {
-  clearTimeout(watchdog)
+  disarm()
   teardown()
 }
 const failed = checks.filter(item => !item.ok)

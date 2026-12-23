@@ -1,16 +1,16 @@
 <script setup lang="ts">
-import { openPanelThemeSettings, settingsSectionRequest } from '@/utils/settings-navigation'
-import { panelThemeSettingsTarget } from '@/utils/panel-theme-css'
-import { panelThemeState } from '@/composables/usePanelTheme'
-import { useReducedMotion } from '@/composables/useReducedMotion'
+import { openPanelThemeSettings, settingsSectionRequest } from '#src/utils/settings-navigation.ts'
+import { panelThemeSettingsTarget } from '#src/utils/panel-theme-css.ts'
+import { panelThemeState } from '#src/composables/usePanelTheme.ts'
+import { useReducedMotion } from '#src/composables/useReducedMotion.ts'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { t, tPlural } from '@/i18n'
-import { useAgentStore } from '@/stores/agentStore'
-import Button from '@/components/ui/Button.vue'
-import EmptyState from '@/components/ui/EmptyState.vue'
-import Icon from '@/components/ui/Icon.vue'
-import SegmentedControl, { type SegmentedOption } from '@/components/ui/SegmentedControl.vue'
-import TextField from '@/components/ui/TextField.vue'
+import { t, tPlural } from '#src/i18n.ts'
+import { useAgentStore } from '#src/stores/agentStore.ts'
+import Button from '#src/components/ui/Button.vue'
+import EmptyState from '#src/components/ui/EmptyState.vue'
+import Icon from '#src/components/ui/Icon.vue'
+import SegmentedControl, { type SegmentedOption } from '#src/components/ui/SegmentedControl.vue'
+import TextField from '#src/components/ui/TextField.vue'
 import {
   SETTINGS_GROUPS,
   SETTINGS_GROUP_BY_ID,
@@ -19,7 +19,7 @@ import {
   type SettingsEntry,
   type SettingsGroupId,
   type SettingsSectionId,
-} from '@/utils/settingsRegistry'
+} from '#src/utils/settingsRegistry.ts'
 
 const props = defineProps<{ requestedPluginId: string; requestedPluginNonce?: number }>()
 const group = defineModel<SettingsGroupId>('group', { required: true })
@@ -27,14 +27,14 @@ const store = useAgentStore()
 const reducedMotion = useReducedMotion()
 
 const sectionComponents: Record<SettingsSectionId, ReturnType<typeof defineAsyncComponent>> = {
-  language: defineAsyncComponent(() => import('@/components/status-panel/SettingsLanguage.vue')),
-  appearance: defineAsyncComponent(() => import('@/components/status-panel/SettingsAppearance.vue')),
-  pets: defineAsyncComponent(() => import('@/components/status-panel/SettingsPets.vue')),
-  growth: defineAsyncComponent(() => import('@/components/status-panel/SettingsGrowth.vue')),
-  notifications: defineAsyncComponent(() => import('@/components/status-panel/SettingsNotifications.vue')),
-  desktop: defineAsyncComponent(() => import('@/components/status-panel/SettingsDesktop.vue')),
-  advanced: defineAsyncComponent(() => import('@/components/status-panel/SettingsAdvanced.vue')),
-  plugins: defineAsyncComponent(() => import('@/components/status-panel/SettingsPlugins.vue')),
+  language: defineAsyncComponent(() => import('#src/components/status-panel/SettingsLanguage.vue')),
+  appearance: defineAsyncComponent(() => import('#src/components/status-panel/SettingsAppearance.vue')),
+  pets: defineAsyncComponent(() => import('#src/components/status-panel/SettingsPets.vue')),
+  growth: defineAsyncComponent(() => import('#src/components/status-panel/SettingsGrowth.vue')),
+  notifications: defineAsyncComponent(() => import('#src/components/status-panel/SettingsNotifications.vue')),
+  desktop: defineAsyncComponent(() => import('#src/components/status-panel/SettingsDesktop.vue')),
+  advanced: defineAsyncComponent(() => import('#src/components/status-panel/SettingsAdvanced.vue')),
+  plugins: defineAsyncComponent(() => import('#src/components/status-panel/SettingsPlugins.vue')),
 }
 
 const query = ref('')

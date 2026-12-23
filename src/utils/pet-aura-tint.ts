@@ -1,4 +1,4 @@
-import { PET_CELL_HEIGHT, PET_CELL_WIDTH } from '@/types/pet-atlas'
+import { PET_CELL_HEIGHT, PET_CELL_WIDTH } from '#shared/types/pet-atlas.ts'
 
 export function deriveAuraTintFromPixels(pixels: Uint8ClampedArray, fallbackTint: string): string {
   try {

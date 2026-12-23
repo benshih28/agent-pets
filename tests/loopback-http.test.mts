@@ -217,6 +217,7 @@ test('tokenMatches accepts only the exact token string', () => {
   assert.equal(tokenMatches('a'.repeat(63), expected), false, 'shorter')
   assert.equal(tokenMatches('a'.repeat(65), expected), false, 'longer')
   assert.equal(tokenMatches('', expected), false, 'empty')
+  assert.equal(tokenMatches('', Buffer.alloc(0)), false, 'no token loaded yet')
   assert.equal(tokenMatches(undefined, expected), false, 'missing')
   assert.equal(tokenMatches(['a'.repeat(64)], expected), false, 'repeated header arrives as an array')
   assert.equal(tokenMatches('é'.repeat(32), expected), false)

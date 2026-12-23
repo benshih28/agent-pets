@@ -1,8 +1,9 @@
 import * as fs from 'node:fs'
 import * as fsp from 'node:fs/promises'
 import * as path from 'node:path'
-import { pidTimestampTemporaryPath, writeFileAtomic, writeFileAtomicSync } from './atomic-file-write.ts'
-import { isRecord } from './value-guards.ts'
+import { pidTimestampTemporaryPath, writeFileAtomic, writeFileAtomicSync } from './storage/atomic-file-write.ts'
+import { isErrorCode } from './storage/json-file.ts'
+import { isRecord } from '#shared/utils/value-guards.ts'
 
 // 使用者自己的設定檔：解析不了就不覆寫、改前先備份、經暫存檔 rename 寫入、內容相同時回報 unchanged。
 
@@ -119,14 +120,6 @@ function backupBasePath(source: string): string {
   return path.join(path.dirname(source), `${path.basename(source)}${BACKUP_MARKER}${backupTimestamp()}`)
 }
 
-export function listBackups(filePath: string): string[] {
-  try {
-    return backupPathsFrom(filePath, fs.readdirSync(path.dirname(filePath)))
-  } catch {
-    return []
-  }
-}
-
 export async function listBackupsAsync(filePath: string): Promise<string[]> {
   try {
     return backupPathsFrom(filePath, await fsp.readdir(path.dirname(filePath)))
@@ -142,22 +135,6 @@ async function pathExists(target: string): Promise<boolean> {
   } catch {
     return false
   }
-}
-
-export function backupConfig(filePath: string, keep = MAX_BACKUPS): string | null {
-  const source = resolveWriteTarget(filePath)
-  if (!fs.existsSync(source)) return null
-  const base = backupBasePath(source)
-  let backupPath = base
-  for (let suffix = 1; fs.existsSync(backupPath); suffix += 1) {
-    backupPath = `${base}-${suffix}`
-  }
-  // Created 0600 from the start: copy-then-chmod leaves a window where the backup is readable by others.
-  fs.writeFileSync(backupPath, fs.readFileSync(source), { flag: 'wx', mode: 0o600 })
-  for (const stale of staleBackupPaths(listBackups(source), keep)) {
-    try { fs.rmSync(stale, { force: true }) } catch { /* ignore */ }
-  }
-  return backupPath
 }
 
 // 備份用呼叫端已讀到的 `content`，不重讀檔案：兩次讀取之間檔案可能被改過，備份就不是實際被取代的那一版。
@@ -194,7 +171,7 @@ export function readConfigText(filePath: string): string | null {
   try {
     stat = fs.statSync(filePath)
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    if (isErrorCode(error, 'ENOENT')) return null
     throw error
   }
   assertReadableConfigStat(filePath, stat)
@@ -206,7 +183,7 @@ export async function readConfigTextAsync(filePath: string): Promise<string | nu
   try {
     stat = await fsp.stat(filePath)
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    if (isErrorCode(error, 'ENOENT')) return null
     throw error
   }
   assertReadableConfigStat(filePath, stat)
@@ -214,17 +191,13 @@ export async function readConfigTextAsync(filePath: string): Promise<string | nu
 }
 
 // JSONC (comments, trailing commas) is refused instead of being replaced.
-export function readJsonObjectConfig(filePath: string): ParsedJsonConfig {
-  return parseJsonObjectConfig(filePath, readConfigText(filePath))
-}
-
 export async function readJsonObjectConfigAsync(filePath: string): Promise<ParsedJsonConfig> {
   return parseJsonObjectConfig(filePath, await readConfigTextAsync(filePath))
 }
 
 export type ParsedJsonConfig = { exists: boolean, root: JsonObject, raw: string | null }
 
-function parseJsonObjectConfig(filePath: string, raw: string | null): ParsedJsonConfig {
+export function parseJsonObjectConfig(filePath: string, raw: string | null): ParsedJsonConfig {
   if (raw === null) return { exists: false, root: {}, raw: null }
   const text = raw.replace(/^\uFEFF/, '')
   if (text.trim() === '') return { exists: true, root: {}, raw }
@@ -252,22 +225,13 @@ export function serializeJson(value: unknown): string {
   return `${JSON.stringify(value, null, 2)}\n`
 }
 
-export function writeConfigSafely(filePath: string, content: string): ConfigWriteResult {
-  let existing: string | null = null
-  try { existing = fs.readFileSync(resolveWriteTarget(filePath), 'utf8') } catch { /* new file */ }
-  if (existing === content) return { status: 'unchanged', path: filePath, backupPath: null }
-  const backupPath = existing !== null ? backupConfig(filePath) : null
-  writeTextAtomic(filePath, content)
-  return { status: 'written', path: filePath, backupPath }
-}
-
 export const configWriteTestSeam: { beforeFinalCheck?: (target: string) => Promise<void> } = {}
 
 async function readTextOrNull(target: string): Promise<string | null> {
   try {
     return await fsp.readFile(target, 'utf8')
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    if (isErrorCode(error, 'ENOENT')) return null
     throw error
   }
 }
@@ -306,8 +270,4 @@ export async function withConfigConflictRetry<T>(filePath: string, operation: ()
       }
     }
   }
-}
-
-export function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }

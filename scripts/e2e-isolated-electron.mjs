@@ -4,12 +4,12 @@
 // --app-root 指向在 AGENT_PETS_*_PORT 出現之前建置的版本時仍會綁定預設埠 17373–17375，請看啟動日誌的「listening on」確認。
 import { spawn } from 'node:child_process'
 import { createHash, generateKeyPairSync, sign as cryptoSign } from 'node:crypto'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, readdirSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
-import { createServer } from 'node:net'
 import { zipSync } from 'fflate'
+import { isIsolatedRoot, isPortFree, ROOT_PREFIX } from './lib/isolated-app.mjs'
 
 const repoRoot = resolve(import.meta.dirname, '..')
 const argString = name => {
@@ -135,13 +135,18 @@ function createCatalogFixture(root) {
 
 const reuseRoot = argString('--reuse-root')
 // 只接受這支腳本自己在暫存目錄建立過的 root，避免把使用者的資料夾當成測試 HOME。
-const isReusableRoot = dir => existsSync(join(dir, 'home', '.desktop-pet', 'event-token')) && existsSync(join(dir, 'ud'))
-  && basename(dir).startsWith('agent-pets-e2e-') && realpathSync(dirname(dir)) === realpathSync(tmpdir())
+const isReusableRoot = dir => existsSync(join(dir, 'home', '.desktop-pet', 'event-token')) && existsSync(join(dir, 'ud')) && isIsolatedRoot(dir)
 if (reuseRoot && !isReusableRoot(resolve(reuseRoot))) {
   console.error('--reuse-root must be a root printed by an earlier run of this script')
   process.exit(1)
 }
-const root = reuseRoot ? resolve(reuseRoot) : mkdtempSync(join(tmpdir(), 'agent-pets-e2e-'))
+// 由會自己清理的驅動腳本先建好空目錄傳進來。
+const givenRoot = argString('--root')
+if (givenRoot && !(isIsolatedRoot(resolve(givenRoot)) && readdirSync(resolve(givenRoot)).length === 0)) {
+  console.error('--root must be an empty agent-pets-e2e- directory in the system temp directory')
+  process.exit(1)
+}
+const root = resolve(reuseRoot ?? givenRoot ?? mkdtempSync(join(tmpdir(), ROOT_PREFIX)))
 if (!reuseRoot) {
   mkdirSync(join(root, 'home'))
   mkdirSync(join(root, 'ud'))
@@ -332,13 +337,8 @@ require(${JSON.stringify(mainBundle)})
 `)
 
 // 埠被佔用時 Electron 只印一行錯誤仍照常啟動，測試腳本就會連到別人的程序（例如另一個工作樹的隔離 App）。
-const portIsFree = port => new Promise(resolvePort => {
-  const probe = createServer()
-  probe.once('error', () => resolvePort(false))
-  probe.listen(port, '127.0.0.1', () => probe.close(() => resolvePort(true)))
-})
 for (const [label, port] of [['--inspect-port', inspectPort], ['--debug-port', debugPort]]) {
-  if (!await portIsFree(port)) {
+  if (!await isPortFree(port)) {
     console.error(`AGENT_PETS_E2E_ABORT ${label} ${port} is already in use; pick a free port`)
     // --reuse-root 是呼叫端的資料，不動。
     if (!reuseRoot) rmSync(root, { recursive: true, force: true })

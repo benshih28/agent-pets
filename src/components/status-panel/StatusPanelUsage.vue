@@ -1,30 +1,28 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { t, translateBackendError } from '@/i18n'
-import { useQuotaFormat } from '@/composables/useQuotaFormat'
-import { useAgentStore } from '@/stores/agentStore'
-import { AGENT_FAMILY_REGISTRY, isQuotaFamilyKey } from '@/types/agent'
-import type { HistoryUsageBlock } from '@/types/history'
-import { quotaWindowLabel } from '@/utils/format'
-import { quotaFreshness } from '@/utils/quota-math'
-import { usageBlockView } from '@/utils/usage-blocks'
-import Button from '@/components/ui/Button.vue'
-import Card from '@/components/ui/Card.vue'
-import Icon from '@/components/ui/Icon.vue'
-import ProgressTrack from '@/components/ui/ProgressTrack.vue'
-import Spinner from '@/components/ui/Spinner.vue'
-import GrowthEmptyState from '@/components/growth/GrowthEmptyState.vue'
-import UsageBlockSummary from '@/components/growth/UsageBlockSummary.vue'
+import { computed, ref } from 'vue'
+import { t, translateBackendError } from '#src/i18n.ts'
+import { useCopied } from '#src/composables/useCopied.ts'
+import { useUsagePolling } from '#src/composables/useUsagePolling.ts'
+import { useQuotaFormat } from '#src/composables/useQuotaFormat.ts'
+import { useAgentStore } from '#src/stores/agentStore.ts'
+import { AGENT_FAMILY_REGISTRY, isQuotaFamilyKey } from '#shared/types/agent.ts'
+import { quotaWindowLabel } from '#src/utils/format.ts'
+import { QUOTA_PROGRESS_TONE, quotaFreshness } from '#src/utils/quota-math.ts'
+import { usageBlockView } from '#shared/utils/usage-blocks.ts'
+import Button from '#src/components/ui/Button.vue'
+import Card from '#src/components/ui/Card.vue'
+import Icon from '#src/components/ui/Icon.vue'
+import ProgressTrack from '#src/components/ui/ProgressTrack.vue'
+import Spinner from '#src/components/ui/Spinner.vue'
+import GrowthEmptyState from '#src/components/growth/GrowthEmptyState.vue'
+import UsageBlockSummary from '#src/components/growth/UsageBlockSummary.vue'
 
 const props = withDefaults(defineProps<{ nowTick: number; active?: boolean }>(), { active: true })
 const store = useAgentStore()
 const { forecastText, formatReset, formatResetAt, formatClock, formatAge, usedRemaining, quotaTone, toneLabel } = useQuotaFormat(() => props.nowTick)
 
-const TONE_FOR_QUOTA = { healthy: 'success', warn: 'warn', critical: 'error' } as const
-const copiedProvider = ref('')
+const { copied: copiedProvider, copy } = useCopied<string>(2_000)
 const liveStatus = ref('')
-let copiedTimer: ReturnType<typeof setTimeout> | null = null
-let pollTimer: ReturnType<typeof setInterval> | null = null
 
 type UsageProvider = NonNullable<typeof store.quotaUsage>['providers'][number]
 
@@ -33,24 +31,7 @@ const providers = computed(() => store.quotaUsage?.providers ?? [])
 function providerAdapter(providerId: string): string | undefined {
   return isQuotaFamilyKey(providerId) ? AGENT_FAMILY_REGISTRY[providerId].adapterId : undefined
 }
-const usageBlocks = ref<HistoryUsageBlock[]>([])
-const BLOCK_REFRESH_DEBOUNCE_MS = 1_000
-let blockRefreshTimer: ReturnType<typeof setTimeout> | null = null
-let cleanupHistoryUpdated: (() => void) | null = null
-
-let blocksInFlight = false
-
-// Read-only IPC (no log scan), so the historyUpdated broadcast cannot loop back into a scan.
-async function refreshBlocks(): Promise<void> {
-  if (blocksInFlight) return
-  blocksInFlight = true
-  try {
-    const blocks = await window.electronAPI?.getUsageBlocks()
-    if (Array.isArray(blocks)) usageBlocks.value = blocks
-  } catch { /* blocks are supplementary; keep the last reading */ } finally {
-    blocksInFlight = false
-  }
-}
+const { usageBlocks } = useUsagePolling(() => props.active)
 
 function blockFor(provider: UsageProvider) {
   const adapterId = providerAdapter(provider.id)
@@ -118,42 +99,9 @@ async function refresh(): Promise<void> {
   else liveStatus.value = `${t('growth.refreshed')} ${formatClock(Date.now())}`
 }
 
-async function copyError(provider: UsageProvider): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(`${provider.name}: ${provider.error ?? ''}`.trim())
-    copiedProvider.value = provider.id
-    if (copiedTimer) clearTimeout(copiedTimer)
-    copiedTimer = setTimeout(() => { copiedProvider.value = '' }, 2_000)
-  } catch {
-    copiedProvider.value = ''
-  }
+function copyError(provider: UsageProvider): Promise<void> {
+  return copy(provider.id, `${provider.name}: ${provider.error ?? ''}`.trim())
 }
-
-function syncPolling(): void {
-  if (pollTimer) clearInterval(pollTimer)
-  pollTimer = null
-  if (!props.active) return
-  void store.refreshQuota()
-  void refreshBlocks()
-  pollTimer = setInterval(() => {
-    if (!document.hidden) void store.refreshQuota()
-  }, store.quotaRefreshMs)
-}
-
-watch(() => props.active, syncPolling, { immediate: true })
-onMounted(() => {
-  cleanupHistoryUpdated = window.electronAPI?.onHistoryUpdated(() => {
-    if (!props.active) return
-    if (blockRefreshTimer) clearTimeout(blockRefreshTimer)
-    blockRefreshTimer = setTimeout(() => { blockRefreshTimer = null; void refreshBlocks() }, BLOCK_REFRESH_DEBOUNCE_MS)
-  }) ?? null
-})
-onBeforeUnmount(() => {
-  if (pollTimer) clearInterval(pollTimer)
-  if (copiedTimer) clearTimeout(copiedTimer)
-  if (blockRefreshTimer) clearTimeout(blockRefreshTimer)
-  cleanupHistoryUpdated?.()
-})
 </script>
 
 <template>
@@ -216,7 +164,7 @@ onBeforeUnmount(() => {
               class="quota-progress"
               :value="quota.remainingPercent"
               :value-text="[usedRemaining(quota.usedPercent, quota.remainingPercent), formatReset(quota.resetsAt)].filter(Boolean).join(', ')"
-              :tone="TONE_FOR_QUOTA[quotaTone(quota.remainingPercent)]"
+              :tone="QUOTA_PROGRESS_TONE[quotaTone(quota.remainingPercent)]"
               :aria-label="t('quotaRemainingAria', { provider: provider.name, quota: quotaWindowLabel(quota.id, quota.label) })"
             />
             <div

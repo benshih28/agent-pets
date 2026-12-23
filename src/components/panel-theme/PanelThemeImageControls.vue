@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { t, type TranslationKey } from '@/i18n'
-import Button from '@/components/ui/Button.vue'
-import Select from '@/components/ui/Select.vue'
-import SegmentedControl from '@/components/ui/SegmentedControl.vue'
-import { usePanelThemeActions } from '@/composables/usePanelThemeActions'
+import { t } from '#src/i18n.ts'
+import Button from '#src/components/ui/Button.vue'
+import Select from '#src/components/ui/Select.vue'
+import SegmentedControl from '#src/components/ui/SegmentedControl.vue'
+import { usePanelThemeActions } from '#src/composables/usePanelThemeActions.ts'
+import { PANEL_THEME_OVERLAY_CEILING } from '#shared/panel-theme/panel-themes.ts'
 import {
   PANEL_THEME_FITS,
   PANEL_THEME_POSITIONS,
@@ -15,30 +16,20 @@ import {
   type PanelThemeRef,
   type PanelThemeUserImageOptions,
   type PanelThemeUserImageState,
-} from '@/types/panel-theme'
+} from '#shared/types/panel-theme.ts'
+import { PANEL_THEME_SLOT_KEYS, PANEL_THEME_FIT_KEYS, PANEL_THEME_POSITION_KEYS } from '#src/utils/panel-theme-labels.ts'
 
 // 檔案在主程序的原生對話框選取；渲染端永遠看不到它的路徑。
 const props = defineProps<{ themeRef: PanelThemeRef; mode: PanelThemeMode; userImage: PanelThemeUserImageState }>()
 const { busy, status, error, importImage, clearImage, setImageOptions } = usePanelThemeActions()
 
-const MODE_LABEL: Record<PanelThemeMode, TranslationKey> = { light: 'design.panelTheme.lightSlot', dark: 'design.panelTheme.darkSlot' }
-const FIT_LABEL: Record<PanelThemeFit, TranslationKey> = {
-  cover: 'design.panelTheme.image.fitCover', contain: 'design.panelTheme.image.fitContain', tile: 'design.panelTheme.image.fitTile',
-}
-const POSITION_LABEL: Record<PanelThemePosition, TranslationKey> = {
-  center: 'design.panelTheme.image.positionCenter', top: 'design.panelTheme.image.positionTop', bottom: 'design.panelTheme.image.positionBottom',
-  left: 'design.panelTheme.image.positionLeft', right: 'design.panelTheme.image.positionRight',
-  'top-left': 'design.panelTheme.image.positionTopLeft', 'top-right': 'design.panelTheme.image.positionTopRight',
-  'bottom-left': 'design.panelTheme.image.positionBottomLeft', 'bottom-right': 'design.panelTheme.image.positionBottomRight',
-}
-
 const current = computed(() => props.userImage.current ?? null)
-const fitOptions = computed(() => PANEL_THEME_FITS.map(fit => ({ value: fit, label: t(FIT_LABEL[fit]) })))
-const positionOptions = computed(() => PANEL_THEME_POSITIONS.map(position => ({ value: position, label: t(POSITION_LABEL[position]) })))
+const fitOptions = computed(() => PANEL_THEME_FITS.map(fit => ({ value: fit, label: t(PANEL_THEME_FIT_KEYS[fit]) })))
+const positionOptions = computed(() => PANEL_THEME_POSITIONS.map(position => ({ value: position, label: t(PANEL_THEME_POSITION_KEYS[position]) })))
 const blurOptions = computed(() => PANEL_THEME_USER_BLURS.map(blur => ({ value: String(blur), label: blur === 0 ? t('design.panelTheme.image.blurNone') : String(blur) })))
 const dimOptions = computed(() => {
   const minimum = props.userImage.minDim
-  const values = [...new Set([minimum, minimum + 0.05, minimum + 0.1, 0.95].map(value => Math.min(0.95, Math.round(value * 100) / 100)))]
+  const values = [...new Set([minimum, minimum + 0.05, minimum + 0.1, PANEL_THEME_OVERLAY_CEILING].map(value => Math.min(PANEL_THEME_OVERLAY_CEILING, Math.round(value * 100) / 100)))]
   return values.map(value => ({ value: String(value), label: t('design.panelTheme.image.dimValue', { percent: Math.round(value * 100) }) }))
 })
 
@@ -52,7 +43,7 @@ function update(patch: Partial<PanelThemeUserImageOptions>): void {
 <template>
   <div class="image-controls">
     <div class="image-heading">
-      <span class="image-title">{{ t('design.panelTheme.image.forMode', { mode: t(MODE_LABEL[mode]) }) }}</span>
+      <span class="image-title">{{ t('design.panelTheme.image.forMode', { mode: t(PANEL_THEME_SLOT_KEYS[mode]) }) }}</span>
       <div class="image-actions">
         <Button size="sm" variant="secondary" :disabled="busy" :data-testid="`panel-theme-image-choose-${mode}`" @click="importImage(themeRef, mode)">{{ t('design.panelTheme.image.choose') }}</Button>
         <Button v-if="current" size="sm" variant="ghost" :disabled="busy" @click="clearImage(themeRef, mode)">{{ t('design.panelTheme.image.remove') }}</Button>

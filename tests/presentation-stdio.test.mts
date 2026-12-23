@@ -2,11 +2,10 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import http from 'node:http'
-import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import type { PresentationIntentResult, PresentationStatusSnapshot } from '../src/types/presentation.ts'
-import { removeTempTree } from './support/temp-dir.mts'
+import type { PresentationIntentResult, PresentationStatusSnapshot } from '#shared/types/presentation.ts'
+import { tempDirectory } from './support/temp-dir.mts'
 
 interface JsonRpcResponse<T = unknown> {
   jsonrpc: '2.0'
@@ -19,7 +18,7 @@ interface JsonRpcResponse<T = unknown> {
 const BRIDGE_TIMEOUT_MS = 15_000
 
 test('stdio presentation bridge speaks MCP and disconnects its client', async t => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-presentation-'))
+  const home = tempDirectory(t, 'agent-pets-presentation-')
   const deploy = path.join(home, '.desktop-pet')
   fs.mkdirSync(deploy, { recursive: true })
   fs.writeFileSync(path.join(deploy, 'presentation-token'), `${'b'.repeat(64)}\n`)
@@ -44,10 +43,7 @@ test('stdio presentation bridge speaks MCP and disconnects its client', async t 
       response.end(JSON.stringify({ accepted: true, id: 'stdio-intent-1234', queued: 1, expiresAt: Date.now() + 1_000 }))
     })
   })
-  t.after(() => {
-    removeTempTree(home)
-    server.close()
-  })
+  t.after(() => server.close())
 
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)

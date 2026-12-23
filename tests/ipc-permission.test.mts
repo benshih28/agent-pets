@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { IPC_CHANNELS } from '../electron/ipc/channels.ts'
-import { registerPermissionIpc } from '../electron/ipc/permission.ts'
+import { IPC } from '#shared/ipc/contract.ts'
+import { createPermissionIpc } from '../electron/ipc/permission.ts'
 import type { PermissionBroker } from '../electron/permission-broker.ts'
-import type { PermissionAuditEntry, PermissionRequestView } from '../src/types/permission.ts'
-import { fakeBrowserWindow, fakeIpcMainInvokeEvent, fakeWebContents } from './support/fake-electron.mts'
+import type { PermissionAuditEntry, PermissionRequestView } from '#shared/types/permission.ts'
 import { fakeService } from './support/fake-service.mts'
 import { createFakeIpcMain } from './support/fake-ipc.mts'
+import { registerIpc } from '../electron/ipc/register.ts'
+import { fakeIpcSource, ipcEvent, ipcWindows } from './support/ipc-harness.mts'
 
 const requestView: PermissionRequestView = {
   requestId: 'request-a', adapterId: 'claude-code', agentId: 'agent-a', sessionId: 'session-a', generation: 1,
@@ -17,12 +18,7 @@ const auditEntry: PermissionAuditEntry = { resolvedAt: 0, agentId: 'agent-a', ac
 
 test('permission IPC keeps request decisions bounded and sender-scoped', async () => {
   const { ipcMain, handlers } = createFakeIpcMain()
-  const trusted: Array<{ event: unknown; window: unknown }> = []
   const decisions: unknown[][] = []
-  const petContents = fakeWebContents()
-  const panelContents = fakeWebContents()
-  const petWindow = fakeBrowserWindow({ isDestroyed: () => false, webContents: petContents })
-  const panelWindow = fakeBrowserWindow({ isDestroyed: () => false, webContents: panelContents })
   let audit: PermissionAuditEntry[] = [auditEntry]
   let brokerAvailable = true
   const broker = {
@@ -30,37 +26,34 @@ test('permission IPC keeps request decisions bounded and sender-scoped', async (
     decide: async (...args: unknown[]) => { decisions.push(args); return { ok: true as const, status: 'allowed' as const } },
   }
 
-  registerPermissionIpc({
-    ipcMain,
-    assertTrustedIpcSender: (event: unknown, window: unknown) => trusted.push({ event, window }),
-    getPetWindow: () => petWindow,
-    getPanelWindow: () => panelWindow,
+  registerIpc(ipcMain, ipcWindows, { permission: createPermissionIpc({
     listAudit: () => audit,
     clearAudit: () => { audit = [] },
     getPermissionBroker: () => brokerAvailable ? fakeService<PermissionBroker>(broker) : null,
-  })
-  const invoke = (channel: string, ...args: unknown[]) => handlers.get(channel)?.(fakeIpcMainInvokeEvent({ sender: petContents }), ...args)
-  const invokeFromPanel = (channel: string, ...args: unknown[]) => handlers.get(channel)?.(fakeIpcMainInvokeEvent({ sender: panelContents }), ...args)
+  }) })
+  const invoke = (channel: string, ...args: unknown[]) => handlers.get(channel)?.(ipcEvent('pet'), ...args)
+  const invokeFromPanel = (channel: string, ...args: unknown[]) => handlers.get(channel)?.(ipcEvent('panel'), ...args)
 
   assert.deepEqual([...handlers.keys()], [
-    IPC_CHANNELS.permissionRequestsInit,
-    IPC_CHANNELS.permissionDecide,
-    IPC_CHANNELS.permissionAuditList,
-    IPC_CHANNELS.permissionAuditClear,
+    IPC.permission.initializePermissionRequests.channel,
+    IPC.permission.decidePermission.channel,
+    IPC.permission.listPermissionAudit.channel,
+    IPC.permission.clearPermissionAudit.channel,
   ])
-  assert.deepEqual(await invoke(IPC_CHANNELS.permissionRequestsInit), [requestView])
-  assert.deepEqual(await invoke(IPC_CHANNELS.permissionDecide, null), { ok: false, error: 'invalid_decision' })
-  assert.deepEqual(await invoke(IPC_CHANNELS.permissionDecide, { requestId: 'request-a', decision: 'allow' }), { ok: false, error: 'invalid_decision' })
-  assert.deepEqual(await invoke(IPC_CHANNELS.permissionDecide, { requestId: 'request-a', decision: 'allow_once' }), { ok: true, status: 'allowed' })
-  assert.deepEqual(await invokeFromPanel(IPC_CHANNELS.permissionDecide, { requestId: 'request-b', decision: 'deny', via: 'bubble' }), { ok: true, status: 'allowed' })
+  assert.deepEqual(await invoke(IPC.permission.initializePermissionRequests.channel), [requestView])
+  assert.deepEqual(await invoke(IPC.permission.decidePermission.channel, null), { ok: false, error: 'invalid_decision' })
+  assert.deepEqual(await invoke(IPC.permission.decidePermission.channel, { requestId: 'request-a', decision: 'allow' }), { ok: false, error: 'invalid_decision' })
+  assert.deepEqual(await invoke(IPC.permission.decidePermission.channel, { requestId: 'request-a', decision: 'allow_once' }), { ok: true, status: 'allowed' })
+  assert.deepEqual(await invokeFromPanel(IPC.permission.decidePermission.channel, { requestId: 'request-b', decision: 'deny', via: 'bubble' }), { ok: true, status: 'allowed' })
   assert.deepEqual(decisions, [['request-a', 'allow_once', 'bubble'], ['request-b', 'deny', 'panel']])
-  await assert.rejects(async () => handlers.get(IPC_CHANNELS.permissionDecide)?.(fakeIpcMainInvokeEvent({ sender: fakeWebContents() }), { requestId: 'x', decision: 'deny' }))
+  await assert.rejects(async () => handlers.get(IPC.permission.decidePermission.channel)?.(fakeIpcSource(), { requestId: 'x', decision: 'deny' }))
   brokerAvailable = false
-  assert.deepEqual(await invoke(IPC_CHANNELS.permissionDecide, { requestId: 'request-a', decision: 'deny' }), { ok: false, error: 'not_found' })
+  assert.deepEqual(await invoke(IPC.permission.decidePermission.channel, { requestId: 'request-a', decision: 'deny' }), { ok: false, error: 'not_found' })
 
-  assert.deepEqual(await invokeFromPanel(IPC_CHANNELS.permissionAuditList), [auditEntry])
-  assert.deepEqual(await invokeFromPanel(IPC_CHANNELS.permissionAuditClear), { ok: true })
-  assert.deepEqual(await invokeFromPanel(IPC_CHANNELS.permissionAuditList), [])
-  const auditChecks = trusted.filter(entry => entry.window === panelWindow)
-  assert.equal(auditChecks.length, 3)
+  assert.deepEqual(await invokeFromPanel(IPC.permission.listPermissionAudit.channel), [auditEntry])
+  assert.deepEqual(await invokeFromPanel(IPC.permission.clearPermissionAudit.channel), { ok: true })
+  assert.deepEqual(await invokeFromPanel(IPC.permission.listPermissionAudit.channel), [])
+  for (const audited of [IPC.permission.listPermissionAudit, IPC.permission.clearPermissionAudit]) {
+    assert.throws(() => handlers.get(audited.channel)?.(ipcEvent('pet')), /Unauthorized/)
+  }
 })

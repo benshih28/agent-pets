@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import type { AgentSession } from '../src/types/agent.ts'
+import type { AgentSession } from '#shared/types/agent.ts'
 import { compareAttention, mostUrgentSession, statusLineText, summarizeFamilies } from '../src/utils/session-attention.ts'
 
 function session(key: string, overrides: Partial<AgentSession> = {}): AgentSession {
@@ -80,7 +80,7 @@ test('idle never steals focus, and a fresh success briefly beats older working',
 })
 
 test('every state declares a pet focus tier', async () => {
-  const { AGENT_STATE_POLICY } = await import('../src/types/agent.ts')
+  const { AGENT_STATE_POLICY } = await import('#shared/types/agent.ts')
   const tiers = Object.fromEntries(Object.entries(AGENT_STATE_POLICY).map(([state, policy]) => [state, policy.petFocus]))
   assert.deepEqual(tiers, {
     offline: 'background', idle: 'background', thinking: 'recent', 'tool-running': 'recent',
@@ -146,8 +146,8 @@ test('on-pet state words are short English for every state; the catalogs no long
   assert.equal(stateLineLabel('not-a-state'), 'Idle')
   assert.equal(statusLineText({ label: '', variants: [] }, stateLineLabel('offline')), 'Offline')
   const fs = await import('node:fs')
-  const en = JSON.parse(fs.readFileSync(new URL('../src/locales/pet/en-US.json', import.meta.url), 'utf8')) as Record<string, string>
-  const zh = JSON.parse(fs.readFileSync(new URL('../src/locales/pet/zh-TW.json', import.meta.url), 'utf8')) as Record<string, string>
+  const en = JSON.parse(fs.readFileSync(new URL('../shared/locales/pet/en-US.json', import.meta.url), 'utf8')) as Record<string, string>
+  const zh = JSON.parse(fs.readFileSync(new URL('../shared/locales/pet/zh-TW.json', import.meta.url), 'utf8')) as Record<string, string>
   for (const catalog of [en, zh]) assert.equal(Object.keys(catalog).filter(key => key.startsWith('pet.lineState')).length, 0)
   assert.equal(en['pet.statePermission'], 'waiting for permission')
   assert.ok(zh['pet.statePermission'])

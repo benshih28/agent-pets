@@ -1,11 +1,8 @@
 import assert from 'node:assert/strict'
-import * as fs from 'node:fs'
-import * as os from 'node:os'
-import * as path from 'node:path'
 import test from 'node:test'
 import { PluginBroker } from '../electron/plugin-broker.ts'
 import { PluginFeedController } from '../electron/plugin-feed.ts'
-import type { PluginManifest } from '../src/types/plugin.ts'
+import type { PluginManifest } from '#shared/types/plugin.ts'
 import {
   effectivePluginGrantedHosts,
   normalizePluginHostRequest,
@@ -14,7 +11,7 @@ import {
   PLUGIN_HOST_DENIAL_COOLDOWN_MS,
   PLUGIN_HOST_REQUEST_WINDOW_MS,
 } from '../electron/plugin-host-grants.ts'
-import { removeTempTree } from './support/temp-dir.mts'
+import { tempDirectory } from './support/temp-dir.mts'
 
 test('requestHost accepts only normalized public DNS names and bounded plain-text reasons', () => {
   for (const host of ['*.example.com', '127.0.0.1', 'localhost', 'pet.local', 'example.internal', 'example.com:443', 'example.com/']) {
@@ -68,8 +65,8 @@ test('requestHost rejects concurrent prompts for the same host and can clear plu
   assert.equal(controller.begin('sample', 'api.example.com', 'Read updates', []).ok, true)
 })
 
-test('PluginBroker requestHost requires userGranted and returns the direct successful value', async () => {
-  const userDataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-host-grant-broker-'))
+test('PluginBroker requestHost requires userGranted and returns the direct successful value', async (t) => {
+  const userDataDirectory = tempDirectory(t, 'plugin-host-grant-broker-')
   const network = { hosts: ['api.example.com'], userGranted: true }
   const manifest: PluginManifest = {
     id: 'sample',
@@ -114,7 +111,6 @@ test('PluginBroker requestHost requires userGranted and returns the direct succe
     }), { id: 'host-request-2', ok: false, error: 'not_permitted' })
   } finally {
     broker.destroy()
-    removeTempTree(userDataDirectory)
   }
 })
 

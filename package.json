@@ -1,14 +1,18 @@
 {
   "name": "agent-pets",
-  "version": "1.15.0",
+  "version": "1.15.1",
   "description": "Desktop pet that shows the status of AI coding agents",
   "author": "Upfloor5",
   "license": "MIT",
-  "packageManager": "pnpm@12.8.1",
+  "packageManager": "pnpm@12.10.1",
   "engines": {
     "node": "^24.24.0 || >=26.15.1"
   },
   "main": "dist-electron/main.js",
+  "imports": {
+    "#shared/*": "./shared/*",
+    "#src/*": "./src/*"
+  },
   "scripts": {
     "dev": "vite",
     "dev:safe": "vite --mode gpu-safe",
@@ -18,9 +22,11 @@
     "build:fast": "vue-tsc --noEmit && vite build && electron-builder --config.compression=store",
     "test:unit": "node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/*.test.mts",
     "test:smoke": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/ci-smoke-electron.mjs",
-    "lint": "eslint . --cache --cache-location node_modules/.cache/eslint/ && node scripts/lint-main-process.mjs && node scripts/check-line-endings.mjs && pnpm run typecheck:tests",
+    "lint": "eslint . --cache --cache-location node_modules/.cache/eslint/ && node scripts/lint-main-process.mjs && node scripts/check-line-endings.mjs && node scripts/check-imports.mjs && pnpm run typecheck:shared && pnpm run typecheck:tests",
+    "fix:imports": "node scripts/check-imports.mjs --write",
+    "typecheck:shared": "tsc -p tsconfig.shared.json",
     "typecheck:tests": "tsc -p tsconfig.tests.json",
-    "test:coverage": "node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-test-coverage --test-coverage-include='electron/main/**' --test-coverage-include='electron/diagnostics/**' --test-coverage-include='electron/event-*.ts' --test-coverage-include='electron/local-server-listen.ts' --test-coverage-include='electron/port-inventory*.ts' --test-coverage-include='electron/plugin-local-ports*.ts' --test-coverage-include='electron/plugin-storage-directory.ts' --test-coverage-include='electron/plugin-session-egress.ts' --test-coverage-include='electron/plugin-panel-view.ts' --test-coverage-include='electron/plugin-panel-api-main-world.ts' --test-coverage-lines=85 tests/*.test.mts",
+    "test:coverage": "node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-test-coverage --test-coverage-include='electron/main/**' --test-coverage-include='electron/diagnostics/**' --test-coverage-include='electron/event-*.ts' --test-coverage-include='electron/local-server-listen.ts' --test-coverage-include='electron/port-inventory*.ts' --test-coverage-include='electron/port-inventory/**' --test-coverage-include='electron/plugin-local-ports*.ts' --test-coverage-include='electron/plugin-storage-directory.ts' --test-coverage-include='electron/plugin-session-egress.ts' --test-coverage-include='electron/plugin-panel-view.ts' --test-coverage-include='electron/plugin-panel/**' --test-coverage-include='electron/plugin-isolation.ts' --test-coverage-include='electron/plugin-panel-api-main-world.ts' --test-coverage-lines=85 tests/*.test.mts",
     "test:unit:watch": "node --test --watch --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/*.test.mts",
     "check:bundle-size": "node scripts/check-bundle-size.mjs",
     "check:bundle": "node scripts/check-plugin-panel-tokens-bundle.mjs",

@@ -16,7 +16,10 @@ let setup
 let environment
 try {
   environment = await import('../electron/setup-environment.ts')
-  setup = await import('../electron/setup.ts')
+  setup = {
+    ...await import('../electron/integrations/registry.ts'),
+    ...await import('../electron/integrations/node-runtime.ts'),
+  }
 } catch (error) {
   console.error('Could not load the Agent Pets installer.')
   console.error('Run this from a repository checkout with a Node.js version that satisfies engines.node in package.json.')
@@ -29,6 +32,17 @@ environment.configureSetupEnvironment({
   nodePath: () => (process.platform === 'win32' ? process.execPath : null),
 })
 
+const unknown = args.filter(arg => !Object.hasOwn(TARGETS, arg) && !['--uninstall', '--everything', '--list', '--all'].includes(arg))
+if (unknown.length > 0) {
+  console.error(`Unknown option: ${unknown.join(' ')}`)
+  process.exit(2)
+}
+const flags = [...new Set(args.filter(arg => Object.hasOwn(TARGETS, arg)))]
+if (flags.length > 1) {
+  console.error(`Choose only one target: ${flags.join(' ')}`)
+  process.exit(2)
+}
+
 if (args.includes('--list')) {
   for (const [flag, target] of Object.entries(TARGETS)) console.log(`${flag}  (${target})`)
   process.exit(0)
@@ -36,13 +50,7 @@ if (args.includes('--list')) {
 
 const uninstall = args.includes('--uninstall')
 const everything = args.includes('--everything')
-const flag = args.find(arg => arg in TARGETS)
-const unknown = args.filter(arg => arg.startsWith('--') && !(arg in TARGETS) && !['--uninstall', '--everything', '--list', '--all'].includes(arg))
-if (unknown.length > 0) {
-  console.error(`Unknown option: ${unknown.join(' ')}`)
-  process.exit(2)
-}
-const target = flag ? TARGETS[flag] : undefined
+const target = flags.length > 0 ? TARGETS[flags[0]] : undefined
 
 try {
   if (uninstall) {

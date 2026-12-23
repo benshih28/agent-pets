@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
+import { PRESENTATION_MAX_MESSAGE_LENGTH } from '#shared/types/presentation.ts'
 import test from 'node:test'
 import {
-  PRESENTATION_MAX_MESSAGE_LENGTH,
   PRESENTATION_MAX_QUEUE_DEPTH,
   PRESENTATION_MAX_CLIENT_REQUESTS,
   PresentationController,
@@ -30,7 +30,6 @@ test('presentation controller enforces block, per-client rate, TTL and disconnec
     })(),
     emit: intent => emitted.push(intent.id),
     getStatus: () => ({ activePets: [], dnd: blocked === 'dnd_enabled', enabled: blocked !== 'disabled' }),
-    getBlockReason: () => blocked,
   })
   t.after(() => controller.clear())
   const client = 'client-12345678'
@@ -58,7 +57,6 @@ test('presentation queue has a bounded depth and status projection is sanitized'
     now: () => now,
     emit: () => {},
     getStatus: () => ({ activePets: [], dnd: false, enabled: true }),
-    getBlockReason: () => null,
   })
   t.after(() => controller.clear())
   const client = 'client-queue-1234'
@@ -92,14 +90,13 @@ test('presentation queue has a bounded depth and status projection is sanitized'
 })
 
 test('plugin reactions share the low-priority presentation queue without requiring the MCP switch', (t) => {
-  const emitted: import('../src/types/presentation.ts').PresentationIntent[] = []
+  const emitted: import('#shared/types/presentation.ts').PresentationIntent[] = []
   let dnd = false
   const controller = new PresentationController({
     now: () => 10_000,
     createId: () => 'plugin-reaction-1',
     emit: intent => emitted.push(intent),
     getStatus: () => ({ activePets: [], dnd, enabled: false }),
-    getBlockReason: () => 'disabled',
   })
   t.after(() => controller.clear())
 

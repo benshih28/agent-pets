@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { PluginBadgeController, type PluginBadgeContext } from '../electron/plugin-badges.ts'
-import { summarizePluginBadgesForPet } from '../src/utils/plugin-badges.ts'
+import { summarizePluginBadgesForPet } from '#shared/utils/plugin-badges.ts'
 
 const pluginName = { 'zh-TW': '狀態徽章', 'en-US': 'Status Badge' }
 

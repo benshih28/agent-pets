@@ -1,9 +1,12 @@
 import { ref, type Ref } from 'vue'
-import { locale, t, type TranslationKey } from '@/i18n'
-import type { PluginBrokerDiagnostic, PluginBrokerLogEntry } from '@/types/plugin'
-import { formatDateParts } from '@/utils/intl-format'
-import { lookupOwn } from '@/utils/own-lookup'
-import { createLatestRequest, type PluginPanelFeedback } from '@/composables/plugin/panel-deps'
+import { backend } from '#src/backend.ts'
+import { locale, t } from '#src/i18n.ts'
+import type { TranslationKey } from '#shared/i18n.ts'
+import type { PluginBrokerDiagnostic, PluginBrokerLogEntry } from '#shared/types/plugin.ts'
+import { formatDateParts } from '#src/utils/intl-format.ts'
+import { lookupOwn } from '#src/utils/own-lookup.ts'
+import { type PluginPanelFeedback } from '#src/composables/plugin/panel-deps.ts'
+import { createLatestRequest } from '#src/utils/async-refresh.ts'
 
 export interface PluginDiagnosticsDeps {
   selectedPluginId: Readonly<Ref<string>>
@@ -31,7 +34,7 @@ export function usePluginDiagnostics(deps: PluginDiagnosticsDeps) {
     diagnostics.value = []
     if (!pluginId) return
     try {
-      const result = await window.electronAPI?.getPluginDiagnostics(pluginId)
+      const result = await backend()?.getPluginDiagnostics(pluginId)
       if (!diagnosticsLoad.isCurrent(request)) return
       if (result?.ok) {
         logs.value = result.value.logs

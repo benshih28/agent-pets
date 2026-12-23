@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { t } from '@/i18n'
-import Button from '@/components/ui/Button.vue'
-import Icon from '@/components/ui/Icon.vue'
-import type { LocalServerHealth } from '@/types/reliability'
+import { backend } from '#src/backend.ts'
+import { t } from '#src/i18n.ts'
+import { followBackend } from '#src/utils/async-refresh.ts'
+import Button from '#src/components/ui/Button.vue'
+import Icon from '#src/components/ui/Icon.vue'
+import type { LocalServerHealth, LocalServerHealthSnapshot } from '#shared/types/reliability.ts'
 
 const servers = ref<LocalServerHealth[]>([])
 let dispose: (() => void) | null = null
@@ -22,12 +24,15 @@ const allRetrying = computed(() => offline.value.every(server => server.state ==
 const summary = computed(() => t(allRetrying.value ? 'reliability.server.summaryBusy' : 'reliability.server.summaryMixed', { count: offline.value.length }))
 
 function retry() {
-  void window.electronAPI?.retryServerHealth?.().then(snapshot => { servers.value = snapshot.servers }).catch(() => {})
+  void backend()?.retryServerHealth().then(snapshot => { servers.value = snapshot.servers }).catch(() => {})
 }
 
 onMounted(() => {
-  void window.electronAPI?.getServerHealth?.().then(snapshot => { servers.value = snapshot.servers }).catch(() => {})
-  dispose = window.electronAPI?.onServerHealthChanged?.(snapshot => { servers.value = snapshot.servers }) ?? null
+  dispose = followBackend<LocalServerHealthSnapshot>({
+    subscribe: apply => backend()?.onServerHealthChanged(apply),
+    load: () => backend()?.getServerHealth(),
+    apply: snapshot => { servers.value = snapshot.servers },
+  })
 })
 onUnmounted(() => dispose?.())
 </script>

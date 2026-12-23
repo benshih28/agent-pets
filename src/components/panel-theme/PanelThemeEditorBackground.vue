@@ -1,15 +1,17 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { t, type TranslationKey } from '@/i18n'
-import { te, type ThemeEditorKey } from '@/utils/theme-editor-i18n'
-import Button from '@/components/ui/Button.vue'
-import Icon from '@/components/ui/Icon.vue'
-import NumberField from '@/components/ui/NumberField.vue'
-import Select from '@/components/ui/Select.vue'
-import PanelThemeColorField, { type ColorFieldIssue } from '@/components/panel-theme/PanelThemeColorField.vue'
-import PanelThemeImageControls from '@/components/panel-theme/PanelThemeImageControls.vue'
-import { PANEL_THEME_FITS, PANEL_THEME_POSITIONS, type PanelThemeCatalogEntry, type PanelThemeFit, type PanelThemeMode, type PanelThemePosition } from '@/types/panel-theme'
-import type { UserPanelThemeModeDefinition } from '@/types/panel-theme-user'
+import { t } from '#src/i18n.ts'
+import { te, type ThemeEditorKey } from '#src/utils/theme-editor-i18n.ts'
+import Button from '#src/components/ui/Button.vue'
+import Icon from '#src/components/ui/Icon.vue'
+import NumberField from '#src/components/ui/NumberField.vue'
+import Select from '#src/components/ui/Select.vue'
+import PanelThemeColorField, { type ColorFieldIssue } from '#src/components/panel-theme/PanelThemeColorField.vue'
+import PanelThemeImageControls from '#src/components/panel-theme/PanelThemeImageControls.vue'
+import { PANEL_THEME_MAX_STOPS, PANEL_THEME_OVERLAY_CEILING, PANEL_THEME_OVERLAY_FLOOR } from '#shared/panel-theme/panel-themes.ts'
+import { PANEL_THEME_FITS, PANEL_THEME_POSITIONS, type PanelThemeCatalogEntry, type PanelThemeFit, type PanelThemeMode, type PanelThemePosition } from '#shared/types/panel-theme.ts'
+import type { UserPanelThemeModeDefinition } from '#shared/types/panel-theme-user.ts'
+import { PANEL_THEME_FIT_KEYS, PANEL_THEME_POSITION_KEYS } from '#src/utils/panel-theme-labels.ts'
 
 type BackgroundKind = 'solid' | 'linear' | 'radial' | 'image'
 
@@ -29,16 +31,6 @@ const KIND_LABEL: Record<BackgroundKind, ThemeEditorKey> = {
   radial: 'themeEditor.bgRadial',
   image: 'themeEditor.bgImage',
 }
-const FIT_LABEL: Record<PanelThemeFit, TranslationKey> = {
-  cover: 'design.panelTheme.image.fitCover', contain: 'design.panelTheme.image.fitContain', tile: 'design.panelTheme.image.fitTile',
-}
-const POSITION_LABEL: Record<PanelThemePosition, TranslationKey> = {
-  center: 'design.panelTheme.image.positionCenter', top: 'design.panelTheme.image.positionTop', bottom: 'design.panelTheme.image.positionBottom',
-  left: 'design.panelTheme.image.positionLeft', right: 'design.panelTheme.image.positionRight',
-  'top-left': 'design.panelTheme.image.positionTopLeft', 'top-right': 'design.panelTheme.image.positionTopRight',
-  'bottom-left': 'design.panelTheme.image.positionBottomLeft', 'bottom-right': 'design.panelTheme.image.positionBottomRight',
-}
-const MAX_STOPS = 5
 const MIN_STOPS = 2
 
 const kind = computed<BackgroundKind>(() => {
@@ -92,7 +84,7 @@ function setStop(index: number, patch: { color?: string; at?: number }): void {
 
 function addStop(): void {
   emitWith(next => {
-    if (next.background.type !== 'gradient' || next.background.stops.length >= MAX_STOPS) return
+    if (next.background.type !== 'gradient' || next.background.stops.length >= PANEL_THEME_MAX_STOPS) return
     const last = next.background.stops.at(-1)!
     next.background.stops.push({ color: last.color, at: 100 })
   })
@@ -139,7 +131,7 @@ function setImage(patch: Partial<NonNullable<UserPanelThemeModeDefinition['image
       <label v-else class="editor-field">
         <span class="editor-field-label">{{ te('themeEditor.radialPosition') }}</span>
         <Select :model-value="definition.background.position" :aria-label="te('themeEditor.radialPosition')" @update:model-value="setPosition">
-          <option v-for="position in PANEL_THEME_POSITIONS" :key="position" :value="position">{{ t(POSITION_LABEL[position]) }}</option>
+          <option v-for="position in PANEL_THEME_POSITIONS" :key="position" :value="position">{{ t(PANEL_THEME_POSITION_KEYS[position]) }}</option>
         </Select>
       </label>
       <fieldset class="editor-group">
@@ -159,7 +151,7 @@ function setImage(patch: Partial<NonNullable<UserPanelThemeModeDefinition['image
             <Icon name="close" :size="14" />
           </Button>
         </div>
-        <Button size="sm" variant="secondary" :disabled="stops.length >= MAX_STOPS" @click="addStop">{{ te('themeEditor.addStop') }}</Button>
+        <Button size="sm" variant="secondary" :disabled="stops.length >= PANEL_THEME_MAX_STOPS" @click="addStop">{{ te('themeEditor.addStop') }}</Button>
       </fieldset>
     </template>
 
@@ -176,8 +168,8 @@ function setImage(patch: Partial<NonNullable<UserPanelThemeModeDefinition['image
       <NumberField
         :model-value="definition.image.dim"
         :label="te('themeEditor.defaultDim')"
-        :min="0.5"
-        :max="0.95"
+        :min="PANEL_THEME_OVERLAY_FLOOR"
+        :max="PANEL_THEME_OVERLAY_CEILING"
         :step="0.01"
         :help="minDim === null ? undefined : te('themeEditor.minDim', { percent: Math.round(minDim * 100) })"
         @commit="value => setImage({ dim: Math.round(value * 100) / 100 })"
@@ -191,7 +183,7 @@ function setImage(patch: Partial<NonNullable<UserPanelThemeModeDefinition['image
       <label class="editor-field">
         <span class="editor-field-label">{{ t('design.panelTheme.image.fit') }}</span>
         <Select :model-value="definition.image.fit" :aria-label="t('design.panelTheme.image.fit')" @update:model-value="value => setImage({ fit: value as PanelThemeFit })">
-          <option v-for="fit in PANEL_THEME_FITS" :key="fit" :value="fit">{{ t(FIT_LABEL[fit]) }}</option>
+          <option v-for="fit in PANEL_THEME_FITS" :key="fit" :value="fit">{{ t(PANEL_THEME_FIT_KEYS[fit]) }}</option>
         </Select>
       </label>
       <PanelThemeImageControls v-if="savedEntry && savedImage" :theme-ref="savedEntry.ref" :mode="mode" :user-image="savedImage" />
@@ -200,7 +192,7 @@ function setImage(patch: Partial<NonNullable<UserPanelThemeModeDefinition['image
   </section>
 </template>
 
-<style scoped src="@/components/panel-theme/PanelThemeEditorSections.css"></style>
+<style scoped src="#src/components/panel-theme/PanelThemeEditorSections.css"></style>
 <style scoped>
 .stop-row {
   display: grid;

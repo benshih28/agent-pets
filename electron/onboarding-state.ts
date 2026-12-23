@@ -1,7 +1,7 @@
 import * as fs from 'node:fs'
 import { readConfigText, writeTextAtomic } from './safe-config-write.ts'
-import type { OnboardingAction, OnboardingState } from '../src/types/onboarding.ts'
-import { ONBOARDING_VERSION } from '../src/types/onboarding.ts'
+import type { OnboardingAction, OnboardingState } from '#shared/types/onboarding.ts'
+import { ONBOARDING_VERSION } from '#shared/types/onboarding.ts'
 
 export class OnboardingStore {
   private readonly filePath: string

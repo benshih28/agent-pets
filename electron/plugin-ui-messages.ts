@@ -1,5 +1,6 @@
-import { SlidingWindowLimiter } from './sliding-window-limiter.ts'
-import { isPluginId } from '../src/types/id-patterns.ts'
+import { KeyedLimiter } from './keyed-limiter.ts'
+import { isPluginId } from '#shared/types/id-patterns.ts'
+import { isJsonValue } from './plugin-json-value.ts'
 
 export const PLUGIN_UI_MESSAGE_MAX_BYTES = 256 * 1024
 export const PLUGIN_UI_MESSAGE_LIMIT_PER_SECOND = 20
@@ -19,22 +20,15 @@ export interface PluginUiMessageDispatchOptions {
   deliver: (value: unknown) => void
 }
 
-function isJsonValue(value: unknown, depth = 0, seen = new Set<object>()): boolean {
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') return true
-  if (typeof value === 'number') return Number.isFinite(value)
-  if (typeof value !== 'object' || depth > 32 || seen.has(value)) return false
-  const prototype = Object.getPrototypeOf(value)
-  if (prototype !== Object.prototype && prototype !== Array.prototype && prototype !== null) return false
-  seen.add(value)
-  const values = Array.isArray(value) ? value : Object.values(value as Record<string, unknown>)
-  const valid = values.length <= 50_000 && values.every(item => isJsonValue(item, depth + 1, seen))
-  seen.delete(value)
-  return valid
+const DIRECTIONS = ['worker-to-panel', 'panel-to-worker'] as const satisfies readonly PluginUiMessageDirection[]
+
+function limitKey(pluginId: string, direction: PluginUiMessageDirection): string {
+  return `${pluginId}:${direction}`
 }
 
 export class PluginUiMessageGuard {
   private readonly now: () => number
-  private readonly sentAt = new Map<string, SlidingWindowLimiter>()
+  private readonly sent = new KeyedLimiter(1_000, PLUGIN_UI_MESSAGE_LIMIT_PER_SECOND)
 
   constructor(now: () => number = Date.now) {
     this.now = now
@@ -47,13 +41,11 @@ export class PluginUiMessageGuard {
     if (Buffer.byteLength(serialized, 'utf8') > PLUGIN_UI_MESSAGE_MAX_BYTES) return 'too_large'
     const now = this.now()
     if (!Number.isSafeInteger(now) || now < 0) return 'invalid_request'
-    const key = `${pluginId}:${direction}`
-    let limiter = this.sentAt.get(key)
-    if (!limiter) {
-      limiter = new SlidingWindowLimiter(1_000, PLUGIN_UI_MESSAGE_LIMIT_PER_SECOND)
-      this.sentAt.set(key, limiter)
-    }
-    return limiter.consume(now, PLUGIN_UI_MESSAGE_LIMIT_PER_SECOND).allowed ? null : 'rate_limited'
+    return this.sent.consume(limitKey(pluginId, direction), now) ? null : 'rate_limited'
+  }
+
+  clearPlugin(pluginId: string): void {
+    for (const direction of DIRECTIONS) this.sent.forget(limitKey(pluginId, direction))
   }
 }
 

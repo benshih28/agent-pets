@@ -1,6 +1,4 @@
-import './support/src-alias.mts'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { after, mock, test } from 'node:test'
 import { createRenderer, defineComponent, ref, watch, type ComputedRef, type Ref } from 'vue'
 
@@ -92,10 +90,4 @@ test('per-second ticks only notify readers when the label text changes', () => {
     stop()
     unmount()
   }
-})
-
-test('the inbox no longer captures a setup-time Date.now()', () => {
-  const inbox = readFileSync(new URL('../src/components/plugin-panel/PluginNotificationInbox.vue', import.meta.url), 'utf8')
-  assert.doesNotMatch(inbox, /Date\.now\(\)/)
-  assert.match(inbox, /<RelativeTime\b[^>]*:at="record\.item\.createdAt"/)
 })

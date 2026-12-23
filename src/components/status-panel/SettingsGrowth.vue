@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import GrowthAchievements from '@/components/growth/GrowthAchievements.vue'
-import GrowthDataTools from '@/components/growth/GrowthDataTools.vue'
-import GrowthOverview from '@/components/growth/GrowthOverview.vue'
+import GrowthAchievements from '#src/components/growth/GrowthAchievements.vue'
+import GrowthDataTools from '#src/components/growth/GrowthDataTools.vue'
+import GrowthOverview from '#src/components/growth/GrowthOverview.vue'
 </script>
 
 <template>

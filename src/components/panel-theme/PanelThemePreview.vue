@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { t } from '@/i18n'
-import type { PanelThemeCatalogEntry, PanelThemeColorProperty, PanelThemeMode } from '@/types/panel-theme'
-import { panelThemePreviewStyle } from '@/utils/panel-theme-css'
-import { panelThemePreviewBackdrop } from '@/composables/usePanelTheme'
-import PanelThemeBackdrop from '@/components/PanelThemeBackdrop.vue'
-import PanelThemePreviewPill from '@/components/panel-theme/PanelThemePreviewPill.vue'
+import { t } from '#src/i18n.ts'
+import type { PanelThemeCatalogEntry, PanelThemeColorProperty, PanelThemeMode } from '#shared/types/panel-theme.ts'
+import { panelThemePreviewStyle } from '#src/utils/panel-theme-css.ts'
+import { panelThemePreviewBackdrop } from '#src/composables/usePanelTheme.ts'
+import PanelThemeBackdrop from '#src/components/PanelThemeBackdrop.vue'
+import PanelThemePreviewPill from '#src/components/panel-theme/PanelThemePreviewPill.vue'
 
 const props = defineProps<{
   entry: PanelThemeCatalogEntry | null

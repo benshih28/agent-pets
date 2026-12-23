@@ -1,5 +1,5 @@
-import { totalXpForLevel } from '../types/progression.ts'
-import { previousLocalDate } from './local-date.ts'
+import { totalXpForLevel } from '#shared/types/progression.ts'
+import { previousLocalDate } from '#shared/utils/local-date.ts'
 
 export function xpRemaining(xpIntoLevel: number, xpToNext: number): number {
   return Math.max(0, xpToNext - xpIntoLevel)

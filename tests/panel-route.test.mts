@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { PANEL_SIZES } from '../src/utils/panel-layout.ts'
-import { INITIAL_PANEL_ROUTE, panelSizeFor, reducePanelRoute, type PanelRouteState } from '../src/utils/panel-route.ts'
+import { PANEL_SIZES } from '#shared/utils/panel-layout.ts'
+import { INITIAL_PANEL_ROUTE, panelSizeKey, reducePanelRoute, type PanelRouteState } from '../src/utils/panel-route.ts'
 
 const settings: PanelRouteState = { view: 'settings', overlay: null }
 
@@ -21,8 +21,8 @@ test('settings, back and reset clear overlays', () => {
 })
 
 test('each route maps to its shared panel size', () => {
-  assert.equal(panelSizeFor(INITIAL_PANEL_ROUTE), PANEL_SIZES.sessions)
-  assert.equal(panelSizeFor(settings), PANEL_SIZES.settings)
-  assert.equal(panelSizeFor({ view: 'settings', overlay: 'wizard' }), PANEL_SIZES.wizard)
-  assert.equal(panelSizeFor({ view: 'sessions', overlay: 'mcp' }), PANEL_SIZES.mcp)
+  assert.equal(PANEL_SIZES[panelSizeKey(INITIAL_PANEL_ROUTE)], PANEL_SIZES.sessions)
+  assert.equal(PANEL_SIZES[panelSizeKey(settings)], PANEL_SIZES.settings)
+  assert.equal(PANEL_SIZES[panelSizeKey({ view: 'settings', overlay: 'wizard' })], PANEL_SIZES.wizard)
+  assert.equal(PANEL_SIZES[panelSizeKey({ view: 'sessions', overlay: 'mcp' })], PANEL_SIZES.mcp)
 })

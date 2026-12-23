@@ -1,13 +1,19 @@
+import { createPathPicker } from '../electron/ipc/path-picker.ts'
 import assert from 'node:assert/strict'
+import { join, resolve } from 'node:path'
 import test from 'node:test'
-import { IPC_CHANNELS } from '../electron/ipc/channels.ts'
-import { registerPetAssetIpc, type PetAssetIpcDependencies } from '../electron/ipc/pet-assets.ts'
-import { fakeBrowserWindow, fakeIpcMainInvokeEvent } from './support/fake-electron.mts'
+import { IPC } from '#shared/ipc/contract.ts'
+import { createPetAssetIpc, type PetAssetIpcDependencies } from '../electron/ipc/pet-assets.ts'
+import { t as translate } from '../electron/i18n.ts'
+import { invalid } from './support/invalid.mts'
+import type { IpcContext } from '../electron/ipc/register.ts'
+import { fakeBrowserWindow } from './support/fake-electron.mts'
 import { createFakeIpcMain } from './support/fake-ipc.mts'
+import { registerIpc } from '../electron/ipc/register.ts'
+import { ipcWindows, trustedIpcEvent } from './support/ipc-harness.mts'
 
 test('pet asset IPC uses injected paths, archive helpers, and renderer sender checks', async () => {
   const { ipcMain, handlers } = createFakeIpcMain()
-  const trusted: Array<unknown> = []
   const createdDirectories: string[] = []
   const writtenFiles: Array<{ path: string; contents: string }> = []
   const removedDirectories: string[] = []
@@ -16,8 +22,8 @@ test('pet asset IPC uses injected paths, archive helpers, and renderer sender ch
   const cancels: unknown[] = []
   const fakeFs = {
     lstat: async (path: string) => ({
-      isFile: () => !path.endsWith('/custom/safe-pet'),
-      isDirectory: () => path.endsWith('/custom/safe-pet'),
+      isFile: () => !path.endsWith(join('custom', 'safe-pet')),
+      isDirectory: () => path.endsWith(join('custom', 'safe-pet')),
       isSymbolicLink: () => false,
       size: 10,
     }),
@@ -26,20 +32,14 @@ test('pet asset IPC uses injected paths, archive helpers, and renderer sender ch
     rm: async (path: string) => { removedDirectories.push(path) },
   }
   const deps: PetAssetIpcDependencies = {
-    ipcMain,
-    assertTrustedIpcSender: (event, window) => trusted.push({ event, window }),
-    getPanelWindow: () => panelWindow,
-    getPetWindow: () => null,
-    showOpenDialog: async () => ({ canceled: true, filePaths: [] }),
+    paths: createPathPicker({
+      isOpen: () => false,
+      showOpenDialog: async () => ({ canceled: true, filePaths: [] }),
+      showSaveDialog: async () => ({ canceled: true, filePath: '' }),
+    }, () => panelWindow),
     customPetsRoot: () => 'test-pets-root',
-    safeJoin: (base, ...parts) => base.includes('..') || parts.some(part => part.includes('..'))
-      ? null
-      : [base, ...parts].join('/'),
-    sanitizePetId: value => /^[a-z0-9-]{1,64}$/.test(value) ? value : null,
     ensureDir: path => { createdDirectories.push(path) },
     writeFileEnsured: (path, contents) => { writtenFiles.push({ path, contents: typeof contents === 'string' ? contents : Buffer.from(contents).toString() }) },
-    parsePetBehaviorManifest: () => undefined,
-    isSupportedRasterImage: () => false,
     petImport: {
       stage: async () => { throw new Error('not staged in this test') },
       commit: async (token, decision, expectedState) => {
@@ -50,56 +50,99 @@ test('pet asset IPC uses injected paths, archive helpers, and renderer sender ch
     },
     // Stats 與 fs/promises 的多載簽章太大，這裡只實作 IPC 層實際呼叫的成員與欄位。
     fs: fakeFs as unknown as PetAssetIpcDependencies['fs'],
-    path: {
-      basename: value => value.split('/').at(-1) ?? '',
-      join: (...parts) => parts.join('/'),
-    },
-    customPetDescription: () => 'Custom pet',
-    maxPetZipBytes: 10,
-    maxPetZipEntries: 10,
-    maxPetUncompressedBytes: 10,
-    maxPetJsonBytes: 10,
-    maxPetImageBytes: 10,
   }
 
-  registerPetAssetIpc(deps)
-  const invoke = (channel: string, ...args: unknown[]) => handlers.get(channel)?.(fakeIpcMainInvokeEvent(), ...args)
+  registerIpc(ipcMain, ipcWindows, { petAssets: createPetAssetIpc(deps) })
+  const invoke = (channel: string, ...args: unknown[]) => handlers.get(channel)?.(trustedIpcEvent(channel), ...args)
   assert.deepEqual([...handlers.keys()], [
-    IPC_CHANNELS.addCustomPet,
-    IPC_CHANNELS.renameCustomPet,
-    IPC_CHANNELS.removeCustomPet,
-    IPC_CHANNELS.getCustomPetSprite,
-    IPC_CHANNELS.prepareImportPetZip,
-    IPC_CHANNELS.commitImportPetZip,
-    IPC_CHANNELS.cancelImportPetZip,
-    IPC_CHANNELS.importPetSprite,
+    IPC.petAssets.addCustomPet.channel,
+    IPC.petAssets.renameCustomPet.channel,
+    IPC.petAssets.removeCustomPet.channel,
+    IPC.petAssets.getCustomPetSprite.channel,
+    IPC.petAssets.prepareImportPetZip.channel,
+    IPC.petAssets.commitImportPetZip.channel,
+    IPC.petAssets.cancelImportPetZip.channel,
+    IPC.petAssets.importPetSprite.channel,
   ])
 
-  assert.equal(await invoke(IPC_CHANNELS.addCustomPet, { id: '../escape' }), false)
-  assert.equal(await invoke(IPC_CHANNELS.addCustomPet, { id: 'safe-pet', displayName: 'Sample' }), true)
-  assert.deepEqual(createdDirectories, ['test-pets-root/custom/safe-pet'])
+  assert.equal(await invoke(IPC.petAssets.addCustomPet.channel, { id: '../escape' }), false)
+  assert.equal(await invoke(IPC.petAssets.addCustomPet.channel, { id: 'safe-pet', displayName: 'Sample' }), true)
+  assert.deepEqual(createdDirectories, [resolve('test-pets-root', 'custom', 'safe-pet')])
   assert.deepEqual(writtenFiles, [{
-    path: 'test-pets-root/custom/safe-pet/pet.json',
+    path: resolve('test-pets-root', 'custom', 'safe-pet', 'pet.json'),
     contents: JSON.stringify({
       id: 'safe-pet',
       displayName: 'Sample',
-      description: 'Custom pet',
+      description: translate('customPet'),
       spritesheetPath: 'spritesheet.webp',
       spriteVersionNumber: 2,
       kind: 'person',
     }, null, 2),
   }])
-  assert.equal(await invoke(IPC_CHANNELS.getCustomPetSprite, 'safe-pet'), 'agent-pets://custom/safe-pet/spritesheet.webp')
-  assert.equal(await invoke(IPC_CHANNELS.removeCustomPet, 'safe-pet'), true)
-  assert.deepEqual(removedDirectories, ['test-pets-root/custom/safe-pet'])
-  assert.deepEqual(await invoke(IPC_CHANNELS.prepareImportPetZip), { ok: false, error: 'cancelled' })
+  assert.equal(await invoke(IPC.petAssets.getCustomPetSprite.channel, 'safe-pet'), 'agent-pets://custom/safe-pet/spritesheet.webp')
+  assert.deepEqual(await invoke(IPC.petAssets.removeCustomPet.channel, 'safe-pet'), { ok: true, value: true })
+  assert.deepEqual(removedDirectories, [resolve('test-pets-root', 'custom', 'safe-pet')])
+  assert.deepEqual(await invoke(IPC.petAssets.prepareImportPetZip.channel), { ok: false, error: 'cancelled' })
   const token = 'a'.repeat(32)
-  assert.equal((await invoke(IPC_CHANNELS.commitImportPetZip, '../x', 'install', 's') as { ok: boolean }).ok, false)
-  assert.equal(await invoke(IPC_CHANNELS.cancelImportPetZip, { token }), false)
+  assert.equal((await invoke(IPC.petAssets.commitImportPetZip.channel, '../x', 'install', 's') as { ok: boolean }).ok, false)
+  assert.equal(await invoke(IPC.petAssets.cancelImportPetZip.channel, { token }), false)
   assert.deepEqual(commits, [])
-  assert.deepEqual(await invoke(IPC_CHANNELS.commitImportPetZip, token, 'install', 'state'), { ok: true, id: 'safe-pet', displayName: 'Sample' })
+  assert.deepEqual(await invoke(IPC.petAssets.commitImportPetZip.channel, token, 'install', 'state'), { ok: true, id: 'safe-pet', displayName: 'Sample' })
   assert.deepEqual(commits, [{ token, decision: 'install', expectedState: 'state' }])
-  assert.equal(await invoke(IPC_CHANNELS.cancelImportPetZip, token), true)
+  assert.equal(await invoke(IPC.petAssets.cancelImportPetZip.channel, token), true)
   assert.deepEqual(cancels, [token])
-  assert.ok(trusted.every(entry => (entry as { window?: unknown }).window === panelWindow || (entry as { window?: unknown }).window === undefined))
+})
+
+function assetHandlers(overrides: {
+  picked?: string
+  dialogOpen?: boolean
+  size?: number
+  contents?: Buffer
+  lstatError?: string
+  rmError?: boolean
+}) {
+  const panelWindow = fakeBrowserWindow({ isDestroyed: () => false })
+  const fs = {
+    lstat: async () => {
+      if (overrides.lstatError) throw Object.assign(new Error('lstat'), { code: overrides.lstatError })
+      return { isFile: () => true, isDirectory: () => true, isSymbolicLink: () => false, size: overrides.size ?? 4 }
+    },
+    readFile: async () => overrides.contents ?? Buffer.from('nope'),
+    writeFile: async () => undefined,
+    rm: async () => { if (overrides.rmError) throw new Error('busy') },
+  }
+  return createPetAssetIpc({
+    paths: createPathPicker({
+      isOpen: () => overrides.dialogOpen ?? false,
+      showOpenDialog: async () => ({ canceled: !overrides.picked, filePaths: overrides.picked ? [overrides.picked] : [] }),
+      showSaveDialog: async () => ({ canceled: true, filePath: '' }),
+    }, () => panelWindow),
+    customPetsRoot: () => 'test-pets-root',
+    ensureDir: () => { throw new Error('rejected assets must not be written') },
+    writeFileEnsured: () => { throw new Error('rejected assets must not be written') },
+    petImport: {
+      stage: async () => { throw new Error('unused') },
+      commit: async () => { throw new Error('unused') },
+      cancel: async () => false,
+    },
+    // 只實作 IPC 層實際呼叫的成員。
+    fs: fs as unknown as PetAssetIpcDependencies['fs'],
+  })
+}
+
+test('a rejected sprite import names the reason', async () => {
+  const context = invalid<IpcContext>({})
+  const run = (overrides: Parameters<typeof assetHandlers>[0]) => assetHandlers(overrides).importPetSprite(context, 'safe-pet', 'Sample')
+  assert.deepEqual(await run({}), { ok: false, error: 'cancelled' })
+  assert.deepEqual(await run({ picked: '/a.png', dialogOpen: true }), { ok: false, error: 'busy' })
+  assert.deepEqual(await run({ picked: '/a.png', size: 21 * 1024 * 1024 }), { ok: false, error: 'too_large' })
+  assert.deepEqual(await run({ picked: '/a.png' }), { ok: false, error: 'invalid_image' })
+})
+
+test('delete and rename report failures, and deleting an absent pet succeeds', async () => {
+  const context = invalid<IpcContext>({})
+  assert.deepEqual(await assetHandlers({ rmError: true }).removeCustomPet(context, 'safe-pet'), { ok: false, error: 'failed' })
+  assert.deepEqual(await assetHandlers({ lstatError: 'ENOENT' }).removeCustomPet(context, 'safe-pet'), { ok: true, value: true })
+  assert.deepEqual(await assetHandlers({ lstatError: 'EACCES' }).removeCustomPet(context, 'safe-pet'), { ok: false, error: 'failed' })
+  assert.deepEqual(await assetHandlers({ lstatError: 'ENOENT' }).renameCustomPet(context, 'safe-pet', 'New'), { ok: false, error: 'failed' })
 })

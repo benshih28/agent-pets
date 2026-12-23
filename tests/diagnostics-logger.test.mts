@@ -1,14 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readdirSync, readFileSync, existsSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readdirSync, readFileSync, existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createLogger } from '../electron/diagnostics/logger.ts'
 import { redactText, redactValue } from '../electron/diagnostics/redact.ts'
 import { buildDiagnosticsReport, clearDiagnosticsSections, registerDiagnosticsSection } from '../electron/diagnostics/report.ts'
 import { acquireRunMarker } from '../electron/diagnostics/session-marker.ts'
+import type { TestContext } from 'node:test'
+import { tempDirectory } from './support/temp-dir.mts'
 
-const dir = () => mkdtempSync(join(tmpdir(), 'ap-log-'))
+const dir = (t: TestContext) => tempDirectory(t, 'ap-log-')
 
 test('redacts tokens, secrets, hashes and home paths', () => {
   const text = redactText('POST /v1 x-agent-pets-token: abcdef1234567890abcdef12 Authorization=Bearer abc.def.ghi1234 at /Users/alice/proj/file.ts C:\\Users\\Bob\\x sk-abcdefghijklmnopqrstuvwxyz', { home: '/Users/alice' })
@@ -25,8 +26,8 @@ test('redactValue drops content-bearing keys', () => {
   assert.equal(nested.ok, 1)
 })
 
-test('logger writes redacted lines and respects the level', () => {
-  const d = dir()
+test('logger writes redacted lines and respects the level', (t) => {
+  const d = dir(t)
   const logger = createLogger({ directory: d, redact: { home: '/Users/alice' } })
   logger.log('debug', 'main', 'hidden')
   logger.log('error', 'main', 'failed in /Users/alice/x', { token: 'zzz' })
@@ -36,8 +37,8 @@ test('logger writes redacted lines and respects the level', () => {
   assert.doesNotMatch(lines[0], /alice|zzz/)
 })
 
-test('logger rotates by size and keeps a bounded number of files', () => {
-  const d = dir()
+test('logger rotates by size and keeps a bounded number of files', (t) => {
+  const d = dir(t)
   const logger = createLogger({ directory: d, maxBytes: 400, maxFiles: 3 })
   for (let i = 0; i < 60; i += 1) logger.log('error', 'main', `line number ${i} padding padding padding`)
   logger.flush()
@@ -61,8 +62,8 @@ test('diagnostics report aggregates sections, survives a failing one, and redact
   clearDiagnosticsSections()
 })
 
-test('run marker flags an unclean previous exit', () => {
-  const d = dir()
+test('run marker flags an unclean previous exit', (t) => {
+  const d = dir(t)
   const first = acquireRunMarker(d)
   assert.equal(first.previousRunUnclean, false)
   const second = acquireRunMarker(d)
@@ -73,8 +74,8 @@ test('run marker flags an unclean previous exit', () => {
   void readFileSync; void writeFileSync
 })
 
-test('a flooding plugin is capped per source and cannot evict crash evidence', () => {
-  const d = dir()
+test('a flooding plugin is capped per source and cannot evict crash evidence', (t) => {
+  const d = dir(t)
   let clock = Date.parse('2026-01-01T00:00:00Z')
   const logger = createLogger({ directory: d, maxBytes: 600, maxFiles: 2, now: () => clock })
   logger.log('error', 'main', 'FATAL uncaught exception: boom')

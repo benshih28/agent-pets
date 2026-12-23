@@ -1,0 +1,520 @@
+/* Component <style> blocks must not contain bare hex or rgba() values. */
+
+:root {
+  --surface-blur: blur(24px) saturate(165%);
+  /* Components must use these, never a literal blur(); gpu-safe mode and reduced-transparency turn them off. */
+  --blur-chip: blur(8px) saturate(140%);
+  --blur-bubble: blur(14px) saturate(160%);
+  --blur-scrim: blur(4px);
+
+  /* CJK glyphs lose stroke definition below 11px on both Windows and macOS. */
+  --font-xs: 11px;
+  --font-sm: 12px;
+  --font-md: 13px;
+  --font-lg: 15px;
+  --font-xl: 18px;
+  --font-2xl: 22px;
+  --font-floor: 11px;
+
+  --weight-normal: 400;
+  --weight-medium: 600;
+  --weight-bold: 700;
+
+  --font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-heading: var(--font-ui);
+  --font-body: var(--font-ui);
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --dialog-shell-gap: 15px;
+  --dialog-shell-padding: 22px;
+  --list-card-padding-y: 15px;
+  --space-0-5: 2px;
+  --space-1-5: 6px;
+  --space-2-5: 10px;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
+
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+
+  /* --z-*: the only z-index values components may use. */
+  --hit-min: 32px;
+  --z-base: 0;
+  --z-sticky: 10;
+  --z-popover: 100;
+  --z-modal: 1000;
+  --z-toast: 1100;
+  --z-system: 10000;
+  --leading-tight: 1.2;
+  --leading-normal: 1.4;
+  --leading-relaxed: 1.55;
+
+  --transition-fast: 0.15s ease;
+  --transition-base: 0.2s ease;
+  --transition-slow: 0.35s ease;
+  --duration-spin: 0.8s;
+  --duration-attention: 1.8s;
+  --duration-breathe: 3.8s; /* 待機與離線兩種狀態要同步節奏 */
+  --duration-glance: 0.42s; /* 左右要對稱 */
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-overshoot: cubic-bezier(0.2, 1.4, 0.4, 1);
+
+  /* --builtin-organic-* 是 src/ 裡唯一允許寫死顏色的地方（check:design:strict）；
+     插件主題只在 <html> 上以 inline 方式重新指向 --organic-*。
+     權限與風險介面也跟著主題，安全性由驗證器的對比矩陣與狀態色色相規則保證。 */
+  --builtin-organic-bg: #f5ead8;
+  --builtin-organic-surface: #f9f4ed;
+  --builtin-organic-surface-2: #eee7db;
+  --builtin-organic-surface-warm: #ffe1d0;
+  --builtin-organic-surface-sage: #e1eecc;
+  --builtin-organic-surface-sage-soft: #f0fae1;
+  --builtin-organic-surface-off: #dcd3c4;
+  --builtin-organic-accent: #c67139;
+  --builtin-organic-accent-hover: #a85a28; /* text-on-accent >= 4.5:1 with --organic-accent-contrast */
+  --builtin-organic-accent-text: #8c491a;
+  --builtin-organic-accent-contrast: #fff2eb;
+  --builtin-organic-sage: #7a8a5e;
+  --builtin-organic-sage-deep: #56633f;
+  --builtin-organic-sage-dark: #3d472b;
+  --builtin-organic-text: #201e1d;
+  --builtin-organic-text-secondary: #645c50;
+  --builtin-organic-text-muted: #6b6354;
+  --builtin-organic-text-faint: #8a8070; /* decorative only (>= 3:1); never for text */
+  --builtin-organic-border: rgba(32, 30, 29, 0.16);
+  --builtin-organic-border-soft: rgba(32, 30, 29, 0.1);
+  --builtin-organic-sage-track: rgba(61, 71, 43, 0.16);
+  --builtin-organic-accent-track: rgba(32, 30, 29, 0.08);
+  --builtin-organic-accent-glow: rgba(198, 113, 57, 0.2);
+  --builtin-organic-accent-on-hover: rgba(32, 30, 29, 0.05);
+  --builtin-organic-scrim: rgba(46, 43, 37, 0.42);
+  /* 與 shared/panel-theme/panel-themes.ts PANEL_THEME_COLOR_TOKENS 的內建值相同（有測試比對）。 */
+  --builtin-organic-info-text: #2e5b8c;
+  --builtin-organic-shadow: #2e2b25;
+  --builtin-organic-highlight: #ffffff;
+  --organic-status-radius: 14px;
+  --organic-status-tooltip-radius: 12px;
+  /* Status text on cream surfaces (checked >= 4.5:1 by check-contrast). */
+  --builtin-organic-danger-text: #a62f1e;
+  --builtin-organic-success-text: #3f5a1c;
+  --builtin-organic-warn-text: #7a5200;
+  /* Georgia only ships old-style figures and has no lnum feature, so digits use the 'Lining Digits' face from base.css. */
+  --builtin-organic-font-heading: 'Lining Digits', Georgia, 'Times New Roman', serif;
+  --builtin-organic-font-body: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+
+  --organic-space-1: 4px;
+  --organic-space-2: 8px;
+  --organic-space-3: 12px;
+  --organic-space-4: 16px;
+  --organic-space-5: 24px;
+  --organic-space-6: 32px;
+  --builtin-organic-radius-sm: 8px;
+  --builtin-organic-radius-md: 16px;
+  --builtin-organic-radius-lg: 28px;
+  --builtin-organic-font-label: 12px;
+  --builtin-organic-font-body-sm: 12px;
+  --builtin-organic-font-body-md: 13px;
+  --builtin-organic-font-body-lg: 15px;
+  --builtin-organic-font-heading-sm: 15px;
+  --builtin-organic-font-heading-md: 18px;
+  --builtin-organic-font-panel-title: 18px;
+  --builtin-organic-font-display-sm: 22px;
+  --builtin-organic-font-display-md: 22px;
+
+  /* 本檔也以 agent-pets://plugin/_shared/tokens.css 提供給插件頁面：有對應 --ap-*
+     的顏色先讀 --ap-*（主機注入）；App 視窗沒有 --ap-*，退回內建值。 */
+  --organic-bg: var(--ap-bg, var(--builtin-organic-bg));
+  --organic-surface: var(--ap-surface, var(--builtin-organic-surface));
+  --organic-surface-2: var(--ap-surface-2, var(--builtin-organic-surface-2));
+  --organic-surface-warm: var(--builtin-organic-surface-warm);
+  --organic-surface-sage: var(--builtin-organic-surface-sage);
+  --organic-surface-sage-soft: var(--builtin-organic-surface-sage-soft);
+  --organic-surface-off: var(--builtin-organic-surface-off);
+  --organic-text: var(--ap-text, var(--builtin-organic-text));
+  --organic-text-secondary: var(--ap-text-secondary, var(--builtin-organic-text-secondary));
+  --organic-text-muted: var(--ap-text-muted, var(--builtin-organic-text-muted));
+  --organic-text-faint: var(--builtin-organic-text-faint);
+  --organic-accent: var(--ap-accent, var(--builtin-organic-accent));
+  --organic-accent-hover: var(--ap-accent-hover, var(--builtin-organic-accent-hover));
+  --organic-accent-text: var(--ap-accent-text, var(--builtin-organic-accent-text));
+  --organic-accent-contrast: var(--ap-on-accent, var(--builtin-organic-accent-contrast));
+  --organic-accent-glow: var(--builtin-organic-accent-glow);
+  --organic-accent-track: var(--builtin-organic-accent-track);
+  --organic-accent-on-hover: var(--builtin-organic-accent-on-hover);
+  --organic-sage: var(--builtin-organic-sage);
+  --organic-sage-deep: var(--builtin-organic-sage-deep);
+  --organic-sage-dark: var(--builtin-organic-sage-dark);
+  --organic-sage-track: var(--builtin-organic-sage-track);
+  --organic-border: var(--ap-border, var(--builtin-organic-border));
+  --organic-border-soft: var(--ap-border-soft, var(--builtin-organic-border-soft));
+  --organic-danger-text: var(--ap-danger, var(--builtin-organic-danger-text));
+  --organic-success-text: var(--ap-success, var(--builtin-organic-success-text));
+  --organic-warn-text: var(--ap-warn, var(--builtin-organic-warn-text));
+  --organic-scrim: var(--ap-scrim, var(--builtin-organic-scrim));
+  --organic-font-body: var(--builtin-organic-font-body);
+  --organic-font-heading: var(--builtin-organic-font-heading);
+  --organic-font-label: var(--builtin-organic-font-label);
+  --organic-font-body-sm: var(--builtin-organic-font-body-sm);
+  --organic-font-body-md: var(--builtin-organic-font-body-md);
+  --organic-font-body-lg: var(--builtin-organic-font-body-lg);
+  --organic-font-heading-sm: var(--builtin-organic-font-heading-sm);
+  --organic-font-heading-md: var(--builtin-organic-font-heading-md);
+  --organic-font-panel-title: var(--builtin-organic-font-panel-title);
+  --organic-font-display-sm: var(--builtin-organic-font-display-sm);
+  --organic-font-display-md: var(--builtin-organic-font-display-md);
+  --organic-radius-sm: var(--builtin-organic-radius-sm);
+  --organic-radius-md: var(--builtin-organic-radius-md);
+  --organic-radius-lg: var(--builtin-organic-radius-lg);
+  --organic-info-text: var(--ap-info, var(--builtin-organic-info-text));
+  --organic-shadow: var(--ap-shadow, var(--builtin-organic-shadow));
+  --organic-highlight: var(--ap-highlight, var(--builtin-organic-highlight));
+
+}
+
+/* 介面讀這一層，不直接讀 --organic-*。也宣告在 .panel-theme-preview 上：
+   預覽以 inline 帶入另一組色盤，別名必須在該元素重新解析。 */
+:root,
+.panel-theme-preview {
+  --color-bg: var(--organic-bg);
+  --color-surface: var(--organic-surface);
+  --color-surface-2: var(--organic-surface-2);
+  --color-overlay: var(--organic-surface);
+  --color-sunken: var(--organic-surface-2);
+  --color-text: var(--organic-text);
+  --color-text-2: var(--organic-text-secondary);
+  --color-text-3: var(--organic-text-muted);
+  --color-text-faint: var(--organic-text-faint); /* 只用於裝飾（>= 3:1） */
+  --color-accent: var(--organic-accent);
+  --color-accent-hover: var(--organic-accent-hover);
+  --color-accent-text: var(--organic-accent-text);
+  --color-on-accent: var(--organic-accent-contrast);
+  --color-border: var(--organic-border-soft);
+  --color-border-strong: var(--organic-border);
+  --color-scrim: var(--organic-scrim);
+  --color-danger: var(--organic-danger-text);
+  --color-success: var(--organic-success-text);
+  --color-warn: var(--organic-warn-text);
+  --color-info: var(--organic-info-text);
+  /* 焦點環用強調文字色：它在每個表面上都 >= 4.5:1，強調填色在淺色表面只有約 2.9:1。 */
+  --color-focus: var(--organic-accent-text);
+  --color-shadow: var(--organic-shadow);
+  --color-highlight: var(--organic-highlight);
+  --color-hover: var(--organic-accent-on-hover);
+
+  --surface-panel: var(--color-bg);
+  --surface-raised: var(--color-surface);
+  --surface-raised-hover: var(--color-surface-2);
+  --surface-sunken: var(--color-sunken);
+  --surface-overlay: var(--color-overlay);
+  --surface-scrim: var(--color-scrim);
+  /* 原生 <option> 由作業系統繪製，需要不透明色。 */
+  --surface-option: var(--color-surface);
+  --border-subtle: var(--color-border);
+  --border-strong: var(--color-border-strong);
+  --border-accent: var(--color-accent);
+  --border-accent-strong: var(--color-accent);
+  --accent: var(--color-accent);
+  --accent-hover: var(--color-accent-hover);
+  --accent-text: var(--color-accent-text);
+  --accent-on: var(--color-on-accent);
+  --accent-bright: var(--color-on-accent);
+  --accent-soft: var(--organic-surface-warm);
+  --accent-glow: var(--organic-accent-glow);
+  --gradient-accent: var(--color-accent);
+  --accent-claude: var(--organic-sage);
+  --gradient-claude: var(--organic-sage);
+  /* AGENT_STATE_PRESENTATION 的 color 讀這些名稱；思考／工具用強調文字色，因為強調填色在淺色膠囊上不到 3:1。
+     主題只能透過受驗證的色盤影響它們，不能直接設定 --state-*。 */
+  --state-success: var(--color-success);
+  --state-error: var(--color-danger);
+  --state-warn: var(--color-warn);
+  --state-warn-bright: var(--color-warn);
+  --state-info: var(--color-info);
+  --state-active: var(--color-accent-text);
+  --state-idle: var(--color-text-3);
+  --state-offline: var(--color-text-faint);
+  --text-primary: var(--color-text);
+  --text-secondary: var(--color-text-2);
+  --text-muted: var(--color-text-3);
+  --text-bright: var(--color-text);
+  --text-on-option: var(--color-text);
+  --text-danger: var(--color-danger);
+  --text-success: var(--color-success);
+  --text-warning: var(--color-warn);
+  --status-error: var(--color-danger);
+  --focus-ring-color: var(--color-focus);
+  --toggle-off: var(--organic-surface-off);
+  --scrollbar-thumb: color-mix(in srgb, var(--color-text) 28%, transparent);
+  --scrollbar-thumb-hover: color-mix(in srgb, var(--color-text) 45%, transparent);
+  --organic-panel-shadow: 0 12px 32px color-mix(in srgb, var(--color-shadow) var(--elevation-panel), transparent);
+  --organic-card-shadow: 0 1px 2px color-mix(in srgb, var(--color-shadow) var(--elevation-card), transparent);
+  --organic-hero-shadow: 0 3px 10px color-mix(in srgb, var(--color-shadow) var(--elevation-hero), transparent);
+  --organic-thumb-shadow: 0 1px 2px color-mix(in srgb, var(--color-shadow) var(--elevation-thumb), transparent);
+  --shadow-raised: var(--organic-card-shadow);
+  --shadow-hero: var(--organic-hero-shadow);
+  --shadow-panel: var(--organic-panel-shadow);
+  --toggle-thumb-shadow: var(--organic-thumb-shadow);
+}
+
+/* 宣告在 .panel-theme-preview[data-mode] 上：預覽要用被預覽的模式，而不是面板目前的模式。 */
+:root,
+.panel-theme-preview[data-mode='light'] {
+  --elevation-panel: 32%;
+  --elevation-card: 14%;
+  --elevation-hero: 16%;
+  --elevation-thumb: 24%;
+  --pet-sheen-strength: 70%;
+  --pet-gloss-strength: 60%;
+  --pet-bubble-shadow-strength: 20%;
+  --pet-bubble-highlight-strength: 80%;
+  --pet-drag-shadow-strength: 28%;
+  --pet-status-shadow-strength: 16%;
+  --pet-status-highlight-strength: 80%;
+  --pet-tooltip-shadow-strength: 24%;
+  --pet-handle-shadow-strength: 22%;
+  --pet-handle-highlight-strength: 80%;
+  --text-shadow-panel: none;
+}
+
+:root[data-theme='dark'],
+.panel-theme-preview[data-mode='dark'] {
+  --elevation-panel: 50%;
+  --elevation-card: 40%;
+  --elevation-hero: 40%;
+  --elevation-thumb: 50%;
+  --pet-sheen-strength: 10%;
+  --pet-gloss-strength: 8%;
+  --pet-bubble-shadow-strength: 34%;
+  --pet-bubble-highlight-strength: 14%;
+  --pet-drag-shadow-strength: 35%;
+  --pet-status-shadow-strength: 25%;
+  --pet-status-highlight-strength: 18%;
+  --pet-tooltip-shadow-strength: 38%;
+  --pet-handle-shadow-strength: 28%;
+  --pet-handle-highlight-strength: 12%;
+  --text-shadow-panel: 0 1px 2px color-mix(in srgb, var(--color-shadow) 55%, transparent);
+}
+
+/* 主題的字族、字級與圓角只用在面板視窗；寵物視窗維持固定的字級與幾何（status-line-fit 依此量測）。 */
+:root[data-window='panel'],
+.panel-theme-preview {
+  --surface-blur: none;
+  --font-ui: var(--organic-font-body);
+  --font-heading: var(--organic-font-heading);
+  --font-body: var(--organic-font-body);
+  --font-xs: var(--organic-font-label);
+  --font-sm: var(--organic-font-body-sm);
+  --font-md: var(--organic-font-body-md);
+  --font-lg: var(--organic-font-body-lg);
+  --font-label: var(--organic-font-label);
+  --font-body-sm: var(--organic-font-body-sm);
+  --font-body-md: var(--organic-font-body-md);
+  --font-body-lg: var(--organic-font-body-lg);
+  --font-heading-sm: var(--organic-font-heading-sm);
+  --font-heading-md: var(--organic-font-heading-md);
+  --font-panel-title: var(--organic-font-panel-title);
+  --font-display-sm: var(--organic-font-display-sm);
+  --font-display-md: var(--organic-font-display-md);
+  --space-1: var(--organic-space-1);
+  --space-2: var(--organic-space-2);
+  --space-3: var(--organic-space-3);
+  --space-4: var(--organic-space-4);
+  --space-5: var(--organic-space-5);
+  --radius-sm: var(--organic-radius-sm);
+  --radius-md: var(--organic-radius-md);
+  --radius-lg: var(--organic-radius-lg);
+}
+
+/* 預設不設定（guaranteed-invalid），App 視窗退回內建值；插件頁面的 inline 值優先。 */
+:root {
+  --ap-bg: initial;
+  --ap-surface: initial;
+  --ap-surface-2: initial;
+  --ap-text: initial;
+  --ap-text-secondary: initial;
+  --ap-text-muted: initial;
+  --ap-accent: initial;
+  --ap-accent-hover: initial;
+  --ap-accent-text: initial;
+  --ap-on-accent: initial;
+  --ap-border: initial;
+  --ap-border-soft: initial;
+  --ap-danger: initial;
+  --ap-success: initial;
+  --ap-warn: initial;
+  --ap-info: initial;
+  --ap-scrim: initial;
+  --ap-shadow: initial;
+  --ap-highlight: initial;
+}
+
+/* 預設不設定（guaranteed-invalid），讓每個 var() 退回 --organic-status-*。 */
+:root {
+  --pet-status-background: initial;
+  --pet-status-background-opaque: initial;
+  --pet-status-border: initial;
+  --pet-status-text: initial;
+  --pet-status-text-muted: initial;
+  --pet-status-quota-fill: initial;
+  --pet-status-quota-track: initial;
+  --pet-status-quota-warn: initial;
+}
+
+/* 泡泡與膠囊的表面 alpha（0.93／0.92）必須與驗證器的 PET_BUBBLE_SURFACE_ALPHA、PET_PILL_SURFACE_ALPHA 一致。 */
+:root,
+.panel-theme-preview {
+  --pet-bubble-surface: color-mix(in srgb, var(--color-surface) 93%, transparent);
+  --pet-bubble-surface-opaque: var(--color-surface);
+  --pet-bubble-border: var(--color-border-strong);
+  --pet-bubble-sheen: linear-gradient(155deg, color-mix(in srgb, var(--color-highlight) var(--pet-sheen-strength), transparent), transparent 54%);
+  --pet-gloss: color-mix(in srgb, var(--color-highlight) var(--pet-gloss-strength), transparent);
+  --pet-bubble-shadow:
+    0 6px 18px color-mix(in srgb, var(--color-shadow) var(--pet-bubble-shadow-strength), transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--color-highlight) var(--pet-bubble-highlight-strength), transparent);
+  --pet-bubble-text: var(--color-text);
+  --pet-bubble-success-text: var(--color-success);
+  --pet-bubble-error-text: var(--color-danger);
+  --pet-bubble-warn-border: color-mix(in srgb, var(--color-warn) 58%, transparent);
+  --pet-bubble-warn-text: var(--color-text);
+  --pet-bubble-warn-accent: var(--color-warn);
+  --pet-bubble-info-border: color-mix(in srgb, var(--color-info) 56%, transparent);
+  --pet-bubble-info-text: var(--color-text);
+  --pet-bubble-info-accent: var(--color-info);
+  --pet-bubble-plugin-border: color-mix(in srgb, var(--organic-sage) 56%, transparent);
+  --pet-bubble-plugin-text: var(--color-text);
+  /* 寵物視窗頂端預留給提示與權限泡泡的高度（與 shared/utils/pet-window-size.ts 的 QUOTA_TOOLTIP_HEADROOM_H 相同）。 */
+  --pet-bubble-headroom: 190px;
+  --pet-drag-shadow: drop-shadow(0 10px 14px color-mix(in srgb, var(--color-shadow) var(--pet-drag-shadow-strength), transparent));
+  --organic-status-surface: color-mix(in srgb, var(--color-surface) 92%, transparent);
+  --organic-status-surface-fallback: var(--color-surface);
+  --organic-status-border: var(--color-border-strong);
+  --organic-status-text: var(--color-text);
+  --organic-status-tooltip-surface: color-mix(in srgb, var(--color-surface) 96%, transparent);
+  --organic-status-tooltip-border: color-mix(in srgb, var(--color-accent) 38%, transparent);
+  --organic-status-tooltip-text: var(--color-text);
+  --organic-status-tooltip-muted: var(--color-text-2);
+  --organic-status-track: color-mix(in srgb, var(--color-text) 14%, transparent);
+  --organic-status-grid: color-mix(in srgb, var(--color-shadow) 42%, transparent);
+  --organic-status-flash: color-mix(in srgb, var(--color-highlight) 92%, transparent);
+  --organic-status-sheen: color-mix(in srgb, var(--color-highlight) 72%, transparent);
+  --organic-status-shadow: 0 2px 8px color-mix(in srgb, var(--color-shadow) var(--pet-status-shadow-strength), transparent);
+  --organic-status-highlight: inset 0 1px 0 color-mix(in srgb, var(--color-highlight) var(--pet-status-highlight-strength), transparent);
+  --organic-status-tooltip-shadow: 0 5px 16px color-mix(in srgb, var(--color-shadow) var(--pet-tooltip-shadow-strength), transparent);
+  --organic-quota-sage: var(--organic-sage-deep);
+  --organic-quota-accent: var(--color-accent-text);
+  --organic-quota-warning: var(--color-warn);
+  --organic-quota-error: var(--color-danger);
+}
+
+/* 卡片與列用文字色的淡色調，不疊第二層玻璃。 */
+.desktop-pet {
+  --surface-panel: color-mix(in srgb, var(--color-surface) 92%, transparent);
+  --surface-overlay: color-mix(in srgb, var(--color-surface) 98%, transparent);
+  --surface-raised: color-mix(in srgb, var(--color-text) 5%, transparent);
+  --surface-raised-hover: color-mix(in srgb, var(--color-text) 9%, transparent);
+  --shadow-panel:
+    0 18px 40px color-mix(in srgb, var(--color-shadow) 40%, transparent),
+    0 2px 6px color-mix(in srgb, var(--color-shadow) 22%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--color-highlight) 18%, transparent);
+  --shadow-raised: inset 0 1px 0 color-mix(in srgb, var(--color-highlight) 6%, transparent);
+  --shadow-edge-handle:
+    0 4px 12px color-mix(in srgb, var(--color-shadow) var(--pet-handle-shadow-strength), transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--color-highlight) var(--pet-handle-highlight-strength), transparent);
+  --focus-ring-offset: 1px;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --builtin-organic-bg: #1f1b16;
+  --builtin-organic-surface: #292420;
+  --builtin-organic-surface-2: #342e28;
+  --builtin-organic-surface-warm: #4a3022;
+  --builtin-organic-surface-sage: #2e3622;
+  --builtin-organic-surface-sage-soft: #263019;
+  --builtin-organic-surface-off: #3f372e;
+  --builtin-organic-accent: #d98652;
+  --builtin-organic-accent-hover: #e39a6b;
+  --builtin-organic-accent-text: #f0b48a;
+  --builtin-organic-accent-contrast: #201e1d;
+  --builtin-organic-sage: #9db07b;
+  --builtin-organic-sage-deep: #aebf8c;
+  --builtin-organic-sage-dark: #c9d6ad;
+  --builtin-organic-text: #f3ede4;
+  --builtin-organic-text-secondary: #cfc5b6;
+  --builtin-organic-text-muted: #b0a592;
+  --builtin-organic-text-faint: #8d8374;
+  --builtin-organic-border: rgba(243, 237, 228, 0.18);
+  --builtin-organic-border-soft: rgba(243, 237, 228, 0.1);
+  --builtin-organic-sage-track: rgba(201, 214, 173, 0.18);
+  --builtin-organic-accent-track: rgba(243, 237, 228, 0.1);
+  --builtin-organic-accent-glow: rgba(217, 134, 82, 0.28);
+  --builtin-organic-accent-on-hover: rgba(243, 237, 228, 0.06);
+  --builtin-organic-scrim: rgba(0, 0, 0, 0.55);
+  --builtin-organic-shadow: #000000;
+  --builtin-organic-info-text: #9cc3f0;
+  --builtin-organic-danger-text: #ff9a8a;
+  --builtin-organic-success-text: #b6d48a;
+  --builtin-organic-warn-text: #f0c866;
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --builtin-organic-border: rgba(32, 30, 29, 0.6);
+    --builtin-organic-border-soft: rgba(32, 30, 29, 0.4);
+  }
+
+  :root[data-theme='dark'] {
+    --builtin-organic-border: rgba(243, 237, 228, 0.65);
+    --builtin-organic-border-soft: rgba(243, 237, 228, 0.45);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --surface-blur: none;
+    --blur-chip: none;
+    --blur-bubble: none;
+    --blur-scrim: none;
+  }
+}
+
+/* Windows high-contrast / forced colours: the ring must use a system colour. */
+@media (forced-colors: active) {
+  :root,
+  .panel-theme-preview,
+  .desktop-pet {
+    --focus-ring-color: Highlight;
+  }
+}
+
+/* Every motion token must be zeroed here (tests/design-motion-tokens.test.mts checks it). */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --transition-fast: 0s;
+    --transition-base: 0s;
+    --transition-slow: 0s;
+    --duration-spin: 0s;
+    --duration-attention: 0s;
+    --duration-breathe: 0s;
+    --duration-glance: 0s;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -3,7 +3,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { nextRovingId } from '../src/composables/useRovingTabs.ts'
-import type { TranslationKey } from '../src/i18n.ts'
+import type { TranslationKey } from '#shared/i18n.ts'
 import {
   SETTINGS_ENTRIES,
   SETTINGS_GROUPS,
@@ -13,7 +13,7 @@ import {
   searchSettings,
 } from '../src/utils/settingsRegistry.ts'
 
-const localesRoot = join(import.meta.dirname, '..', 'src', 'locales')
+const localesRoot = join(import.meta.dirname, '..', 'shared', 'locales')
 function catalog(locale: 'zh-TW' | 'en-US'): Record<string, string> {
   const merged: Record<string, string> = JSON.parse(readFileSync(join(localesRoot, `${locale}.json`), 'utf8'))
   for (const domain of readdirSync(localesRoot).filter(name => statSync(join(localesRoot, name)).isDirectory())) {

@@ -1,14 +1,15 @@
 import { onScopeDispose, ref } from 'vue'
-import type { AgentSession } from '@/types/agent'
-import type { SoundCue } from '@/types/sound'
-import type { useToastQueue } from '@/stores/agent/toast'
-import { AGENT_STATE_PRESENTATION } from '@/utils/agent-state-presentation'
-import { UNREAD_AWAY_MS, WAITING_INPUT_DELAY_MS } from '@/utils/pet-toast'
-import { noteUnread } from '@/utils/unread-results'
+import type { AgentSession } from '#shared/types/agent.ts'
+import type { useSoundCues } from '#src/stores/agent/sound-cues.ts'
+import type { useToastQueue } from '#src/stores/agent/toast.ts'
+import { AGENT_STATE_PRESENTATION } from '#src/utils/agent-state-presentation.ts'
+import { UNREAD_AWAY_MS, WAITING_INPUT_DELAY_MS } from '#src/utils/pet-toast.ts'
+import { noteUnread } from '#src/utils/unread-results.ts'
 
 export interface UnreadAlertsDeps {
   sessionByKey: (key: string) => AgentSession | undefined
   showToast: ReturnType<typeof useToastQueue>['showToast']
+  emitCue: ReturnType<typeof useSoundCues>['emitCue']
   /** 偏好設定模組在這之後才建立，所以用 getter 讀。 */
   completionMarkersEnabled: () => boolean
 }
@@ -16,7 +17,6 @@ export interface UnreadAlertsDeps {
 export function useUnreadAlerts(deps: UnreadAlertsDeps) {
   const unreadResults = ref({ count: 0, hasError: false })
   let lastPetInteractionAt = Date.now()
-  let cueSink: ((cue: SoundCue) => void) | null = null
   const waitingInputTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
   function markPetInteraction() {
@@ -34,10 +34,6 @@ export function useUnreadAlerts(deps: UnreadAlertsDeps) {
     if (next !== unreadResults.value) unreadResults.value = next
   }
 
-  function setCueSink(sink: ((cue: SoundCue) => void) | null) {
-    cueSink = sink
-  }
-
   function cancelWaitingInputReminder(key: string) {
     const timer = waitingInputTimers.get(key)
     if (timer) clearTimeout(timer)
@@ -52,7 +48,7 @@ export function useUnreadAlerts(deps: UnreadAlertsDeps) {
       const session = deps.sessionByKey(key)
       if (!session || session.state !== 'waiting-input') return
       deps.showToast(session.source, session.project, 'waiting')
-      cueSink?.(AGENT_STATE_PRESENTATION['waiting-input'].cue)
+      deps.emitCue(AGENT_STATE_PRESENTATION['waiting-input'].cue)
     }, WAITING_INPUT_DELAY_MS))
   }
 
@@ -66,7 +62,6 @@ export function useUnreadAlerts(deps: UnreadAlertsDeps) {
     markPetInteraction,
     clearUnreadResults,
     noteUnreadResult,
-    setCueSink,
     scheduleWaitingInputReminder,
     cancelWaitingInputReminder,
   }

@@ -4,15 +4,14 @@ import {
   ACHIEVEMENT_PROGRESS_DEBOUNCE_MS,
   ACHIEVEMENT_STORE_RETRY_DELAYS_MS,
   createGrowthService,
-  type GrowthState,
   type GrowthWindow,
 } from '../electron/main/growth-service.ts'
-import { IPC_CHANNELS } from '../electron/ipc/channels.ts'
+import { IPC } from '#shared/ipc/contract.ts'
 import type { AchievementStore } from '../electron/achievements.ts'
 import type { HistoryStore } from '../electron/history.ts'
 import type { ProgressionStore } from '../electron/progression.ts'
-import type { AgentStatusEvent } from '../src/types/agent.ts'
-import type { ProgressionAward, ProgressionEventResult, ProgressionSnapshot } from '../src/types/progression.ts'
+import type { AgentStatusEvent } from '#shared/types/agent.ts'
+import type { ProgressionAward, ProgressionSnapshot } from '#shared/types/progression.ts'
 import { makeAgentStatusEvent } from './support/agent-status-event.mts'
 import { fakeService } from './support/fake-service.mts'
 
@@ -37,11 +36,14 @@ function setup(t: TestContext, options: { failOpens?: number; enabled?: boolean;
   let failOpens = options.failOpens ?? 0
   let enabled = options.enabled ?? true
   let xp = options.progressionXp ?? 1
+  let awards: ProgressionAward[] = []
   let ledgerChanged = true
   const unlocks: unknown[] = []
+  let views: unknown[] = []
+  const notified: unknown[] = []
   const achievement = fakeService<AchievementStore>({
     recordEvent: () => { calls.push('recordEvent'); return unlocks },
-    getSnapshot: () => ({ snap: true }),
+    getSnapshot: () => ({ snap: true, achievements: views }),
     syncLocalTokenUsage: () => { calls.push('sync'); return { changed: ledgerChanged } },
     evaluateTokenAchievements: () => { calls.push('evaluate'); return unlocks },
     reconcileCompletedSessions: () => { calls.push('reconcile'); return [] },
@@ -52,26 +54,20 @@ function setup(t: TestContext, options: { failOpens?: number; enabled?: boolean;
     getActivePetId: () => 'pet-a',
     getSnapshot: () => snapshot(xp),
     setActivePet: () => snapshot(xp),
-    handleEvent: () => { calls.push('handleEvent'); return { snapshot: snapshot(xp), awards: [], levelBefore: 1, stageBefore: 'egg' } },
+    handleEvent: () => { calls.push('handleEvent'); return { snapshot: awards.length ? { ...snapshot(xp), level: 2, evolutionStage: 'baby' as const } : snapshot(xp), awards, levelBefore: 1, stageBefore: 'egg' } },
     close: () => calls.push('progression.close'),
   })
-  const state: GrowthState = {
-    progressionStore: null,
-    achievementStore: null,
-    achievementStoreRetryTimer: null,
-    achievementStoreRetryAttempt: 0,
-    historyStore: fakeService<HistoryStore>({
+  const history = fakeService<HistoryStore>({
       getAchievementReconciledAt: () => 0,
       getAchievementCompletedSessions: () => [],
       setAchievementReconciledAt: () => { calls.push('reconciledAt') },
-    }),
-    desktopNotifications: null,
-  }
+    })
   const hiddenSent: Array<[string, unknown]> = []
   const hiddenWindow = options.hiddenWindow ? fakeWindow(hiddenSent, false) : undefined
   const windows = [fakeWindow(sent), hiddenWindow ?? null]
   const service = createGrowthService({
-    state,
+    history: () => history,
+    notifyUnlock: unlock => { notified.push(unlock) },
     getWindows: () => windows,
     openProgressionStore: () => progression,
     openAchievementStore: () => {
@@ -84,9 +80,11 @@ function setup(t: TestContext, options: { failOpens?: number; enabled?: boolean;
     logMain: (_level, _channel, message) => { logged.push(message) },
   })
   return {
-    service, state, calls, sent, logged, unlocks, hiddenSent, hiddenWindow,
+    service, calls, sent, logged, unlocks, notified, hiddenSent, hiddenWindow,
+    setAchievements: (v: unknown[]) => { views = v },
     setEnabled: (v: boolean) => { enabled = v },
     setXp: (v: number) => { xp = v },
+    setAwards: (v: ProgressionAward[]) => { awards = v },
     setLedgerChanged: (v: boolean) => { ledgerChanged = v },
   }
 }
@@ -107,19 +105,17 @@ test('achievement init retries with 3s/10s/30s backoff and stops at the cap', t 
   }
   t.mock.timers.tick(10 * 60_000)
   assert.equal(h.calls.filter(c => c === 'open').length, opens)
-  assert.equal(h.state.achievementStoreRetryTimer, null)
-  assert.equal(h.state.achievementStoreRetryAttempt, ACHIEVEMENT_STORE_RETRY_DELAYS_MS.length)
+  assert.equal(h.service.achievementRetries(), ACHIEVEMENT_STORE_RETRY_DELAYS_MS.length)
 })
 
 test('a successful retry clears the timer, pushes a snapshot and reconciles history', t => {
   const h = setup(t, { failOpens: 1 })
   h.service.startProgression()
   h.service.startAchievements()
-  assert.ok(h.state.achievementStoreRetryTimer)
+  assert.equal(h.service.achievementRetries(), 1)
   t.mock.timers.tick(ACHIEVEMENT_STORE_RETRY_DELAYS_MS[0])
-  assert.ok(h.state.achievementStore)
-  assert.equal(h.state.achievementStoreRetryTimer, null)
-  assert.equal(h.state.achievementStoreRetryAttempt, 0)
+  assert.ok(h.service.achievements())
+  assert.equal(h.service.achievementRetries(), 0)
   assert.ok(h.sent.some(([channel]) => channel.includes('chievements')))
   assert.ok(h.calls.includes('reconcile'))
 })
@@ -196,7 +192,6 @@ test('dispose releases progression, retry timer and achievement store in order',
   h.service.startProgression()
   h.service.startAchievements()
   h.service.dispose()
-  assert.equal(h.state.achievementStoreRetryTimer, null)
   h.calls.length = 0
   t.mock.timers.tick(60_000)
   assert.equal(h.calls.includes('open'), false)
@@ -210,8 +205,8 @@ test('dispose closes both stores in order and is idempotent', t => {
   g.service.dispose()
   g.service.dispose()
   assert.deepEqual(g.calls, ['progression.close', 'achievement.close'])
-  assert.equal(g.state.progressionStore, null)
-  assert.equal(g.state.achievementStore, null)
+  assert.equal(g.service.progression(), null)
+  assert.equal(g.service.achievements(), null)
 })
 
 test('a window hidden during a broadcast gets exactly one resync on show', t => {
@@ -227,15 +222,15 @@ test('a window hidden during a broadcast gets exactly one resync on show', t => 
 
 test('granted awards are broadcast with level and stage transitions; an empty result sends nothing', t => {
   const h = setup(t)
-  const base = { snapshot: { ...snapshot(5), level: 2, evolutionStage: 'baby' as const }, levelBefore: 1, stageBefore: 'egg' as const } satisfies Omit<ProgressionEventResult, 'awards'>
-  h.service.broadcastProgressionAwards({ ...base, awards: [] })
-  assert.equal(h.sent.filter(([channel]) => channel === IPC_CHANNELS.progressionAwarded).length, 0)
+  h.service.startProgression()
+  h.service.handleEvent(eventOf())
+  assert.equal(h.sent.filter(([channel]) => channel === IPC.progression.onProgressionAwarded.channel).length, 0)
 
   // 以變數傳入以保留額外欄位 extra：驗證 ledger 的其他欄位不會送出去。
   const award = { ruleId: 'task-success', amount: 3, extra: 'dropped' }
-  const awards: ProgressionAward[] = [award]
-  h.service.broadcastProgressionAwards({ ...base, awards })
-  const awarded = h.sent.filter(([channel]) => channel === IPC_CHANNELS.progressionAwarded)
+  h.setAwards([award])
+  h.service.handleEvent(eventOf())
+  const awarded = h.sent.filter(([channel]) => channel === IPC.progression.onProgressionAwarded.channel)
   assert.equal(awarded.length, 1)
   const payload = awarded[0][1] as Record<string, unknown>
   assert.deepEqual(payload.awards, [{ ruleId: 'task-success', amount: 3 }])
@@ -243,4 +238,18 @@ test('granted awards are broadcast with level and stage transitions; an empty re
     { petId: payload.petId, levelBefore: payload.levelBefore, levelAfter: payload.levelAfter, stageBefore: payload.stageBefore, stageAfter: payload.stageAfter },
     { petId: 'pet-a', levelBefore: 1, levelAfter: 2, stageBefore: 'egg', stageAfter: 'baby' },
   )
+})
+
+test('export snapshot keeps only unlocked achievements and survives missing stores', t => {
+  const h = setup(t)
+  assert.deepEqual(h.service.exportSnapshot('pet-a'), { progression: null, achievements: [] })
+  assert.equal(h.service.insights(), null)
+  assert.equal(h.service.achievementSnapshot(), null)
+  h.setAchievements([{ id: 'first', unlocked: true, unlockedAt: 5 }, { id: 'undated', unlocked: true }, { id: 'locked', unlocked: false }])
+  h.service.startProgression()
+  h.service.startAchievements()
+  assert.deepEqual(h.service.exportSnapshot('pet-a'), {
+    progression: snapshot(1),
+    achievements: [{ id: 'first', unlockedAt: 5 }, { id: 'undated', unlockedAt: null }],
+  })
 })

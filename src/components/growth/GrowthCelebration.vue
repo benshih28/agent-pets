@@ -1,10 +1,11 @@
 <script setup lang="ts">
 // Level/achievement toasts ignore the reactions switch; only Do Not Disturb defers them.
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { t, type TranslationKey } from '@/i18n'
-import { useProgressionLabels } from '@/composables/useProgressionLabels'
-import { useAgentStore } from '@/stores/agentStore'
-import Icon from '@/components/ui/Icon.vue'
+import { t } from '#src/i18n.ts'
+import type { TranslationKey } from '#shared/i18n.ts'
+import { useProgressionLabels } from '#src/composables/useProgressionLabels.ts'
+import { useAgentStore } from '#src/stores/agentStore.ts'
+import Icon from '#src/components/ui/Icon.vue'
 import {
   addAchievement,
   addLevelUp,
@@ -12,7 +13,7 @@ import {
   emptyBatch,
   mergeBatches,
   type CelebrationBatch,
-} from '@/utils/celebration-batch'
+} from '#src/utils/celebration-batch.ts'
 
 const DISMISS_MS = 6_000
 const XP_FLOAT_MS = 2_200

@@ -10,8 +10,8 @@ import {
   panelThemeSettingsTarget,
   panelThemeTargetProperties,
 } from '../src/utils/panel-theme-css.ts'
-import { buildPanelThemeState, PANEL_THEME_COLOR_TOKENS, resolvePanelThemes } from '../electron/plugin-panel-themes.ts'
-import { PANEL_THEME_COLOR_PROPERTIES, PANEL_THEME_CSS_PROPERTIES, type PanelThemeState } from '../src/types/panel-theme.ts'
+import { buildPanelThemeState, PANEL_THEME_COLOR_TOKENS, resolvePanelThemes } from '#shared/panel-theme/panel-themes.ts'
+import { PANEL_THEME_COLOR_PROPERTIES, PANEL_THEME_CSS_PROPERTIES, type PanelThemeState } from '#shared/types/panel-theme.ts'
 import { DARK_COLORS, LIGHT_COLORS, theme } from './support/panel-theme-fixtures.mts'
 
 function state(slots: PanelThemeState['slots'] = { light: { ref: { pluginId: 'theme-pack', themeId: 'aurora' }, status: 'active' }, dark: { ref: null, status: 'builtin' } }): PanelThemeState {
@@ -103,10 +103,10 @@ test('one active theme per mode and settings navigation targets the owning plugi
 })
 
 test('the renderer applies themes with setProperty in one frame, never cssText or <style>', () => {
-  const composable = readFileSync('src/composables/usePanelTheme.ts', 'utf8')
+  const composable = readFileSync('src/utils/root-style-applier.ts', 'utf8')
   assert.match(composable, /requestAnimationFrame/)
   assert.match(composable, /style\.setProperty\(name, value\)/)
-  for (const file of ['src/composables/usePanelTheme.ts', 'src/components/PanelThemeBackdrop.vue', 'src/components/panel-theme/PanelThemePreview.vue', 'src/utils/panel-theme-css.ts']) {
+  for (const file of ['src/composables/usePanelTheme.ts', 'src/utils/root-style-applier.ts', 'src/components/PanelThemeBackdrop.vue', 'src/components/panel-theme/PanelThemePreview.vue', 'src/utils/panel-theme-css.ts']) {
     const source = readFileSync(file, 'utf8')
     assert.doesNotMatch(source, /cssText|innerHTML|v-html|createElement\('style'\)|insertRule/, file)
   }
@@ -119,14 +119,15 @@ test('no protected regions: every surface reads the semantic layer derived from 
     'src/components/ui/ConfirmDialog.vue', 'src/components/status-panel/ServerHealthBanner.vue',
     'src/components/status-panel/SettingsPanelTheme.vue', 'src/components/plugin-panel/PluginPanelThemes.vue',
   ]) assert.doesNotMatch(readFileSync(file, 'utf8'), /host-protected/, file)
-  const tokens = readFileSync('src/styles/tokens.css', 'utf8')
+  const tokens = readFileSync('shared/styles/tokens.css', 'utf8')
   assert.doesNotMatch(tokens, /host-protected/)
   for (const property of PANEL_THEME_CSS_PROPERTIES.filter(name => name !== '--panel-theme-background')) {
     assert.match(tokens, new RegExp(`^  ${property}: (?:var\\(--ap-[a-z0-9-]+, )?var\\(--builtin${property.slice(1)}\\)\\)?;`, 'm'), `${property} aliases the frozen copy`)
   }
   assert.match(tokens, /^:root,\n\.panel-theme-preview \{\n {2}--color-bg: var\(--organic-bg\);/m)
   assert.doesNotMatch(readFileSync('src/components/StatusPanel.css', 'utf8'), /--surface-panel:/)
-  assert.match(readFileSync('src/composables/usePanelTheme.ts', 'utf8'), /const element = document\.documentElement/)
+  assert.match(readFileSync('src/composables/usePanelTheme.ts', 'utf8'), /createRootStyleApplier\(\)/)
+  assert.match(readFileSync('src/utils/root-style-applier.ts', 'utf8'), /const element = document\.documentElement/)
   assert.doesNotMatch(readFileSync('src/components/DesktopPet.vue', 'utf8'), /usePanelTheme/)
 })
 
@@ -139,7 +140,7 @@ test('the permission card keeps its text on the overlay surface, never on the ac
 })
 
 test('previews resolve shadow and sheen strengths from the previewed mode, and the strengths match the 1.11.5 look', () => {
-  const css = readFileSync('src/styles/tokens.css', 'utf8')
+  const css = readFileSync('shared/styles/tokens.css', 'utf8')
   const block = (selector: string) => {
     const start = css.indexOf(`${selector} {`)
     assert.ok(start >= 0, selector)

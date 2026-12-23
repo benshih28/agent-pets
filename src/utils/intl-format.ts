@@ -1,5 +1,5 @@
 // Node 測試會直接載入這個檔案，所以 import 用相對路徑加 `.ts`。
-import { locale } from '../i18n.ts'
+import { locale } from '#src/i18n.ts'
 
 type Stamp = number | Date
 

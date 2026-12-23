@@ -1,13 +1,5 @@
-import {
-  formatPanelThemeColor,
-  oklchToRgb,
-  panelThemeSharedProperties,
-  parsePanelThemeColor,
-  petStatusProperties,
-  rgbToOklch,
-  type PanelThemeRgba,
-  type ResolvedPanelTheme,
-} from './panel-theme-host.ts'
+import { panelThemeSharedProperties, petStatusProperties, type ResolvedPanelTheme } from '#shared/panel-theme/panel-themes.ts'
+import { formatPanelThemeColor, oklchToRgb, parsePanelThemeColor, rgbToOklch, type PanelThemeRgba } from '#shared/panel-theme/color.ts'
 import {
   PANEL_THEME_COLOR_KEY_PROPERTIES,
   PANEL_THEME_MODES,
@@ -17,7 +9,7 @@ import {
   type PanelThemeMode,
   type PanelThemeModeState,
   type PanelThemeState,
-} from '../types/panel-theme.ts'
+} from '#shared/types/panel-theme.ts'
 import {
   USER_PANEL_THEME_COLOR_KEYS,
   USER_PANEL_THEME_FONT_STACKS,
@@ -29,8 +21,8 @@ import {
   type UserPanelThemeFontStackId,
   type UserPanelThemeModeDefinition,
   type UserPanelThemePetStatusKey,
-} from '../types/panel-theme-user.ts'
-import type { PluginPanelThemeColorKey } from '../types/plugin.ts'
+} from '#shared/types/panel-theme-user.ts'
+import type { PluginPanelThemeColorKey } from '#shared/types/plugin.ts'
 
 export const EDITOR_UNDO_LIMIT = 50
 export const DEFAULT_SHAPE = { radiusSm: 8, radiusMd: 16, radiusLg: 28 } as const

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { parsePermissionUnit } from '../src/utils/plugin-permissions.ts'
 
-const read = (file: string): Record<string, string> => JSON.parse(readFileSync(new URL(`../src/locales/${file}`, import.meta.url), 'utf8')) as Record<string, string>
+const read = (file: string): Record<string, string> => JSON.parse(readFileSync(new URL(`../shared/locales/${file}`, import.meta.url), 'utf8')) as Record<string, string>
 
 test('consent copy for localPorts matches the approved wording in both locales', () => {
   const zh = read('zh-TW.json')

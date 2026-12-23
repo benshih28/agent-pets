@@ -1,5 +1,5 @@
-import type { PluginInstallPlan } from '../types/plugin'
-import { permissionUnitsInDisplayOrder } from './plugin-permission-units.ts'
+import type { PluginInstallPlan } from '#shared/types/plugin.ts'
+import { permissionUnitsInDisplayOrder } from '#shared/utils/plugin-permission-units.ts'
 
 export type PermissionGroupId = 'network' | 'data' | 'display'
 export type PermissionRisk = 'high' | 'medium' | 'low'

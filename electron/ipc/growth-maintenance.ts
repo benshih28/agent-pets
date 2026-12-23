@@ -1,13 +1,6 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
-import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron'
-import {
-  GROWTH_RESET_TOKEN_TTL_MS,
-  type DbMaintenanceResult,
-  type GrowthResetArmResult,
-  type GrowthResetResult,
-} from '../../src/types/growth-maintenance.ts'
-import { IPC_CHANNELS } from './channels.ts'
-import { handleTrusted } from './trusted.ts'
+import { GROWTH_RESET_TOKEN_TTL_MS, type DbMaintenanceResult, type GrowthResetResult } from '#shared/types/growth-maintenance.ts'
+import type { IpcGroupHandlers } from './register.ts'
 
 // 兩個操作都是破壞性或長時間的：只允許設定面板視窗、固定間隔內只受理一次。
 export const GROWTH_RESET_MIN_INTERVAL_MS = 5_000
@@ -15,16 +8,13 @@ export const GROWTH_RESET_ARM_MIN_INTERVAL_MS = 1_000
 export const DB_MAINTENANCE_MIN_INTERVAL_MS = 10_000
 
 export interface GrowthMaintenanceIpcDependencies {
-  ipcMain: Pick<IpcMain, 'handle'>
-  assertTrustedIpcSender(event: IpcMainInvokeEvent, requiredWindow?: BrowserWindow | null): void
-  getPanelWindow(): BrowserWindow | null
   resetGrowth(): GrowthResetResult
   runDbMaintenance(): Promise<DbMaintenanceResult>
   now?: () => number
   generateToken?: () => string
 }
 
-export function registerGrowthMaintenanceIpc(deps: GrowthMaintenanceIpcDependencies): void {
+export function createGrowthMaintenanceIpc(deps: GrowthMaintenanceIpcDependencies): IpcGroupHandlers<'growthMaintenance'> {
   const now = deps.now ?? (() => Date.now())
   const generateToken = deps.generateToken ?? (() => randomBytes(32).toString('hex'))
   // 破壞性重設必須先在確認對話框按下確認才會 arm，主程序才能分辨使用者真的確認過與任意呼叫 resetGrowth。
@@ -33,33 +23,35 @@ export function registerGrowthMaintenanceIpc(deps: GrowthMaintenanceIpcDependenc
   let lastResetAt = Number.NEGATIVE_INFINITY
   let lastMaintenanceAt = Number.NEGATIVE_INFINITY
 
-  handleTrusted(deps.ipcMain, IPC_CHANNELS.growthResetArm, deps.getPanelWindow, deps.assertTrustedIpcSender, (): GrowthResetArmResult => {
-    const at = now()
-    if (at - lastArmAt < GROWTH_RESET_ARM_MIN_INTERVAL_MS) return { ok: false, error: 'rate_limited' }
-    lastArmAt = at
-    const token = generateToken()
-    armed = { token: Buffer.from(token, 'utf8'), expiresAt: at + GROWTH_RESET_TOKEN_TTL_MS }
-    return { ok: true, token }
-  })
+  return {
+    armGrowthReset: () => {
+      const at = now()
+      if (at - lastArmAt < GROWTH_RESET_ARM_MIN_INTERVAL_MS) return { ok: false, error: 'rate_limited' }
+      lastArmAt = at
+      const token = generateToken()
+      armed = { token: Buffer.from(token, 'utf8'), expiresAt: at + GROWTH_RESET_TOKEN_TTL_MS }
+      return { ok: true, token }
+    },
 
-  handleTrusted(deps.ipcMain, IPC_CHANNELS.growthReset, deps.getPanelWindow, deps.assertTrustedIpcSender, (_event, token?: unknown): GrowthResetResult => {
-    // 取出即失效：不論之後成功與否，同一個 token 只能用一次。
-    const current = armed
-    armed = null
-    if (!current || typeof token !== 'string') return { ok: false, error: 'invalid_request' }
-    const at = now()
-    const candidate = Buffer.from(token, 'utf8')
-    const matches = candidate.length === current.token.length && timingSafeEqual(candidate, current.token)
-    if (!matches || at > current.expiresAt) return { ok: false, error: 'invalid_request' }
-    if (at - lastResetAt < GROWTH_RESET_MIN_INTERVAL_MS) return { ok: false, error: 'rate_limited' }
-    lastResetAt = at
-    return deps.resetGrowth()
-  })
+    resetGrowth: (_context, token) => {
+      // 取出即失效：不論之後成功與否，同一個 token 只能用一次。
+      const current = armed
+      armed = null
+      if (!current || typeof token !== 'string') return { ok: false, error: 'invalid_request' }
+      const at = now()
+      const candidate = Buffer.from(token, 'utf8')
+      const matches = candidate.length === current.token.length && timingSafeEqual(candidate, current.token)
+      if (!matches || at > current.expiresAt) return { ok: false, error: 'invalid_request' }
+      if (at - lastResetAt < GROWTH_RESET_MIN_INTERVAL_MS) return { ok: false, error: 'rate_limited' }
+      lastResetAt = at
+      return deps.resetGrowth()
+    },
 
-  handleTrusted(deps.ipcMain, IPC_CHANNELS.dbMaintenanceRun, deps.getPanelWindow, deps.assertTrustedIpcSender, async (): Promise<DbMaintenanceResult> => {
-    const at = now()
-    if (at - lastMaintenanceAt < DB_MAINTENANCE_MIN_INTERVAL_MS) return { ok: false, error: 'rate_limited' }
-    lastMaintenanceAt = at
-    return deps.runDbMaintenance()
-  })
+    runDbMaintenance: async () => {
+      const at = now()
+      if (at - lastMaintenanceAt < DB_MAINTENANCE_MIN_INTERVAL_MS) return { ok: false, error: 'rate_limited' }
+      lastMaintenanceAt = at
+      return deps.runDbMaintenance()
+    },
+  }
 }

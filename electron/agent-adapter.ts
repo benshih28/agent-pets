@@ -7,19 +7,19 @@ import type {
   AdapterNormalizeResult,
   AdapterRuntimeStatus,
   AgentAdapter,
-  AgentAdapterId,
   AgentAdapterDefinition,
   DiagnosticReport,
   InstallOutcome,
   InstallReport,
-} from '../src/types/agent-adapter'
-import type { AgentCapabilities } from '../src/types/capabilities'
+} from '#shared/types/agent-adapter.ts'
+import type { AgentAdapterId } from '#shared/types/agent.ts'
+import type { AgentCapabilities } from '#shared/types/capabilities.ts'
 import { normalizeAgentStatusEvent } from './event-normalizer.ts'
 import { buildOutcome, failedOutcome } from './install-outcome.ts'
-import { AGENT_ADAPTER_REGISTRY } from '../src/types/agent-adapter.ts'
-import { familyOfSource } from '../src/types/agent.ts'
-import { LOCAL_WIRE_PATHS } from '../src/types/local-wire.ts'
-import { recordOrEmpty } from './value-guards.ts'
+import { AGENT_ADAPTER_REGISTRY } from '#shared/types/agent-adapter.ts'
+import { familyOfSource } from '#shared/types/agent.ts'
+import { LOCAL_WIRE_PATHS } from '#shared/types/local-wire.ts'
+import { recordOrEmpty } from '#shared/utils/value-guards.ts'
 
 const ADAPTER_VERSION = '1.0.0'
 const ADAPTER_IDS: ReadonlySet<string> = new Set(AGENT_ADAPTER_REGISTRY.map(definition => definition.id))
@@ -32,8 +32,11 @@ export interface AdapterInspection {
   configDir?: AdapterConfigDirStatus
 }
 
+/** generic-http 沒有要安裝的東西，狀態固定，不會問 operations。 */
+export type InspectedAdapterId = Exclude<AgentAdapterId, 'generic-http'>
+
 export interface AgentAdapterOperations {
-  inspect(id: AgentAdapterId): Promise<AdapterInspection>
+  inspect(id: InspectedAdapterId): Promise<AdapterInspection>
   ready?(): Promise<void>
   prepare?(target: AdapterInstallTarget): Promise<void>
   install(target: AdapterInstallTarget): InstallReport | void | Promise<InstallReport | void>
@@ -41,7 +44,8 @@ export interface AgentAdapterOperations {
   capabilities?(id: AgentAdapterId, base: Readonly<AgentCapabilities>): Readonly<AgentCapabilities>
 }
 
-function check(id: string, status: 'pass' | 'warn' | 'fail', message: string) {
+// `code` is localized by the renderer; `message` is only a fallback for unknown codes.
+export function check(id: string, status: 'pass' | 'warn' | 'fail', message: string) {
   return { id, status, code: `${id}.${status}`, message }
 }
 
@@ -58,6 +62,10 @@ function inspectGenericHttp(): AdapterInspection {
   }
 }
 
+function inspectAdapter(id: AgentAdapterId, operations: AgentAdapterOperations): AdapterInspection | Promise<AdapterInspection> {
+  return id === 'generic-http' ? inspectGenericHttp() : operations.inspect(id)
+}
+
 function context(): AdapterContext {
   return { now: () => Date.now() }
 }
@@ -70,7 +78,7 @@ function createAdapter(definition: AgentAdapterDefinition, operations: AgentAdap
     sources: definition.sources,
     capabilities: definition.capabilities,
     detect: async () => {
-      const inspection = definition.id === 'generic-http' ? inspectGenericHttp() : await operations.inspect(definition.id)
+      const inspection = await inspectAdapter(definition.id, operations)
       return {
         installed: inspection.installed,
         health: inspection.health,
@@ -110,7 +118,7 @@ function createAdapter(definition: AgentAdapterDefinition, operations: AgentAdap
       return (await createAdapter(definition, operations).detect(context()))
     },
     diagnose: async ctx => {
-      const inspection = definition.id === 'generic-http' ? inspectGenericHttp() : await operations.inspect(definition.id)
+      const inspection = await inspectAdapter(definition.id, operations)
       return {
         adapterId: definition.id,
         health: inspection.health,
@@ -157,13 +165,11 @@ export function isAgentAdapterId(value: unknown): value is AgentAdapterId {
 }
 
 const DEFAULT_OPERATIONS: AgentAdapterOperations = {
-  inspect: async id => ({
-    installed: id === 'generic-http',
-    health: id === 'generic-http' ? 'ready' : 'needs_install',
-    message: id === 'generic-http' ? `The local ${LOCAL_WIRE_PATHS.events} ingress is available.` : 'The adapter is not installed.',
-    checks: id === 'generic-http'
-      ? inspectGenericHttp().checks
-      : [check('runtime', 'warn', 'Setup operations are unavailable in this runtime.')],
+  inspect: async () => ({
+    installed: false,
+    health: 'needs_install',
+    message: 'The adapter is not installed.',
+    checks: [check('runtime', 'warn', 'Setup operations are unavailable in this runtime.')],
   }),
   install: () => {},
   uninstall: () => {},

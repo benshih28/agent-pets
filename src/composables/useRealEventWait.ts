@@ -1,18 +1,16 @@
 // 只聽工具自己送出的事件，壞掉的 hook 或錯誤的 Node 路徑才不會被接收器測試蓋住。
 import { onUnmounted, ref } from 'vue'
-import type { AgentAdapterId } from '@/types/agent-adapter'
-import type { AgentSource } from '@/types/agent'
+import type { AgentAdapterId, AgentSource } from '#shared/types/agent.ts'
+import { backend } from '#src/backend.ts'
 
 export const REAL_EVENT_WAIT_MS = 30_000
 
-interface WaitableTool {
-  id: AgentAdapterId
-  sources: readonly AgentSource[]
+export interface RealEventResult {
   realEvent?: { source: AgentSource, at: number }
   realEventTimedOut?: boolean
 }
 
-export function useRealEventWait() {
+export function useRealEventWait(report: (id: AgentAdapterId, result: RealEventResult) => void) {
   const waitingFor = ref<AgentAdapterId | null>(null)
   const waitRemainingMs = ref(0)
   let stopWaiting: (() => void) | null = null
@@ -23,24 +21,23 @@ export function useRealEventWait() {
     waitingFor.value = null
   }
 
-  function start(tool: WaitableTool) {
+  function start(id: AgentAdapterId, sources: readonly AgentSource[]) {
     cancel()
-    tool.realEvent = undefined
-    tool.realEventTimedOut = false
-    waitingFor.value = tool.id
+    report(id, { realEvent: undefined, realEventTimedOut: false })
+    waitingFor.value = id
     const deadline = Date.now() + REAL_EVENT_WAIT_MS
     waitRemainingMs.value = REAL_EVENT_WAIT_MS
     const tick = setInterval(() => {
       waitRemainingMs.value = Math.max(0, deadline - Date.now())
       if (waitRemainingMs.value === 0) {
-        tool.realEventTimedOut = true
+        report(id, { realEventTimedOut: true })
         cancel()
       }
     }, 250)
-    const unsubscribe = window.electronAPI?.onAgentStatusEvent((event) => {
-      if (!tool.sources.includes(event.source)) return
+    const unsubscribe = backend()?.onAgentStatusEvent((event) => {
+      if (!sources.includes(event.source)) return
       if (event.originalEvent === 'AgentPetsIntegrationTest' || event.sessionId?.startsWith('agent-pets-test-')) return
-      tool.realEvent = { source: event.source, at: Date.now() }
+      report(id, { realEvent: { source: event.source, at: Date.now() } })
       cancel()
     })
     stopWaiting = () => {

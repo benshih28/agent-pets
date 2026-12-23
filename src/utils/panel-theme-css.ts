@@ -18,8 +18,8 @@ import {
   type PanelThemeState,
   type PetThemeModeState,
   type PetThemeState,
-} from '../types/panel-theme.ts'
-import { USER_PANEL_THEME_OWNER } from '../types/panel-theme-user.ts'
+} from '#shared/types/panel-theme.ts'
+import { USER_PANEL_THEME_OWNER } from '#shared/types/panel-theme-user.ts'
 
 // 每個主機建構的名稱與值在進入 style.setProperty 之前都會重新驗證（縱深防禦）。
 

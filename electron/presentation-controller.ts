@@ -2,23 +2,22 @@ import { randomUUID } from 'node:crypto'
 import type {
   PresentationError,
   PresentationIntent,
-  PresentationIntentInput,
   PresentationIntentResult,
   PresentationMood,
   PresentationPetStatus,
   PresentationStatusSnapshot,
-} from '../src/types/presentation.ts'
-import { PRESENTATION_REACTIONS, type PresentationReaction } from '../src/types/presentation.ts'
-import { FAMILY_ADAPTER_IDS, type AgentFamilyAdapterId } from '../src/types/agent.ts'
-import { isValidPetId } from '../src/utils/pet-id.ts'
+} from '#shared/types/presentation.ts'
+import { PRESENTATION_MAX_MESSAGE_LENGTH, PRESENTATION_REACTIONS, type PresentationReaction } from '#shared/types/presentation.ts'
+import { FAMILY_ADAPTER_IDS, type AgentFamilyAdapterId, isAgentState } from '#shared/types/agent.ts'
+import { isValidPetId } from '#shared/utils/pet-id.ts'
 import { SlidingWindowLimiter } from './sliding-window-limiter.ts'
-import { isPluginId, isSafeItemId } from '../src/types/id-patterns.ts'
-import { isRecord, recordOrEmpty } from './value-guards.ts'
+import { isPluginId, isSafeItemId } from '#shared/types/id-patterns.ts'
+import { normalizePlainText } from '#shared/utils/plain-text.ts'
+import { isRecord, recordOrEmpty } from '#shared/utils/value-guards.ts'
 
 export const PRESENTATION_MIN_TTL_MS = 1_000
 export const PRESENTATION_MAX_TTL_MS = 15_000
 export const PRESENTATION_DEFAULT_TTL_MS = 4_000
-export const PRESENTATION_MAX_MESSAGE_LENGTH = 240
 export const PRESENTATION_READ_MS_PER_CHAR = 120
 
 export function defaultSayTtlMs(messageLength: number): number {
@@ -32,7 +31,6 @@ export const PRESENTATION_RATE_WINDOW_MS = 10_000
 export interface PresentationControllerOptions {
   emit: (intent: PresentationIntent) => void
   getStatus: () => PresentationStatusSnapshot
-  getBlockReason: () => Extract<PresentationError, 'disabled' | 'dnd_enabled'> | null
   now?: () => number
   createId?: () => string
 }
@@ -42,13 +40,10 @@ interface PendingPresentation {
   intent: PresentationIntent
 }
 
-interface NormalizedInput {
-  kind: PresentationIntentInput['kind']
-  petId?: string
-  reaction?: PresentationReaction
-  message?: string
-  ttlMs: number
-}
+type NormalizedInput = { petId?: string; ttlMs: number } & (
+  | { kind: 'react'; reaction: PresentationReaction }
+  | { kind: 'say'; message: string }
+)
 
 export type PresentationValidationResult = {
   ok: true
@@ -79,15 +74,7 @@ export function sanitizePresentationPetId(value: unknown): string | null {
 }
 
 export function normalizePresentationMessage(value: unknown): string | null {
-  if (typeof value !== 'string') return null
-  const normalized = value
-    .normalize('NFKC')
-    .replace(SAFE_MESSAGE_CONTROL, ' ')
-    .replace(SAFE_MESSAGE_MARKUP, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-  if (normalized.length === 0 || normalized.length > PRESENTATION_MAX_MESSAGE_LENGTH) return null
-  return normalized
+  return normalizePlainText(value, PRESENTATION_MAX_MESSAGE_LENGTH)
 }
 
 export function normalizePresentationInput(value: unknown): PresentationValidationResult {
@@ -147,18 +134,6 @@ function normalizeMood(value: unknown): PresentationMood {
   return value === 'low' || value === 'happy' ? value : 'neutral'
 }
 
-function normalizeVisibleState(value: unknown): PresentationPetStatus['visibleState'] {
-  return value === 'idle'
-    || value === 'thinking'
-    || value === 'tool-running'
-    || value === 'waiting-permission'
-    || value === 'waiting-input'
-    || value === 'success'
-    || value === 'error'
-    ? value
-    : 'offline'
-}
-
 export function normalizePresentationStatus(value: unknown): PresentationStatusSnapshot {
   const raw = isRecord(value) ? value : {}
   const activePets: PresentationPetStatus[] = []
@@ -176,7 +151,7 @@ export function normalizePresentationStatus(value: unknown): PresentationStatusS
         agentFamily: isAgentFamilyAdapterId(candidate.agentFamily) ? candidate.agentFamily : null,
         mood: normalizeMood(candidate.mood),
         level: clampLevel(candidate.level),
-        visibleState: normalizeVisibleState(candidate.visibleState),
+        visibleState: isAgentState(candidate.visibleState) ? candidate.visibleState : 'offline',
       })
     }
   }
@@ -190,7 +165,6 @@ export function normalizePresentationStatus(value: unknown): PresentationStatusS
 export class PresentationController {
   private readonly emitIntent: (intent: PresentationIntent) => void
   private readonly getStatusSnapshot: () => PresentationStatusSnapshot
-  private readonly getBlockReason: () => Extract<PresentationError, 'disabled' | 'dnd_enabled'> | null
   private readonly now: () => number
   private readonly createId: () => string
   private readonly pending = new Map<string, PendingPresentation>()
@@ -200,7 +174,6 @@ export class PresentationController {
   constructor(options: PresentationControllerOptions) {
     this.emitIntent = options.emit
     this.getStatusSnapshot = options.getStatus
-    this.getBlockReason = options.getBlockReason
     this.now = options.now ?? Date.now
     this.createId = options.createId ?? randomUUID
   }
@@ -216,81 +189,57 @@ export class PresentationController {
   }
 
   submit(clientId: string, input: unknown): PresentationIntentResult {
-    this.cleanupExpired()
-    const blockReason = this.getBlockReason()
-    if (blockReason) return { accepted: false, error: blockReason }
+    const status = this.getStatus()
+    if (!status.enabled) return { accepted: false, error: 'disabled' }
+    if (status.dnd) return { accepted: false, error: 'dnd_enabled' }
     if (!isPresentationClientId(clientId)) return { accepted: false, error: 'invalid_request' }
 
     const normalized = normalizePresentationInput(input)
     if (!normalized.ok) return { accepted: false, error: normalized.error }
 
     const now = this.now()
-    let limiter = this.recentByClient.get(clientId)
-    if (!limiter) {
-      limiter = new SlidingWindowLimiter(PRESENTATION_RATE_WINDOW_MS, PRESENTATION_MAX_CLIENT_REQUESTS)
-    }
+    const limiter = this.recentByClient.get(clientId)
+      ?? new SlidingWindowLimiter(PRESENTATION_RATE_WINDOW_MS, PRESENTATION_MAX_CLIENT_REQUESTS)
     const rate = limiter.check(now, PRESENTATION_MAX_CLIENT_REQUESTS)
     if (!rate.allowed) {
-      this.recentByClient.set(clientId, limiter)
       return { accepted: false, error: 'rate_limited', retryAfterMs: rate.retryAfterMs }
     }
-    if (this.pending.size >= PRESENTATION_MAX_QUEUE_DEPTH) {
-      return { accepted: false, error: 'queue_full', queued: this.pending.size }
-    }
-
-    const intent: PresentationIntent = {
-      id: this.createId(),
-      kind: normalized.value.kind,
-      ...(normalized.value.petId ? { petId: normalized.value.petId } : {}),
-      ...(normalized.value.reaction ? { reaction: normalized.value.reaction } : {}),
-      ...(normalized.value.message ? { message: normalized.value.message } : {}),
-      createdAt: now,
-      expiresAt: now + normalized.value.ttlMs,
-    }
-    this.pending.set(intent.id, { clientId, intent })
+    if (this.isFull()) return this.queueFull()
     limiter.record(now)
     this.recentByClient.set(clientId, limiter)
-    try {
-      this.emitIntent(intent)
-    } catch {
-      this.pending.delete(intent.id)
-      return { accepted: false, error: 'not_found' }
-    }
-    this.scheduleCleanup()
-    return {
-      accepted: true,
-      id: intent.id,
-      queued: this.pending.size,
-      expiresAt: intent.expiresAt,
-    }
+    return this.enqueue(clientId, normalized.value, now)
   }
 
   submitPluginReaction(pluginId: string, input: unknown): PresentationIntentResult {
-    this.cleanupExpired()
     if (!isPluginId(pluginId)) return { accepted: false, error: 'invalid_request' }
-    const status = normalizePresentationStatus(this.getStatusSnapshot())
-    if (status.dnd) return { accepted: false, error: 'dnd_enabled' }
+    // enabled 是 Presentation MCP 的開關，插件動作只受勿擾限制。
+    if (this.getStatus().dnd) return { accepted: false, error: 'dnd_enabled' }
     const normalized = normalizePresentationInput({
       ...recordOrEmpty(input),
       kind: 'react',
     })
     if (!normalized.ok) return { accepted: false, error: normalized.error }
-    if (normalized.value.kind !== 'react') return { accepted: false, error: 'invalid_request' }
-    if (this.pending.size >= PRESENTATION_MAX_QUEUE_DEPTH) {
-      return { accepted: false, error: 'queue_full', queued: this.pending.size }
-    }
+    if (this.isFull()) return this.queueFull()
+    return this.enqueue(`plugin-${pluginId}`, normalized.value, this.now(), 'plugin')
+  }
 
-    const now = this.now()
+  private isFull(): boolean {
+    return this.pending.size >= PRESENTATION_MAX_QUEUE_DEPTH
+  }
+
+  private queueFull(): PresentationIntentResult {
+    return { accepted: false, error: 'queue_full', queued: this.pending.size }
+  }
+
+  private enqueue(clientId: string, { ttlMs, ...content }: NormalizedInput, createdAt: number, source?: 'plugin'): PresentationIntentResult {
     const intent: PresentationIntent = {
       id: this.createId(),
-      kind: 'react',
-      source: 'plugin',
-      ...(normalized.value.petId ? { petId: normalized.value.petId } : {}),
-      ...(normalized.value.reaction ? { reaction: normalized.value.reaction } : {}),
-      createdAt: now,
-      expiresAt: now + normalized.value.ttlMs,
+      ...content,
+      ...(source ? { source } : {}),
+      createdAt,
+      expiresAt: createdAt + ttlMs,
     }
-    this.pending.set(intent.id, { clientId: `plugin-${pluginId}`, intent })
+    this.pending.set(intent.id, { clientId, intent })
     try {
       this.emitIntent(intent)
     } catch {
@@ -329,8 +278,7 @@ export class PresentationController {
     }
     for (const [clientId, limiter] of this.recentByClient) {
       limiter.prune(now)
-      if (limiter.size > 0) this.recentByClient.set(clientId, limiter)
-      else this.recentByClient.delete(clientId)
+      if (limiter.size === 0) this.recentByClient.delete(clientId)
     }
     this.scheduleCleanup()
   }

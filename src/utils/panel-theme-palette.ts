@@ -1,7 +1,9 @@
-import { formatPanelThemeColor, oklchToRgb, rgbToOklab, rgbToOklch, validateUserPanelTheme, withAlpha, type PanelThemeRgba } from './panel-theme-host.ts'
-import type { PanelThemeMode } from '../types/panel-theme.ts'
-import type { UserPanelThemeDefinition } from '../types/panel-theme-user.ts'
-import type { PluginPanelThemeColorKey } from '../types/plugin.ts'
+import { validateUserPanelTheme } from '#shared/panel-theme/diagnostics.ts'
+import { formatPanelThemeColor, oklchToRgb, rgbToOklab, rgbToOklch, withAlpha, type PanelThemeRgba } from '#shared/panel-theme/color.ts'
+import type { PanelThemeMode } from '#shared/types/panel-theme.ts'
+import type { UserPanelThemeDefinition } from '#shared/types/panel-theme-user.ts'
+import type { PluginPanelThemeColorKey } from '#shared/types/plugin.ts'
+import { applyFix, definitionKey } from '#src/utils/panel-theme-editor.ts'
 
 // 純函式、確定性：同樣的輸入一定得到同樣的色盤。
 
@@ -91,26 +93,11 @@ export function repairPalette(definition: UserPanelThemeDefinition): PaletteResu
     const result = validateUserPanelTheme(current)
     if (result.valid) return { definition: current, valid: true }
     if (result.schemaError) return { definition: current, valid: false }
-    let changed = false
-    const next = structuredClone(current)
-    for (const issue of result.issues) {
-      const mode = next.modes[issue.mode]
-      if (typeof issue.suggested === 'number' && issue.path === 'userImage.overlay.opacity' && mode.image) {
-        changed ||= mode.image.dim !== issue.suggested
-        mode.image.dim = issue.suggested
-        continue
-      }
-      if (typeof issue.suggested !== 'string') continue
-      const [group, key] = issue.path.split('.') as [string, string]
-      if (group === 'colors' && mode.colors[key as PluginPanelThemeColorKey] !== issue.suggested) {
-        mode.colors[key as PluginPanelThemeColorKey] = issue.suggested
-        changed = true
-      } else if (group === 'petStatus' && mode.petStatus && mode.petStatus[key as keyof typeof mode.petStatus] !== issue.suggested) {
-        mode.petStatus[key as keyof typeof mode.petStatus] = issue.suggested
-        changed = true
-      }
-    }
-    if (!changed) return { definition: current, valid: false }
+    const next = result.issues.reduce(
+      (fixed, issue) => issue.suggested === undefined || issue.suggested === null ? fixed : applyFix(fixed, issue.mode, issue.path, issue.suggested),
+      current,
+    )
+    if (definitionKey(next) === definitionKey(current)) return { definition: current, valid: false }
     current = next
   }
   return { definition: current, valid: validateUserPanelTheme(current).valid }

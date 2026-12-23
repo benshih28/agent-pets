@@ -8,8 +8,8 @@ import {
   parsePanelThemeColor,
   relativeLuminance,
   withAlpha,
-} from '../electron/panel-theme-color.ts'
-import { PANEL_THEME_RGB_PATTERN } from '../src/types/panel-theme.ts'
+} from '#shared/panel-theme/color.ts'
+import { PANEL_THEME_RGB_PATTERN } from '#shared/types/panel-theme.ts'
 
 function canonical(value: string): string {
   const parsed = parsePanelThemeColor(value)

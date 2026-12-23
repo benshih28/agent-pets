@@ -1,12 +1,11 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch, type Ref } from 'vue'
-import type { PluginPanelPlugin, PluginPanelViewClosedEvent } from '@/types/plugin'
+import type { PluginPanelPlugin, PluginPanelViewClosedEvent } from '#shared/types/plugin.ts'
 import {
-  isCurrentPluginPanelViewClose,
   maximizedPluginPanelWindowSize,
   pluginPanelViewCloseError,
-  shouldResetPluginPanelMaximized,
-} from '@/utils/plugin-panel-view'
-import { createLatestRequest } from '@/composables/plugin/panel-deps'
+} from '#src/utils/plugin-panel-view.ts'
+import { backend } from '#src/backend.ts'
+import { createPluginNativeView } from '#src/composables/plugin/createPluginNativeView.ts'
 
 export interface PluginPanelViewDeps {
   pluginById(pluginId: string): PluginPanelPlugin | null
@@ -15,63 +14,30 @@ export interface PluginPanelViewDeps {
   setError(code: string): void
 }
 
-interface Bounds { x: number; y: number; width: number; height: number }
-
-function toBounds(rect: DOMRect): Bounds {
-  return { x: rect.left, y: rect.top, width: rect.width, height: rect.height }
-}
-
 export function usePluginPanelView(deps: PluginPanelViewDeps) {
   const { pluginById, enabledGlobally, selectPlugin, setError } = deps
 
   const panelViewPluginId = ref('')
-  const panelViewOpenToken = ref(0)
   const panelViewFrame = ref<HTMLElement | null>(null)
   const panelViewContent = ref<HTMLElement | null>(null)
   const panelViewMaximized = ref(false)
   const panelViewError = ref('')
   const panelViewPlugin = computed(() => pluginById(panelViewPluginId.value))
-  const openRequest = createLatestRequest()
+  const view = createPluginNativeView({ frame: panelViewFrame, content: panelViewContent })
+  const { openToken: panelViewOpenToken, readBounds: readPluginPanelViewBounds, sendBounds: sendPluginPanelViewBounds } = view
   let panelViewReturnFocus: HTMLElement | null = null
-  let panelViewBoundsObserver: ResizeObserver | null = null
   let panelViewScrollContainer: HTMLElement | null = null
   let panelViewScrollTop: number | null = null
-  let panelViewWindowSizeBeforeMaximize: { width: number; height: number } | null = null
+  let panelViewResizedWindow = false
   let removePanelClosedListener: (() => void) | null = null
 
-  function readPluginPanelViewBounds(): { frame: DOMRect; content: DOMRect } | null {
-    const frame = panelViewFrame.value?.getBoundingClientRect()
-    const content = panelViewContent.value?.getBoundingClientRect()
-    if (!frame || !content || frame.width < 1 || frame.height < 1 || content.width < 1 || content.height < 1) return null
-    return { frame, content }
-  }
-
-  function sendPluginPanelViewBounds(): void {
-    const openToken = panelViewOpenToken.value
-    const bounds = readPluginPanelViewBounds()
-    if (!openToken || !bounds) return
-    window.electronAPI?.setPluginPanelViewBounds(
-      openToken,
-      toBounds(bounds.frame),
-      toBounds(bounds.content),
-      { width: window.innerWidth, height: window.innerHeight },
-    )
-  }
-
-  function stopWatchingBounds(): void {
-    panelViewBoundsObserver?.disconnect()
-    panelViewBoundsObserver = null
-    window.removeEventListener('resize', sendPluginPanelViewBounds)
-    window.removeEventListener('scroll', sendPluginPanelViewBounds, true)
-  }
-
-  // resizePanel 只送暫時的最小尺寸，不覆寫使用者調整的大小；插件頁已被主行程關閉時由主行程還原尺寸。
-  async function restorePluginPanelViewMaximized(restoreWindowSize = false): Promise<void> {
+  // resizePanel 只送暫時的最小尺寸，不覆寫使用者調整的大小；放大過就一定要釋放，不論是誰關閉插件頁。
+  async function restorePluginPanelViewMaximized(): Promise<void> {
     if (!panelViewMaximized.value) return
     panelViewMaximized.value = false
-    const previousSize = panelViewWindowSizeBeforeMaximize
-    panelViewWindowSizeBeforeMaximize = null
-    if (restoreWindowSize && previousSize) window.electronAPI?.resizePanel({ release: true })
+    const resized = panelViewResizedWindow
+    panelViewResizedWindow = false
+    if (resized) backend()?.resizePanel({ release: true })
     const scrollContainer = panelViewScrollContainer
     const scrollTop = panelViewScrollTop
     panelViewScrollContainer = null
@@ -84,7 +50,7 @@ export function usePluginPanelView(deps: PluginPanelViewDeps) {
   function setPluginPanelViewMaximized(maximized: boolean): void {
     if (!panelViewPluginId.value || panelViewMaximized.value === maximized) return
     if (!maximized) {
-      void restorePluginPanelViewMaximized(true)
+      void restorePluginPanelViewMaximized()
       return
     }
     panelViewScrollContainer = panelViewFrame.value?.closest<HTMLElement>('.settings-content') ?? null
@@ -92,8 +58,8 @@ export function usePluginPanelView(deps: PluginPanelViewDeps) {
     const current = { width: window.outerWidth, height: window.outerHeight }
     const target = maximizedPluginPanelWindowSize(current, { width: window.screen.availWidth, height: window.screen.availHeight })
     if (target.width !== current.width || target.height !== current.height) {
-      panelViewWindowSizeBeforeMaximize = current
-      window.electronAPI?.resizePanel(target.height, target.width)
+      panelViewResizedWindow = true
+      backend()?.resizePanel({ height: target.height, width: target.width })
     }
     panelViewMaximized.value = true
     void nextTick(() => sendPluginPanelViewBounds())
@@ -108,7 +74,7 @@ export function usePluginPanelView(deps: PluginPanelViewDeps) {
     if (document.querySelector('[aria-modal="true"]')) return
     event.preventDefault()
     event.stopPropagation()
-    if (panelViewMaximized.value) void restorePluginPanelViewMaximized(true)
+    if (panelViewMaximized.value) void restorePluginPanelViewMaximized()
     else closePluginPanelView()
   }
 
@@ -118,51 +84,32 @@ export function usePluginPanelView(deps: PluginPanelViewDeps) {
       setError('disabled')
       return
     }
-    const request = openRequest.next()
     if (!panelViewPluginId.value && document.activeElement instanceof HTMLElement) panelViewReturnFocus = document.activeElement
     panelViewError.value = ''
-    const previousOpenToken = panelViewOpenToken.value
-    panelViewOpenToken.value = 0
-    if (previousOpenToken) window.electronAPI?.closePluginPanelView(previousOpenToken)
-    if (panelViewMaximized.value) await restorePluginPanelViewMaximized(true)
-    if (!openRequest.isCurrent(request)) return
+    const isCurrent = view.beginOpen()
+    if (panelViewMaximized.value) await restorePluginPanelViewMaximized()
+    if (!isCurrent()) return
     selectPlugin(pluginId)
     panelViewPluginId.value = pluginId
     await nextTick()
-    if (!openRequest.isCurrent(request)) return
+    if (!isCurrent()) return
     const bounds = readPluginPanelViewBounds()
     if (!bounds) {
       panelViewPluginId.value = ''
       setError('panel_unavailable')
       return
     }
-    try {
-      const result = await window.electronAPI?.openPluginPanelView(pluginId, toBounds(bounds.frame), toBounds(bounds.content))
-      if (!openRequest.isCurrent(request)) {
-        if (result?.ok) window.electronAPI?.closePluginPanelView(result.value.openToken)
-        return
-      }
-      if (!result?.ok) {
-        panelViewError.value = result && !result.ok ? result.error : 'plugin_service_unavailable'
-        return
-      }
-      panelViewOpenToken.value = result.value.openToken
-      await nextTick()
-      sendPluginPanelViewBounds()
-    } catch {
-      if (!openRequest.isCurrent(request)) return
-      panelViewError.value = 'plugin_service_unavailable'
-    }
+    const opened = await view.openNative(pluginId, bounds, isCurrent)
+    if (opened.status === 'failed') panelViewError.value = opened.error
+    else if (opened.status === 'opened') await view.sendBoundsAfterRender()
   }
 
   function closePluginPanelView(): void {
-    openRequest.invalidate()
-    void restorePluginPanelViewMaximized(true)
-    const openToken = panelViewOpenToken.value
-    panelViewOpenToken.value = 0
+    view.invalidate()
+    void restorePluginPanelViewMaximized()
     panelViewPluginId.value = ''
     panelViewError.value = ''
-    if (openToken) window.electronAPI?.closePluginPanelView(openToken)
+    view.closeNative()
     const returnTo = panelViewReturnFocus
     panelViewReturnFocus = null
     void nextTick(() => {
@@ -176,10 +123,8 @@ export function usePluginPanelView(deps: PluginPanelViewDeps) {
   }
 
   function handlePluginPanelViewClosed(event: PluginPanelViewClosedEvent): void {
-    if (!isCurrentPluginPanelViewClose(event, panelViewPluginId.value, panelViewOpenToken.value)) return
-    openRequest.invalidate()
+    if (!view.acceptClosed(event, panelViewPluginId.value)) return
     void restorePluginPanelViewMaximized()
-    panelViewOpenToken.value = 0
     if (event.reason === 'hidden') {
       panelViewPluginId.value = ''
       return
@@ -187,21 +132,12 @@ export function usePluginPanelView(deps: PluginPanelViewDeps) {
     panelViewError.value = pluginPanelViewCloseError(event.reason)
   }
 
-  watch(panelViewPluginId, async (pluginId, previousPluginId) => {
-    if (shouldResetPluginPanelMaximized(previousPluginId, pluginId)) {
-      await restorePluginPanelViewMaximized()
-    }
-    stopWatchingBounds()
+  watch(panelViewPluginId, async pluginId => {
+    await restorePluginPanelViewMaximized()
+    view.stopTracking()
     if (!pluginId) return
     await nextTick()
-    const frame = panelViewFrame.value
-    const content = panelViewContent.value
-    if (!frame || !content) return
-    panelViewBoundsObserver = new ResizeObserver(sendPluginPanelViewBounds)
-    panelViewBoundsObserver.observe(frame)
-    panelViewBoundsObserver.observe(content)
-    window.addEventListener('resize', sendPluginPanelViewBounds)
-    window.addEventListener('scroll', sendPluginPanelViewBounds, true)
+    view.startTracking()
     sendPluginPanelViewBounds()
   }, { flush: 'post' })
 
@@ -211,16 +147,17 @@ export function usePluginPanelView(deps: PluginPanelViewDeps) {
 
   onMounted(() => {
     window.addEventListener('keydown', onPluginPanelViewKeydown, true)
-    removePanelClosedListener = window.electronAPI?.onPluginPanelViewClosed(handlePluginPanelViewClosed) ?? null
+    removePanelClosedListener = backend()?.onPluginPanelViewClosed(handlePluginPanelViewClosed) ?? null
   })
 
   onUnmounted(() => {
     window.removeEventListener('keydown', onPluginPanelViewKeydown, true)
     removePanelClosedListener?.()
     removePanelClosedListener = null
-    stopWatchingBounds()
-    openRequest.invalidate()
-    if (panelViewOpenToken.value) window.electronAPI?.closePluginPanelView(panelViewOpenToken.value)
+    void restorePluginPanelViewMaximized()
+    view.stopTracking()
+    view.invalidate()
+    if (panelViewOpenToken.value) backend()?.closePluginPanelView(panelViewOpenToken.value)
   })
 
   return {

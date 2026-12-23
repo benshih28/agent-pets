@@ -5,7 +5,8 @@ import {
   reducePanelRoute,
   type PanelRouteAction,
   type PanelRouteState,
-} from '@/utils/panel-route'
+} from '#src/utils/panel-route.ts'
+import { backend } from '#src/backend.ts'
 
 export function usePanelNavigation() {
   const panelRoute = ref<PanelRouteState>(INITIAL_PANEL_ROUTE)
@@ -17,17 +18,17 @@ export function usePanelNavigation() {
   const panelPinned = ref(false)
   const panelModalLocks = reactive(new Set<string>())
   const panelModalOpen = computed(() => showWizard.value || showProjectMcpPanel.value || panelModalLocks.size > 0)
-  watch(panelModalOpen, open => window.electronAPI?.setPanelBlurLock?.({ modal: open }))
+  watch(panelModalOpen, open => backend()?.setPanelBlurLock({ modal: open }))
 
   const panelOpenCount = ref(0)
 
   function togglePanel() {
-    window.electronAPI?.togglePanel()
+    backend()?.togglePanel()
   }
 
   function setPanelPinned(pinned: boolean) {
     panelPinned.value = pinned
-    window.electronAPI?.setPanelBlurLock?.({ pinned })
+    backend()?.setPanelBlurLock({ pinned })
   }
 
   function setPanelModalLock(key: string, open: boolean) {
@@ -39,15 +40,15 @@ export function usePanelNavigation() {
     const next = reducePanelRoute(panelRoute.value, action)
     const request = panelResizeRequest(panelRoute.value, next)
     panelRoute.value = next
-    if (options.resize !== false && request) window.electronAPI?.resizePanel(request)
+    if (options.resize !== false && request) backend()?.resizePanel(request)
   }
 
   function closePanel() {
     const before = panelRoute.value
     navigatePanel({ type: 'close-overlay' }, { resize: false })
-    window.electronAPI?.hidePanel()
+    backend()?.hidePanel()
     // Hide first, then drop an overlay's minimum size, so the window never visibly resizes on close.
-    if (before.overlay) window.electronAPI?.resizePanel({ release: true })
+    if (before.overlay) backend()?.resizePanel({ release: true })
   }
 
   const openSettings = () => navigatePanel({ type: 'open-settings' })
@@ -65,7 +66,6 @@ export function usePanelNavigation() {
   }
 
   return {
-    panelRoute,
     panelView,
     showWizard,
     showProjectMcpPanel,

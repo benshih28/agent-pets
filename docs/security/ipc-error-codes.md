@@ -1,6 +1,6 @@
 # Plugin and IPC error codes
 
-The Host API and IPC result codes are declared in `src/types/plugin.ts` and `src/types/ipc.ts`. The unit test `plugin contribution and error registries match their public docs` checks both tables against those constants and checks the public plugin declaration.
+The Host API and IPC result codes are declared in `shared/types/plugin.ts` and `shared/types/ipc.ts`. The unit test `plugin contribution and error registries match their public docs` checks both tables against those constants and checks the public plugin declaration.
 
 ## Plugin Host API error codes
 

@@ -1,5 +1,5 @@
-import type { PetEdge, PetWindowMode } from '../src/types/pet-window'
-import { clamp } from '../src/utils/number.ts'
+import type { PetEdge, PetWindowMode } from '#shared/types/pet-window.ts'
+import { clamp } from '#shared/utils/number.ts'
 
 export interface WindowBounds {
   x: number
@@ -23,6 +23,16 @@ export const EDGE_DWELL_MS = 650
 
 function finiteOr(value: number, fallback: number): number {
   return Number.isFinite(value) ? value : fallback
+}
+
+/** 視窗底部中央：寵物的腳。改變尺寸時以這裡為錨點。 */
+export function feetOf(bounds: WindowBounds): { x: number; y: number } {
+  return { x: bounds.x + Math.round(bounds.width / 2), y: bounds.y + bounds.height }
+}
+
+/** 腳在 `feet`、尺寸為 `size` 的視窗。 */
+export function standingAt(feet: { x: number; y: number }, size: { width: number; height: number }): WindowBounds {
+  return { x: feet.x - Math.round(size.width / 2), y: feet.y - size.height, width: size.width, height: size.height }
 }
 
 export function clampWindowBounds(bounds: WindowBounds, workArea: WorkArea): WindowBounds {
@@ -56,7 +66,6 @@ export function miniWindowBounds(normalBounds: WindowBounds, workArea: WorkArea)
 
 // The bottom is where the pet naturally stands (on the Dock/taskbar), so it never docks there.
 export const DOCKABLE_EDGES: readonly PetEdge[] = ['left', 'right', 'top']
-export const EDGE_HOVER_EXPAND_MS = 200
 export const EDGE_REDOCK_AFTER_MS = 1_500
 
 export function nearestEdge(

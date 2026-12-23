@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
-import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { writeJsonAtomic } from '../electron/desktop-preferences.ts'
+import { writeJsonAtomic } from '../electron/storage/json-file.ts'
 import { OnboardingStore } from '../electron/onboarding-state.ts'
 import { prepareUserImage, storeUserImage } from '../electron/panel-theme-images.ts'
 import { UserPanelThemeStore, writeUserPanelThemeExportFile } from '../electron/panel-theme-user-store.ts'
@@ -12,10 +11,15 @@ import { writePluginDataJson } from '../electron/plugin-data-file.ts'
 import { PluginRegistry } from '../electron/plugin-registry.ts'
 import { ProjectMcpRegistryStore } from '../electron/project-mcp-registry.ts'
 import { installProjectMcp } from '../electron/project-mcp-setup.ts'
-import { BACKUP_MARKER, listBackups, writeConfigSafely, writeTextAtomic } from '../electron/safe-config-write.ts'
+import {
+  BACKUP_MARKER,
+  listBackupsAsync,
+  writeConfigSafelyAsync,
+  writeTextAtomic,
+} from '../electron/safe-config-write.ts'
 import { POSIX_FILE_MODES, SKIP_WITHOUT_FILE_SYMLINKS } from './support/fs-capabilities.mts'
 import { builtinDefinition, png } from './support/panel-theme-fixtures.mts'
-import { removeTempTree } from './support/temp-dir.mts'
+import { tempDirectory } from './support/temp-dir.mts'
 
 type SymlinkPolicy = 'refuse' | 'follow' | 'replace'
 
@@ -86,11 +90,6 @@ function withPartialWriteFailure(run: () => void): void {
     }
     original(file, data, options)
   }) as typeof fs.writeFileSync, run)
-}
-
-function withDirectory(run: (directory: string) => void): void {
-  const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-atomic-sites-')))
-  try { run(directory) } finally { removeTempTree(directory) }
 }
 
 function listing(directory: string): string[] {
@@ -234,182 +233,176 @@ const CASES: CallSiteCase[] = [
 ]
 
 for (const site of CASES) {
-  test(`${site.name}: writes through a uniquely named temporary file in the target directory`, () => {
-    withDirectory(directory => {
-      const { target, write } = site.setup(directory)
-      write(0)
-      const before = fs.readFileSync(target)
-      withRenameFailures([], () => write(1))
-      assert.notDeepEqual(fs.readFileSync(target), before)
-      assert.equal(listing(path.dirname(target)).some(name => name.endsWith('.tmp')), false)
-      if (POSIX_FILE_MODES && site.mode !== undefined) assert.equal(fs.statSync(target).mode & 0o777, site.mode)
+  test(`${site.name}: writes through a uniquely named temporary file in the target directory`, (t) => {
+    const directory = fs.realpathSync(tempDirectory(t, 'agent-pets-atomic-sites-'))
+    const { target, write } = site.setup(directory)
+    write(0)
+    const before = fs.readFileSync(target)
+    withRenameFailures([], () => write(1))
+    assert.notDeepEqual(fs.readFileSync(target), before)
+    assert.equal(listing(path.dirname(target)).some(name => name.endsWith('.tmp')), false)
+    if (POSIX_FILE_MODES && site.mode !== undefined) assert.equal(fs.statSync(target).mode & 0o777, site.mode)
+  })
+
+  test(`${site.name}: temporary file name format is stable`, (t) => {
+    const directory = fs.realpathSync(tempDirectory(t, 'agent-pets-atomic-sites-'))
+    const { target, write } = site.setup(directory)
+    write(0)
+    withRenameFailures([], temporaryPaths => {
+      write(1)
+      const temporaryPath = onlyTemporaryPath(temporaryPaths)
+      assert.equal(path.dirname(temporaryPath), path.dirname(target))
+      assert.match(path.basename(temporaryPath), site.temporaryName)
     })
   })
 
-  test(`${site.name}: temporary file name format is stable`, () => {
-    withDirectory(directory => {
-      const { target, write } = site.setup(directory)
-      write(0)
-      withRenameFailures([], temporaryPaths => {
+  test(`${site.name}: a failed rename keeps the target and removes the temporary file`, (t) => {
+    const directory = fs.realpathSync(tempDirectory(t, 'agent-pets-atomic-sites-'))
+    const { target, write } = site.setup(directory)
+    write(0)
+    const before = snapshot(target)
+    withRenameFailures(['EXDEV'], () => assert.throws(() => write(1)))
+    assertUntouched(target, before)
+  })
+
+  test(`${site.name}: a transient Windows rename lock is retried, elsewhere it fails cleanly`, (t) => {
+    const directory = fs.realpathSync(tempDirectory(t, 'agent-pets-atomic-sites-'))
+    const { target, write } = site.setup(directory)
+    write(0)
+    const before = snapshot(target)
+    withRenameFailures(['EBUSY'], temporaryPaths => {
+      if (process.platform === 'win32') {
         write(1)
-        const temporaryPath = onlyTemporaryPath(temporaryPaths)
-        assert.equal(path.dirname(temporaryPath), path.dirname(target))
-        assert.match(path.basename(temporaryPath), site.temporaryName)
-      })
-    })
-  })
-
-  test(`${site.name}: a failed rename keeps the target and removes the temporary file`, () => {
-    withDirectory(directory => {
-      const { target, write } = site.setup(directory)
-      write(0)
-      const before = snapshot(target)
-      withRenameFailures(['EXDEV'], () => assert.throws(() => write(1)))
-      assertUntouched(target, before)
-    })
-  })
-
-  test(`${site.name}: a transient Windows rename lock is retried, elsewhere it fails cleanly`, () => {
-    withDirectory(directory => {
-      const { target, write } = site.setup(directory)
-      write(0)
-      const before = snapshot(target)
-      withRenameFailures(['EBUSY'], temporaryPaths => {
-        if (process.platform === 'win32') {
-          write(1)
-          assert.ok(temporaryPaths.length >= 2, 'the temporary file is renamed again after EBUSY')
-          onlyTemporaryPath(temporaryPaths)
-          assert.notDeepEqual(fs.readFileSync(target), before.bytes)
-          assert.deepEqual(listing(path.dirname(target)), before.listing)
-        } else {
-          assert.throws(() => write(1))
-          assertUntouched(target, before)
-        }
-      })
-    })
-  })
-
-  test(`${site.name}: a write that fails midway keeps the target and removes the temporary file`, () => {
-    withDirectory(directory => {
-      const { target, write } = site.setup(directory)
-      write(0)
-      const before = snapshot(target)
-      withPartialWriteFailure(() => assert.throws(() => write(1)))
-      assertUntouched(target, before)
-    })
-  })
-
-  test(`${site.name}: symlinked target is ${site.symlink === 'refuse' ? 'refused' : site.symlink === 'follow' ? 'followed' : 'replaced'}`, { skip: SKIP_WITHOUT_FILE_SYMLINKS }, () => {
-    withDirectory(directory => {
-      const { target, write } = site.setup(directory)
-      write(0)
-      const elsewhere = path.join(directory, 'elsewhere')
-      fs.mkdirSync(elsewhere)
-      const real = path.join(elsewhere, 'real.json')
-      fs.copyFileSync(target, real)
-      const original = fs.readFileSync(real)
-      fs.rmSync(target)
-      fs.symlinkSync(real, target)
-      if (site.symlink === 'refuse') {
-        assert.throws(() => write(1))
-        assert.equal(fs.lstatSync(target).isSymbolicLink(), true)
-        assert.deepEqual(fs.readFileSync(real), original)
-      } else if (site.symlink === 'follow') {
-        write(1)
-        assert.equal(fs.lstatSync(target).isSymbolicLink(), true, 'the dotfile link is kept')
-        assert.notDeepEqual(fs.readFileSync(real), original, 'the link target receives the new content')
-        assert.equal(listing(elsewhere).some(name => name.endsWith('.tmp')), false)
+        assert.ok(temporaryPaths.length >= 2, 'the temporary file is renamed again after EBUSY')
+        onlyTemporaryPath(temporaryPaths)
+        assert.notDeepEqual(fs.readFileSync(target), before.bytes)
+        assert.deepEqual(listing(path.dirname(target)), before.listing)
       } else {
-        write(1)
-        assert.equal(fs.lstatSync(target).isSymbolicLink(), false, 'the link itself is replaced by a regular file')
-        assert.deepEqual(fs.readFileSync(real), original, 'the link target is never written through')
+        assert.throws(() => write(1))
+        assertUntouched(target, before)
       }
     })
   })
-}
 
-test('panel-theme-images storeUserImage: content-addressed write, cleanup and symlink refusal', () => {
-  withDirectory(userData => {
-    const prepared = prepareUserImage(png(256, 256))
-    assert.equal(prepared.ok, true)
-    if (!prepared.ok) return
-    const directory = path.join(userData, 'panel-theme-images', 'demo-plugin')
-    const target = path.join(directory, prepared.file)
+  test(`${site.name}: a write that fails midway keeps the target and removes the temporary file`, (t) => {
+    const directory = fs.realpathSync(tempDirectory(t, 'agent-pets-atomic-sites-'))
+    const { target, write } = site.setup(directory)
+    write(0)
+    const before = snapshot(target)
+    withPartialWriteFailure(() => assert.throws(() => write(1)))
+    assertUntouched(target, before)
+  })
 
-    withRenameFailures(['EXDEV'], () => assert.throws(() => storeUserImage(userData, 'demo-plugin', prepared)))
-    assert.deepEqual(listing(directory), [], 'a failed rename leaves no file')
-
-    withPartialWriteFailure(() => assert.throws(() => storeUserImage(userData, 'demo-plugin', prepared)))
-    assert.deepEqual(listing(directory), [], 'a failed write leaves no file')
-
-    withRenameFailures([], temporaryPaths => {
-      storeUserImage(userData, 'demo-plugin', prepared)
-      assert.match(path.basename(onlyTemporaryPath(temporaryPaths)), new RegExp(`^\\.${prepared.sha256}\\.${UUID}\\.tmp$`))
-    })
-    assert.deepEqual(listing(directory), [prepared.file])
-    assert.deepEqual(new Uint8Array(fs.readFileSync(target)), prepared.bytes)
-    if (POSIX_FILE_MODES) assert.equal(fs.statSync(target).mode & 0o777, 0o600)
-
-    withRenameFailures([], temporaryPaths => {
-      storeUserImage(userData, 'demo-plugin', prepared)
-      assert.equal(temporaryPaths.length, 0)
-    })
-
-    if (canSymlink()) {
-      const real = path.join(userData, 'real.bin')
-      fs.writeFileSync(real, 'other')
-      fs.rmSync(target)
-      fs.symlinkSync(real, target)
-      assert.throws(() => storeUserImage(userData, 'demo-plugin', prepared))
-      assert.equal(fs.readFileSync(real, 'utf8'), 'other')
+  test(`${site.name}: symlinked target is ${site.symlink === 'refuse' ? 'refused' : site.symlink === 'follow' ? 'followed' : 'replaced'}`, { skip: SKIP_WITHOUT_FILE_SYMLINKS }, (t) => {
+    const directory = fs.realpathSync(tempDirectory(t, 'agent-pets-atomic-sites-'))
+    const { target, write } = site.setup(directory)
+    write(0)
+    const elsewhere = path.join(directory, 'elsewhere')
+    fs.mkdirSync(elsewhere)
+    const real = path.join(elsewhere, 'real.json')
+    fs.copyFileSync(target, real)
+    const original = fs.readFileSync(real)
+    fs.rmSync(target)
+    fs.symlinkSync(real, target)
+    if (site.symlink === 'refuse') {
+      assert.throws(() => write(1))
+      assert.equal(fs.lstatSync(target).isSymbolicLink(), true)
+      assert.deepEqual(fs.readFileSync(real), original)
+    } else if (site.symlink === 'follow') {
+      write(1)
+      assert.equal(fs.lstatSync(target).isSymbolicLink(), true, 'the dotfile link is kept')
+      assert.notDeepEqual(fs.readFileSync(real), original, 'the link target receives the new content')
+      assert.equal(listing(elsewhere).some(name => name.endsWith('.tmp')), false)
+    } else {
+      write(1)
+      assert.equal(fs.lstatSync(target).isSymbolicLink(), false, 'the link itself is replaced by a regular file')
+      assert.deepEqual(fs.readFileSync(real), original, 'the link target is never written through')
     }
   })
+}
+
+test('panel-theme-images storeUserImage: content-addressed write, cleanup and symlink refusal', (t) => {
+  const userData = fs.realpathSync(tempDirectory(t, 'agent-pets-atomic-sites-'))
+  const prepared = prepareUserImage(png(256, 256))
+  assert.equal(prepared.ok, true)
+  if (!prepared.ok) return
+  const directory = path.join(userData, 'panel-theme-images', 'demo-plugin')
+  const target = path.join(directory, prepared.file)
+
+  withRenameFailures(['EXDEV'], () => assert.throws(() => storeUserImage(userData, 'demo-plugin', prepared)))
+  assert.deepEqual(listing(directory), [], 'a failed rename leaves no file')
+
+  withPartialWriteFailure(() => assert.throws(() => storeUserImage(userData, 'demo-plugin', prepared)))
+  assert.deepEqual(listing(directory), [], 'a failed write leaves no file')
+
+  withRenameFailures([], temporaryPaths => {
+    storeUserImage(userData, 'demo-plugin', prepared)
+    assert.match(path.basename(onlyTemporaryPath(temporaryPaths)), new RegExp(`^\\.${prepared.sha256}\\.${UUID}\\.tmp$`))
+  })
+  assert.deepEqual(listing(directory), [prepared.file])
+  assert.deepEqual(new Uint8Array(fs.readFileSync(target)), prepared.bytes)
+  if (POSIX_FILE_MODES) assert.equal(fs.statSync(target).mode & 0o777, 0o600)
+
+  withRenameFailures([], temporaryPaths => {
+    storeUserImage(userData, 'demo-plugin', prepared)
+    assert.equal(temporaryPaths.length, 0)
+  })
+
+  if (canSymlink()) {
+    const real = path.join(userData, 'real.bin')
+    fs.writeFileSync(real, 'other')
+    fs.rmSync(target)
+    fs.symlinkSync(real, target)
+    assert.throws(() => storeUserImage(userData, 'demo-plugin', prepared))
+    assert.equal(fs.readFileSync(real, 'utf8'), 'other')
+  }
 })
 
-test('project-mcp-setup keeps the existing mode of a shared project config', { skip: !POSIX_FILE_MODES && 'POSIX modes only' }, () => {
-  withDirectory(directory => {
-    const target = path.join(directory, '.mcp.json')
-    fs.writeFileSync(target, '{}\n', { mode: 0o640 })
-    fs.chmodSync(target, 0o640)
-    const summary = installProjectMcp(directory, {
-      nodeExecutable: path.join(directory, 'node.exe'),
-      bridgePath: path.join(directory, '.desktop-pet', 'presentation-mcp.mjs'),
-    }, { clients: ['claude'] })
-    assert.equal(summary.results[0]!.status, 'installed')
-    assert.equal(fs.statSync(target).mode & 0o777, 0o640)
-  })
+test('project-mcp-setup keeps the existing mode of a shared project config', { skip: !POSIX_FILE_MODES && 'POSIX modes only' }, (t) => {
+  const directory = fs.realpathSync(tempDirectory(t, 'agent-pets-atomic-sites-'))
+  const target = path.join(directory, '.mcp.json')
+  fs.writeFileSync(target, '{}\n', { mode: 0o640 })
+  fs.chmodSync(target, 0o640)
+  const summary = installProjectMcp(directory, {
+    nodeExecutable: path.join(directory, 'node.exe'),
+    bridgePath: path.join(directory, '.desktop-pet', 'presentation-mcp.mjs'),
+  }, { clients: ['claude'] })
+  assert.equal(summary.results[0]!.status, 'installed')
+  assert.equal(fs.statSync(target).mode & 0o777, 0o640)
 })
 
-test('safe-config-write keeps an existing dotfile mode when none is given', { skip: !POSIX_FILE_MODES && 'POSIX modes only' }, () => {
-  withDirectory(directory => {
-    const target = path.join(directory, 'config.toml')
-    fs.writeFileSync(target, 'a = 1\n')
-    fs.chmodSync(target, 0o640)
-    writeTextAtomic(target, 'a = 2\n')
-    assert.equal(fs.statSync(target).mode & 0o777, 0o640)
-  })
+test('safe-config-write keeps an existing dotfile mode when none is given', { skip: !POSIX_FILE_MODES && 'POSIX modes only' }, (t) => {
+  const directory = fs.realpathSync(tempDirectory(t, 'agent-pets-atomic-sites-'))
+  const target = path.join(directory, 'config.toml')
+  fs.writeFileSync(target, 'a = 1\n')
+  fs.chmodSync(target, 0o640)
+  writeTextAtomic(target, 'a = 2\n')
+  assert.equal(fs.statSync(target).mode & 0o777, 0o640)
 })
 
-test('writeConfigSafely backs up before writing, keeps the backup when the write fails, and skips identical content', () => {
-  withDirectory(directory => {
-    const target = path.join(directory, 'settings.json')
-    fs.writeFileSync(target, '{"a":1}\n')
+test('config writes back up what they replace, keep the backup when the rename fails, and skip identical content', async t => {
+  const directory = tempDirectory(t, 'agent-pets-atomic-')
+  const target = path.join(directory, 'settings.json')
+  fs.writeFileSync(target, '{"a":1}\n')
 
-    const unchanged = writeConfigSafely(target, '{"a":1}\n')
-    assert.deepEqual(unchanged, { status: 'unchanged', path: target, backupPath: null })
-    assert.deepEqual(listBackups(target), [])
+  const unchanged = await writeConfigSafelyAsync(target, '{"a":1}\n')
+  assert.deepEqual(unchanged, { status: 'unchanged', path: target, backupPath: null })
+  assert.deepEqual(await listBackupsAsync(target), [])
 
-    const written = writeConfigSafely(target, '{"a":2}\n')
-    assert.equal(written.status, 'written')
-    assert.ok(written.backupPath && path.basename(written.backupPath).startsWith(`settings.json${BACKUP_MARKER}`))
-    assert.equal(fs.readFileSync(written.backupPath, 'utf8'), '{"a":1}\n')
-    if (POSIX_FILE_MODES) assert.equal(fs.statSync(written.backupPath).mode & 0o777, 0o600)
+  const written = await writeConfigSafelyAsync(target, '{"a":2}\n')
+  assert.equal(written.status, 'written')
+  assert.ok(written.backupPath && path.basename(written.backupPath).startsWith(`settings.json${BACKUP_MARKER}`))
+  assert.equal(fs.readFileSync(written.backupPath, 'utf8'), '{"a":1}\n')
+  if (POSIX_FILE_MODES) assert.equal(fs.statSync(written.backupPath).mode & 0o777, 0o600)
 
-    withRenameFailures(['EXDEV'], () => assert.throws(() => writeConfigSafely(target, '{"a":3}\n'), { code: 'EXDEV' }))
-    assert.equal(fs.readFileSync(target, 'utf8'), '{"a":2}\n')
-    const backups = listBackups(target)
-    assert.equal(backups.length, 2, 'the backup taken before the failed write is kept for recovery')
-    assert.equal(fs.readFileSync(backups.at(-1)!, 'utf8'), '{"a":2}\n')
-    assert.equal(listing(directory).some(name => name.endsWith('.tmp')), false)
-  })
+  const rename = t.mock.method(fs.promises, 'rename', async () => { throw fsError('EXDEV') })
+  syncBuiltinESMExports()
+  await assert.rejects(writeConfigSafelyAsync(target, '{"a":3}\n'), { code: 'EXDEV' })
+  rename.mock.restore()
+  syncBuiltinESMExports()
+  assert.equal(fs.readFileSync(target, 'utf8'), '{"a":2}\n')
+  const backups = await listBackupsAsync(target)
+  assert.equal(backups.length, 2, 'the backup taken before the failed write is kept for recovery')
+  assert.equal(fs.readFileSync(backups.at(-1)!, 'utf8'), '{"a":2}\n')
+  assert.equal(listing(directory).some(name => name.endsWith('.tmp')), false)
 })

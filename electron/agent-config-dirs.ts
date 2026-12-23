@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { setupEnvironment } from './setup-environment.ts'
-import type { AgentConfigDirIgnoredReason, AgentConfigDirVariable } from '../src/types/agent-adapter.ts'
+import { setupEnvironment, type AgentConfigEnv } from './setup-environment.ts'
+import type { AgentConfigDirIgnoredReason, AgentConfigDirVariable } from '#shared/types/agent-adapter.ts'
 
 export type { AgentConfigDirIgnoredReason, AgentConfigDirVariable }
 
@@ -29,8 +29,6 @@ export const AGENT_CONFIG_DIR_SPECS = Object.freeze({
 export const AGENT_CONFIG_DIR_VARIABLES: readonly AgentConfigDirVariable[] = Object.freeze(
   Object.values(AGENT_CONFIG_DIR_SPECS).map(spec => spec.variable),
 )
-
-export type AgentConfigEnv = Readonly<Partial<Record<AgentConfigDirVariable, string>>>
 
 export interface AgentConfigDirDeps {
   env: AgentConfigEnv

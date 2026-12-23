@@ -1,29 +1,32 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { locale, t, tPlural } from '@/i18n'
-import Button from '@/components/ui/Button.vue'
-import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
-import Card from '@/components/ui/Card.vue'
-import Chip from '@/components/ui/Chip.vue'
-import Icon from '@/components/ui/Icon.vue'
-import ActionMenu from '@/components/ui/ActionMenu.vue'
-import NumberField from '@/components/ui/NumberField.vue'
-import SegmentedTabs from '@/components/ui/SegmentedTabs.vue'
-import Select from '@/components/ui/Select.vue'
-import ToggleRow from '@/components/ui/ToggleRow.vue'
-import PluginDiagnostics from '@/components/plugin-panel/PluginDiagnostics.vue'
-import PluginHostTable from '@/components/plugin-panel/PluginHostTable.vue'
-import PluginSettingsForm from '@/components/plugin-panel/PluginSettingsForm.vue'
-import { usePluginController } from '@/composables/plugin/context'
-import PluginPanelThemes from '@/components/plugin-panel/PluginPanelThemes.vue'
-import type { PluginDetailSection } from '@/composables/usePluginPanelController'
+import { locale, t, tPlural } from '#src/i18n.ts'
+import Button from '#src/components/ui/Button.vue'
+import ConfirmDialog from '#src/components/ui/ConfirmDialog.vue'
+import Card from '#src/components/ui/Card.vue'
+import Chip from '#src/components/ui/Chip.vue'
+import Icon from '#src/components/ui/Icon.vue'
+import ActionMenu from '#src/components/ui/ActionMenu.vue'
+import NumberField from '#src/components/ui/NumberField.vue'
+import SegmentedTabs from '#src/components/ui/SegmentedTabs.vue'
+import Select from '#src/components/ui/Select.vue'
+import ToggleRow from '#src/components/ui/ToggleRow.vue'
+import PluginDiagnostics from '#src/components/plugin-panel/PluginDiagnostics.vue'
+import PluginHostTable from '#src/components/plugin-panel/PluginHostTable.vue'
+import PluginSettingsForm from '#src/components/plugin-panel/PluginSettingsForm.vue'
+import { usePluginController } from '#src/composables/plugin/context.ts'
+import PluginPanelThemes from '#src/components/plugin-panel/PluginPanelThemes.vue'
+import type { PluginDetailSection } from '#src/composables/usePluginPanelController.ts'
 
-const {
-  liveBadges, eventSourceStatuses, diagnostics, pluginBusy, enabledGlobally, detailPlugin: plugin, detailSection, petOptions, invokingCommandId,
-  pluginName, pluginIconUrl, hidePluginIcon, displayFingerprint, pluginStatusLabel, pluginStatusTone,
-  pendingLeave, confirmDiscardSettings, closePluginDetail, openPluginPanelView, updatePluginPreference, requestRemove, requestReport,
-  commandTitle, invokePluginCommand,
-} = usePluginController()
+const controller = usePluginController()
+const { pluginBusy, displayFingerprint } = controller.shell
+const { enabledGlobally, pluginName, pluginIconUrl, hidePluginIcon, pluginStatusLabel, pluginStatusTone } = controller.list
+const { liveBadges, eventSourceStatuses, detailPlugin: plugin, detailSection, petOptions, invokingCommandId, closePluginDetail, requestReport, commandTitle, invokePluginCommand } = controller.detail
+const { requestRemove } = controller.install
+const { pendingLeave, confirmDiscardSettings } = controller.settings
+const { openPluginPanelView } = controller.panelView
+const { diagnostics } = controller.diagnostics
+const { updatePluginPreference } = controller.preferences
 
 const root = ref<HTMLElement | null>(null)
 const trayCount = computed(() => plugin.value?.manifest?.contributes.tray?.commands.length ?? 0)

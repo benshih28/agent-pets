@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { t } from '@/i18n'
-import type { PermissionRequestView } from '@/types/permission'
-import { PERMISSION_CLOCK_INTERVAL_MS } from '@/components/permission/usePermissionClock'
-import { formatClockDuration } from '@/utils/intl-format'
+import { t } from '#src/i18n.ts'
+import type { PermissionRequestView } from '#shared/types/permission.ts'
+import { NOW_INTERVAL_MS } from '#src/composables/useNow.ts'
+import { formatClockDuration } from '#src/utils/intl-format.ts'
 import {
   permissionIsUrgent,
   permissionRemainingFraction,
   permissionRemainingMs,
-} from '@/utils/permission-view'
+} from '#src/utils/permission-view.ts'
 
 const props = defineProps<{
   request: Pick<PermissionRequestView, 'expiresAt' | 'receivedAt'>
@@ -19,7 +19,7 @@ const remaining = computed(() => formatClockDuration(permissionRemainingMs(props
 const urgent = computed(() => permissionIsUrgent(props.request, props.now))
 const percent = computed(() => Math.round(permissionRemainingFraction(props.request, props.now) * 100))
 // 補間剛好一個時鐘間隔，倒數條才會連續滑動而不是一格一格跳。
-const fillTransition = `${PERMISSION_CLOCK_INTERVAL_MS}ms`
+const fillTransition = `${NOW_INTERVAL_MS}ms`
 </script>
 
 <template>

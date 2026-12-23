@@ -1,17 +1,17 @@
 <script setup lang="ts">
-import { computed, ref, onMounted, onUnmounted, useId } from 'vue'
-import { useDialogA11y } from '@/composables/useDialogA11y'
-import type { AgentAdapterId, InstallOutcome } from '@/types/agent-adapter'
-import type { AgentSource } from '@/types/agent'
-import { locale, t, translateBackendError, type TranslationKey } from '@/i18n'
-import Button from '@/components/ui/Button.vue'
-import Card from '@/components/ui/Card.vue'
-import Icon from '@/components/ui/Icon.vue'
-import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
-import SetupWizardToolCard from '@/components/setup-wizard/SetupWizardToolCard.vue'
-import type { ToolStatus } from '@/components/setup-wizard/setup-wizard-text'
-import { useRealEventWait } from '@/composables/useRealEventWait'
-import { formatNumber } from '@/utils/intl-format'
+import { computed, ref, useId } from 'vue'
+import { backend } from '#src/backend.ts'
+import { useDialogA11y } from '#src/composables/useDialogA11y.ts'
+import { locale, t } from '#src/i18n.ts'
+import type { TranslationKey } from '#shared/i18n.ts'
+import Button from '#src/components/ui/Button.vue'
+import Card from '#src/components/ui/Card.vue'
+import Icon from '#src/components/ui/Icon.vue'
+import ConfirmDialog from '#src/components/ui/ConfirmDialog.vue'
+import SetupWizardToolCard from '#src/components/setup-wizard/SetupWizardToolCard.vue'
+import type { ToolStatus } from '#src/components/setup-wizard/setup-wizard-text.ts'
+import { useSetupTools } from '#src/composables/useSetupTools.ts'
+import { formatNumber } from '#src/utils/intl-format.ts'
 
 const props = defineProps<{
   firstRun?: boolean
@@ -33,148 +33,21 @@ const INTRO_CARDS = [
 // An early exit is remembered as a skip; replays never downgrade a completed state.
 function finish() {
   const action = anyReady.value ? 'completed' : 'skipped'
-  if (props.firstRun || anyReady.value) void window.electronAPI?.updateOnboardingState(action)
+  if (props.firstRun || anyReady.value) void backend()?.updateOnboardingState(action)
   emit('close')
 }
 
-const tools = ref<ToolStatus[]>([])
-
-const loading = ref(true)
-const error = ref('')
-const installing = ref<AgentAdapterId | 'all' | null>(null)
-const testing = ref<AgentSource | null>(null)
-const diagnosing = ref<AgentAdapterId | null>(null)
-
-const { waitingFor, waitRemainingMs, start: waitForRealEvent, cancel: cancelRealEventWait } = useRealEventWait()
-const installError = ref('')
-const removing = ref<AgentAdapterId | 'all' | null>(null)
-const pendingRemoval = ref<AgentAdapterId | 'all' | null>(null)
-const removalNotice = ref('')
-
-const elapsedMs = ref(0)
-let elapsedTimer: ReturnType<typeof setInterval> | null = null
-
-function startElapsedTimer() {
-  const start = Date.now()
-  elapsedMs.value = 0
-  elapsedTimer = setInterval(() => { elapsedMs.value = Date.now() - start }, 100)
-}
-
-function stopElapsedTimer() {
-  if (elapsedTimer) {
-    clearInterval(elapsedTimer)
-    elapsedTimer = null
-  }
-}
-
-async function detectTools() {
-  const firstLoad = tools.value.length === 0
-  if (firstLoad) loading.value = true
-  error.value = ''
-  if (firstLoad) startElapsedTimer()
-  try {
-    const status = await Promise.race([
-      window.electronAPI?.checkIntegration() ?? Promise.resolve(null),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000)),
-    ])
-    if (status) {
-      const previous = new Map(tools.value.map(tool => [tool.id, tool]))
-      tools.value = status.adapters.map((adapter) => {
-        const old = previous.get(adapter.id)
-        return {
-          ...adapter,
-          verifiedAt: old?.verifiedAt,
-          testError: old?.testError,
-          diagnosis: old?.diagnosis,
-          outcome: old?.outcome,
-        }
-      })
-    } else if (firstLoad) {
-      error.value = t('couldNotDetectTools')
-    }
-  } catch {
-    if (firstLoad) error.value = t('failedToDetectTools')
-  }
-  loading.value = false
-  stopElapsedTimer()
-}
-
-const installSummary = ref('')
-
-async function install(target?: AgentAdapterId) {
-  installing.value = target ?? 'all'
-  installError.value = ''
-  installSummary.value = ''
-  let succeeded = 0
-  let failed = 0
-  try {
-    const targets = target
-      ? [target]
-      : tools.value.filter(tool => tool.installable).map(tool => tool.id)
-    for (const adapterId of targets) {
-      const tool = tools.value.find(item => item.id === adapterId)
-      if (tool) {
-        tool.verifiedAt = undefined
-        tool.testError = undefined
-        tool.outcome = undefined
-      }
-      try {
-        const result = await window.electronAPI?.installAdapter(adapterId)
-        const outcome: InstallOutcome = result?.outcome ?? {
-          adapterId,
-          action: result?.ok ? 'installed' : 'failed',
-          changedFiles: [],
-          backupPaths: [],
-          ...(result?.ok ? {} : { errorCode: 'unknown' as const }),
-        }
-        if (tool) tool.outcome = outcome
-        if (outcome.action === 'failed') failed += 1
-        else succeeded += 1
-      } catch {
-        failed += 1
-        if (tool) tool.outcome = { adapterId, action: 'failed', changedFiles: [], backupPaths: [], errorCode: 'unknown' }
-      }
-    }
-  } catch {
-    installError.value = t('installFailed')
-  }
-  if (!target) installSummary.value = t('onboarding.installSummary', { ok: succeeded, failed })
-  installing.value = null
-  await detectTools()
-}
+const {
+  tools, loading, error, installing, testing, diagnosing, elapsedMs, detectTools,
+  waitingFor, waitRemainingMs, waitForRealEvent, cancelRealEventWait,
+  installError, installSummary, install, removing, pendingRemoval, removalNotice, requestRemoval, confirmRemoval,
+  testIntegration, diagnoseAdapter,
+} = useSetupTools()
 
 function actionLabel(tool: ToolStatus): string {
   if (installing.value === tool.id) return t('installing')
   if (tool.health === 'ready') return t('reinstall')
   return t(tool.health === 'degraded' ? 'onboarding.repair' : 'install')
-}
-
-function requestRemoval(target: AgentAdapterId | 'all') {
-  if (installing.value !== null || removing.value !== null) return
-  pendingRemoval.value = target
-}
-
-async function confirmRemoval() {
-  const target = pendingRemoval.value
-  pendingRemoval.value = null
-  if (!target) return
-  removing.value = target
-  installError.value = ''
-  removalNotice.value = ''
-  try {
-    const result = target === 'all'
-      ? await window.electronAPI?.uninstallIntegrations('all')
-      : await window.electronAPI?.uninstallAdapter(target)
-    if (result && !result.ok) {
-      installError.value = translateBackendError(result.error || t('onboarding.removeFailed'))
-    } else {
-      removalNotice.value = t(target === 'all' ? 'onboarding.cleanupDone' : 'onboarding.removeDone')
-    }
-  } catch {
-    installError.value = t('onboarding.removeFailed')
-  }
-  removing.value = null
-  await detectTools()
 }
 
 function removalTitle(): string {
@@ -188,39 +61,6 @@ function removalMessage(): string {
   return pendingRemoval.value === 'all' ? t('onboarding.cleanupBody') : t('onboarding.removeBody')
 }
 
-async function testIntegration(tool: ToolStatus) {
-  if (!tool.testSource) return
-  testing.value = tool.testSource
-  tool.testError = undefined
-  try {
-    const result = await window.electronAPI?.testIntegration(tool.testSource)
-    if (result?.ok && result.verifiedAt) {
-      tool.verifiedAt = result.verifiedAt
-    } else {
-      tool.testError = translateBackendError(result?.error || t('liveEventTestFailed'))
-    }
-  } catch {
-    tool.testError = t('liveEventTestFailed')
-  }
-  testing.value = null
-}
-
-async function diagnoseAdapter(tool: ToolStatus) {
-  diagnosing.value = tool.id
-  tool.testError = undefined
-  try {
-    const result = await window.electronAPI?.diagnoseAdapter(tool.id)
-    if (result?.ok && result.report) {
-      tool.diagnosis = result.report
-    } else {
-      tool.testError = translateBackendError(result?.error || t('diagnosisFailed'))
-    }
-  } catch {
-    tool.testError = t('diagnosisFailed')
-  }
-  diagnosing.value = null
-}
-
 const overlayRef = ref<HTMLElement | null>(null)
 const wizardRef = ref<HTMLElement | null>(null)
 const titleId = `setup-wizard-${useId()}-title`
@@ -229,14 +69,6 @@ useDialogA11y({
   container: wizardRef,
   scope: overlayRef,
   onClose: finish,
-})
-
-onMounted(() => {
-  detectTools()
-})
-
-onUnmounted(() => {
-  stopElapsedTimer()
 })
 </script>
 
@@ -344,4 +176,4 @@ onUnmounted(() => {
   </div>
 </template>
 
-<style scoped src="@/components/SetupWizard.css"></style>
+<style scoped src="#src/components/SetupWizard.css"></style>

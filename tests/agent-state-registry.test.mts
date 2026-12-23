@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { AGENT_STATE_POLICY, AGENT_STATES, isAgentState, STATE_PRIORITY, type AgentState } from '../src/types/agent.ts'
+import { AGENT_STATE_POLICY, AGENT_STATES, isAgentState, STATE_PRIORITY, type AgentState } from '#shared/types/agent.ts'
 import { AGENT_STATE_PRESENTATION, statePresentation } from '../src/utils/agent-state-presentation.ts'
 import { shouldPlayCue, type SoundGate } from '../src/utils/sound-policy.ts'
 import { classifyNotification } from '../electron/notification-policy.ts'
-import { nextFinalState } from '../electron/history-sessions.ts'
+import { nextFinalState } from '../electron/history/reduce.ts'
 import { makeAgentStatusEvent } from './support/agent-status-event.mts'
 
 // 任何一格變了都算外部契約改變。

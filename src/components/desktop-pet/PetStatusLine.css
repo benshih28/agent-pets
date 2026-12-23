@@ -68,8 +68,7 @@
   text-shadow: none;
 }
 
-:root[data-pet-status-theme] .desktop-pet .status-line .line-sep,
-:root[data-pet-status-theme] .desktop-pet .status-line .line-project {
+:root[data-pet-status-theme] .desktop-pet .status-line .line-sep {
   color: var(--pet-status-text-muted);
   opacity: 1;
 }

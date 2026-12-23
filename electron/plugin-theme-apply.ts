@@ -1,4 +1,4 @@
-import { isPluginThemeSnapshot, PLUGIN_THEME_TOKENS, type PluginThemeSnapshot } from '../src/types/plugin-theme.ts'
+import { isPluginThemeSnapshot, PLUGIN_THEME_TOKENS, type PluginThemeSnapshot } from '#shared/types/plugin-theme.ts'
 
 // 只用 CSSOM 的 setProperty 寫入，不組 CSS 文字：插件頁面不允許 inline style，也無法注入其他宣告。
 // preload 執行時 `<html>` 還不存在，所以先寫 adopted stylesheet 的 `:root` 規則，元素建立後再寫 inline style。

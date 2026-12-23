@@ -1,65 +1,37 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { locale, t, type TranslationKey } from '@/i18n'
-import { te, type ThemeEditorKey } from '@/utils/theme-editor-i18n'
-import Button from '@/components/ui/Button.vue'
-import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
-import Dialog from '@/components/ui/Dialog.vue'
-import Input from '@/components/ui/Input.vue'
-import SegmentedControl from '@/components/ui/SegmentedControl.vue'
-import Select from '@/components/ui/Select.vue'
-import ToggleRow from '@/components/ui/ToggleRow.vue'
-import PanelThemeColorField, { type ColorFieldIssue } from '@/components/panel-theme/PanelThemeColorField.vue'
-import PanelThemeEditorPreview from '@/components/panel-theme/PanelThemeEditorPreview.vue'
-import PanelThemeEditorBackground from '@/components/panel-theme/PanelThemeEditorBackground.vue'
-import PanelThemeEditorShape from '@/components/panel-theme/PanelThemeEditorShape.vue'
-import { resolvedTheme } from '@/composables/useTheme'
-import { panelThemeMedia, panelThemeState, refreshPanelThemeState } from '@/composables/usePanelTheme'
-import { usePanelThemeActions } from '@/composables/usePanelThemeActions'
-import { refreshUserPanelThemes, userPanelThemes, useUserThemeActions, type PanelThemeEditorRequest } from '@/composables/useMyPanelThemes'
-import {
-  applyFix,
-  canSave,
-  colorToHex,
-  commitChange,
-  createDraft,
-  definitionFromCatalog,
-  definitionKey,
-  fixFor,
-  hasUnsavedChanges,
-  isDirty,
-  issuesByPath,
-  markSaved,
-  parseColorInput,
-  previewEntry,
-  resetDraft,
-  undoChange,
-  type EditorDraft,
-} from '@/utils/panel-theme-editor'
-import { describeIssue } from '@/utils/panel-theme-issue-text'
-import { extractDominantColors, paletteFromSeed, sampleSize, seedFromClusters } from '@/utils/panel-theme-palette'
-import { builtinPanelThemeProperties, parsePanelThemeColor } from '@/utils/panel-theme-host'
-import { PANEL_THEME_MODES, type PanelThemeMode } from '@/types/panel-theme'
-import { isPanelThemeAssetUrl } from '@/utils/panel-theme-css'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { locale, t } from '#src/i18n.ts'
+import type { TranslationKey } from '#shared/i18n.ts'
+import { te, type ThemeEditorKey } from '#src/utils/theme-editor-i18n.ts'
+import Button from '#src/components/ui/Button.vue'
+import ConfirmDialog from '#src/components/ui/ConfirmDialog.vue'
+import Dialog from '#src/components/ui/Dialog.vue'
+import Input from '#src/components/ui/Input.vue'
+import SegmentedControl from '#src/components/ui/SegmentedControl.vue'
+import Select from '#src/components/ui/Select.vue'
+import ToggleRow from '#src/components/ui/ToggleRow.vue'
+import PanelThemeColorField, { type ColorFieldIssue } from '#src/components/panel-theme/PanelThemeColorField.vue'
+import PanelThemeEditorPreview from '#src/components/panel-theme/PanelThemeEditorPreview.vue'
+import PanelThemeEditorBackground from '#src/components/panel-theme/PanelThemeEditorBackground.vue'
+import PanelThemeEditorShape from '#src/components/panel-theme/PanelThemeEditorShape.vue'
+import { userPanelThemes, type PanelThemeEditorRequest } from '#src/composables/useMyPanelThemes.ts'
+import { panelThemeMedia, panelThemeState } from '#src/composables/usePanelTheme.ts'
+import { usePanelThemeEditor } from '#src/composables/usePanelThemeEditor.ts'
+import { fixFor, isDirty, previewEntry } from '#src/utils/panel-theme-editor.ts'
+import { describeIssue } from '#src/utils/panel-theme-issue-text.ts'
+import { PANEL_THEME_MODES, type PanelThemeMode } from '#shared/types/panel-theme.ts'
 import {
   USER_PANEL_THEME_COLOR_GROUPS,
   USER_PANEL_THEME_COLOR_KEYS,
   USER_PANEL_THEME_NAME_MAX,
   USER_PANEL_THEME_OWNER,
   USER_PANEL_THEME_PET_STATUS_KEYS,
-  type PanelThemeValidateIpcResult,
-  type PanelThemeValidation,
-  type UserPanelThemeDefinition,
-  type UserPanelThemePetStatusKey,
-} from '@/types/panel-theme-user'
-import type { PluginPanelThemeColorKey } from '@/types/plugin'
+} from '#shared/types/panel-theme-user.ts'
+import { PANEL_THEME_MODE_SHORT_KEYS, PANEL_THEME_MODE_NAME_KEYS } from '#src/utils/panel-theme-labels.ts'
 
 const props = defineProps<{ request: PanelThemeEditorRequest }>()
 const emit = defineEmits<{ close: [] }>()
 
-const VALIDATE_DEBOUNCE_MS = 150
-const MODE_NAME: Record<PanelThemeMode, TranslationKey> = { light: 'design.panelTheme.modeLight', dark: 'design.panelTheme.modeDark' }
-const MODE_SHORT: Record<PanelThemeMode, TranslationKey> = { light: 'design.panelTheme.modeShortLight', dark: 'design.panelTheme.modeShortDark' }
 const GROUP_LABEL: Record<string, ThemeEditorKey> = {
   text: 'themeEditor.group.text',
   surfaces: 'themeEditor.group.surfaces',
@@ -68,85 +40,14 @@ const GROUP_LABEL: Record<string, ThemeEditorKey> = {
   status: 'themeEditor.group.status',
   effects: 'themeEditor.group.effects',
 }
-const NEUTRAL_SEED = { r: 128, g: 128, b: 128, a: 1 }
 
-const themeActions = usePanelThemeActions()
-const userActions = useUserThemeActions()
-const busy = computed(() => themeActions.busy.value || userActions.busy.value || generating.value)
-
-function initialDraft(): EditorDraft {
-  const record = props.request.id ? userPanelThemes.value.find(theme => theme.id === props.request.id) : undefined
-  if (record) return createDraft(record.id, record.name, record.definition)
-  const from = props.request.from
-  const entry = from ? panelThemeState.value?.themes.find(theme => theme.ref.pluginId === from.pluginId && theme.ref.themeId === from.themeId) : undefined
-  if (entry) return createDraft(null, entry.displayName[locale.value].slice(0, USER_PANEL_THEME_NAME_MAX), definitionFromCatalog({ builtin: builtinPalettes() }, entry))
-  return createDraft(null, te('themeEditor.defaultName'), definitionFromCatalog({ builtin: builtinPalettes() }, null))
-}
-
-function builtinPalettes() {
-  return panelThemeState.value?.builtin ?? { light: builtinPanelThemeProperties('light'), dark: builtinPanelThemeProperties('dark') }
-}
-
-const draft = shallowRef<EditorDraft>(initialDraft())
-const name = ref(draft.value.name)
-const mode = ref<PanelThemeMode>(resolvedTheme.value)
-const status = ref('')
-const generating = ref(false)
-const confirmingDiscard = ref(false)
-const seed = ref(colorToHex(draft.value.definition.modes.light.colors.accent))
-const startChoice = ref('')
-
-watch(name, value => { draft.value = { ...draft.value, name: value } })
-
-function change(mutate: (definition: UserPanelThemeDefinition) => void): void {
-  const next = structuredClone(draft.value.definition)
-  mutate(next)
-  draft.value = commitChange(draft.value, next)
-}
-
-const currentKey = computed(() => definitionKey(draft.value.definition))
-const nameValid = computed(() => {
-  const length = name.value.trim().length
-  return length > 0 && length <= USER_PANEL_THEME_NAME_MAX
-})
-
-const validation = shallowRef<PanelThemeValidation | null>(null)
-const validatedKey = ref('')
-const validationFailed = ref(false)
-let validateTimer: ReturnType<typeof setTimeout> | undefined
-/** 回應回來時序號不是最新的就丟掉：較舊草稿的回應可能比新的晚到。 */
-let validateSeq = 0
-
-async function runValidation(seq: number): Promise<void> {
-  const key = currentKey.value
-  let result: PanelThemeValidateIpcResult | undefined
-  try {
-    result = await window.electronAPI?.validatePanelTheme(structuredClone(draft.value.definition))
-  } catch {
-    result = undefined
-  }
-  if (seq !== validateSeq || key !== currentKey.value) return
-  if (!result?.ok) {
-    validationFailed.value = true
-    return
-  }
-  validation.value = result.value
-  validatedKey.value = key
-}
-
-function scheduleValidation(): void {
-  clearTimeout(validateTimer)
-  validateSeq += 1
-  validationFailed.value = false
-  const seq = validateSeq
-  validateTimer = setTimeout(() => { void runValidation(seq) }, VALIDATE_DEBOUNCE_MS)
-}
-
-watch(currentKey, scheduleValidation, { immediate: true })
-
-const validationCurrent = computed(() => validatedKey.value === currentKey.value)
-const saveEnabled = computed(() => canSave({ validationCurrent: validationCurrent.value, validation: validation.value, busy: busy.value, nameValid: nameValid.value }))
-const modeIssues = computed(() => issuesByPath(validationCurrent.value ? validation.value : null, mode.value))
+const {
+  busy, draft, name, mode, confirmingDiscard, seed, startChoice,
+  change, nameValid, validation, validationCurrent, validationFailed, scheduleValidation, saveEnabled, modeIssues,
+  applySuggested, modeDefinition, setColor, setPetColor, togglePetStatus, generateFromSeed,
+  savedEntry, currentImageUrl, generateFromImage, save, apply, applyEnabled, chooseImage, exportTheme,
+  undo, reset, requestClose, discard, errorText, liveStatus,
+} = usePanelThemeEditor(props.request, () => emit('close'))
 
 const summary = computed(() => {
   if (validationFailed.value) return te('themeEditor.checkFailed')
@@ -156,7 +57,7 @@ const summary = computed(() => {
   return PANEL_THEME_MODES
     .map(candidate => ({ candidate, count: validation.value!.issues.filter(issue => issue.mode === candidate).length }))
     .filter(row => row.count > 0)
-    .map(row => te('themeEditor.issueSummary', { count: row.count, mode: t(MODE_NAME[row.candidate]) }))
+    .map(row => te('themeEditor.issueSummary', { count: row.count, mode: t(PANEL_THEME_MODE_NAME_KEYS[row.candidate]) }))
     .join(' · ')
 })
 
@@ -181,46 +82,6 @@ function fieldIssues(path: string, label: string): ColorFieldIssue[] {
   })
 }
 
-function applySuggested(path: string, value: string | number): void {
-  draft.value = commitChange(draft.value, applyFix(draft.value.definition, mode.value, path, value))
-}
-
-const modeDefinition = computed(() => draft.value.definition.modes[mode.value])
-
-function setColor(key: PluginPanelThemeColorKey, value: string): void {
-  change(definition => { definition.modes[mode.value].colors[key] = value })
-}
-
-function setPetColor(key: UserPanelThemePetStatusKey, value: string): void {
-  change(definition => {
-    const status = definition.modes[mode.value].petStatus
-    if (status) status[key] = value
-  })
-}
-
-function togglePetStatus(enabled: boolean): void {
-  change(definition => {
-    const target = definition.modes[mode.value]
-    if (!enabled) {
-      target.petStatus = null
-      return
-    }
-    const colors = target.colors
-    const surface = parsePanelThemeColor(colors.surface)
-    const text = parsePanelThemeColor(colors.text)
-    const translucent = (value: typeof surface, alpha: number) => (value.ok ? `rgb(${value.color.r} ${value.color.g} ${value.color.b} / ${alpha})` : colors.surface)
-    target.petStatus = {
-      background: translucent(surface, 0.92),
-      text: colors.text,
-      textMuted: colors.textSecondary,
-      border: translucent(text, 0.18),
-      quotaFill: colors.sageDeep,
-      quotaTrack: translucent(text, 0.18),
-      quotaWarn: colors.warnText,
-    }
-  })
-}
-
 const startOptions = computed(() => {
   const options = [
     { value: 'blank', label: te('themeEditor.startBlank') },
@@ -237,151 +98,17 @@ const startOptions = computed(() => {
   return options
 })
 
-const START_HANDLERS: Record<string, (rest: string) => UserPanelThemeDefinition | null> = {
-  blank: () => paletteFromSeed(NEUTRAL_SEED, draft.value.definition).definition,
-  builtin: () => definitionFromCatalog({ builtin: builtinPalettes() }, null),
-  plugin: rest => {
-    const entry = panelThemeState.value?.themes.find(theme => `${theme.ref.pluginId}/${theme.ref.themeId}` === rest)
-    return entry && panelThemeState.value ? definitionFromCatalog(panelThemeState.value, entry) : null
-  },
-  mine: rest => structuredClone(userPanelThemes.value.find(record => record.id === rest)?.definition ?? null),
-}
-
-function startFrom(choice: string): void {
-  const separator = choice.indexOf(':')
-  const kind = separator < 0 ? choice : choice.slice(0, separator)
-  const next = START_HANDLERS[kind]?.(separator < 0 ? '' : choice.slice(separator + 1))
-  if (next) draft.value = commitChange(draft.value, next)
-  startChoice.value = ''
-}
-
-watch(startChoice, choice => { if (choice) startFrom(choice) })
-
-function generateFromSeed(): void {
-  const color = parseColorInput(seed.value)
-  const parsed = color ? parsePanelThemeColor(color) : null
-  if (!parsed?.ok) return
-  draft.value = commitChange(draft.value, paletteFromSeed(parsed.color, draft.value.definition).definition)
-  status.value = te('themeEditor.generated')
-}
-
-const savedEntry = computed(() => (draft.value.id
-  ? panelThemeState.value?.themes.find(theme => theme.ref.pluginId === USER_PANEL_THEME_OWNER && theme.ref.themeId === draft.value.id) ?? null
-  : null))
-const currentImageUrl = computed(() => savedEntry.value?.modes[mode.value]?.userImage?.current?.url ?? null)
-
-/** 主機只對面板來源回 CORS，所以以 crossOrigin 載入。 */
-async function readImagePixels(url: string): Promise<{ data: Uint8ClampedArray; width: number; height: number } | null> {
-  if (!isPanelThemeAssetUrl(url)) return null
-  const image = new Image()
-  image.crossOrigin = 'anonymous'
-  image.decoding = 'async'
-  image.src = url
-  await image.decode()
-  const size = sampleSize(image.naturalWidth, image.naturalHeight)
-  const canvas = document.createElement('canvas')
-  canvas.width = size.width
-  canvas.height = size.height
-  const context = canvas.getContext('2d', { willReadFrequently: true })
-  if (!context) return null
-  context.drawImage(image, 0, 0, size.width, size.height)
-  return { data: context.getImageData(0, 0, size.width, size.height).data, width: size.width, height: size.height }
-}
-
-async function generateFromImage(): Promise<void> {
-  const url = currentImageUrl.value
-  if (!url || generating.value) return
-  generating.value = true
-  try {
-    const pixels = await readImagePixels(url)
-    const picked = pixels ? seedFromClusters(extractDominantColors(pixels.data, pixels.width, pixels.height)) : null
-    if (!picked) {
-      status.value = te('themeEditor.generateFailed')
-      return
-    }
-    draft.value = commitChange(draft.value, paletteFromSeed(picked.seed, draft.value.definition, { neutralHue: picked.neutralHue }).definition)
-    status.value = te('themeEditor.generated')
-  } catch {
-    status.value = te('themeEditor.generateFailed')
-  } finally {
-    generating.value = false
-  }
-}
-
-async function save(): Promise<string | null> {
-  if (!saveEnabled.value) {
-    status.value = te('themeEditor.fixFirst')
-    return null
-  }
-  // IPC 往返期間輸入框沒停用：完成後只移動基準，使用者之後的修改仍算未儲存（markSaved）。
-  const typedName = name.value
-  const saved = { name: typedName.trim(), definition: structuredClone(draft.value.definition) }
-  const id = draft.value.id
-  // 名稱與內容在同一個 IPC 寫入，避免只改了名稱、內容卻存失敗。
-  const result = id === null
-    ? await userActions.run(() => window.electronAPI?.createUserPanelTheme(saved.name, saved.definition), t('design.themeEditor.saved'))
-    : await userActions.run(() => window.electronAPI?.updateUserPanelTheme(id, saved.definition, saved.name !== draft.value.baseline.name ? saved.name : undefined), t('design.themeEditor.saved'))
-  if (!result?.ok) return null
-  const savedId = result.value.id ?? id
-  if (!savedId) return null
-  draft.value = markSaved(draft.value, savedId, saved)
-  if (name.value === typedName) name.value = saved.name
-  status.value = t('design.themeEditor.saved')
-  return savedId
-}
-
-async function ensureSaved(): Promise<string | null> {
-  if (draft.value.id && !isDirty(draft.value)) return draft.value.id
-  return save()
-}
-
-async function apply(modes: readonly PanelThemeMode[]): Promise<void> {
-  const id = await ensureSaved()
-  if (id) await themeActions.applyTheme({ pluginId: USER_PANEL_THEME_OWNER, themeId: id }, modes)
-}
-
-const applyEnabled = computed(() => !busy.value && (saveEnabled.value || (draft.value.id !== null && !isDirty(draft.value))))
 const APPLY_BUTTONS: ReadonlyArray<{ id: string; label: TranslationKey; modes: readonly PanelThemeMode[] }> = [
   { id: 'light', label: 'design.panelTheme.useLight', modes: ['light'] },
   { id: 'dark', label: 'design.panelTheme.useDark', modes: ['dark'] },
   { id: 'both', label: 'design.panelTheme.useForBoth', modes: PANEL_THEME_MODES },
 ]
 
-async function chooseImage(): Promise<void> {
-  status.value = te('themeEditor.imageSaveFirst')
-  const id = await ensureSaved()
-  if (id && await themeActions.importImage({ pluginId: USER_PANEL_THEME_OWNER, themeId: id }, mode.value)) status.value = ''
-}
-
-function exportTheme(): void {
-  const id = draft.value.id
-  if (id && !isDirty(draft.value)) void userActions.run(() => window.electronAPI?.exportUserPanelTheme(id), t('design.themeEditor.exported'))
-}
-
-function undo(): void {
-  draft.value = undoChange(draft.value)
-}
-
-function reset(): void {
-  draft.value = resetDraft(draft.value)
-  name.value = draft.value.baseline.name
-}
-
-function requestClose(): void {
-  if (hasUnsavedChanges(draft.value)) confirmingDiscard.value = true
-  else emit('close')
-}
-
-function discard(): void {
-  confirmingDiscard.value = false
-  emit('close')
-}
-
-const modeOptions = computed(() => PANEL_THEME_MODES.map(value => ({ value, label: t(MODE_SHORT[value]) })))
+const modeOptions = computed(() => PANEL_THEME_MODES.map(value => ({ value, label: t(PANEL_THEME_MODE_SHORT_KEYS[value]) })))
 const previewCatalogEntry = computed(() => previewEntry(draft.value.definition, name.value, savedEntry.value))
 const previews = computed(() => PANEL_THEME_MODES.map(value => ({
   mode: value,
-  label: te('themeEditor.previewLabel', { mode: t(MODE_NAME[value]) }),
+  label: te('themeEditor.previewLabel', { mode: t(PANEL_THEME_MODE_NAME_KEYS[value]) }),
 })))
 const previewOpen = ref(true)
 const previewsRef = ref<HTMLElement | null>(null)
@@ -394,26 +121,15 @@ function measureSticky(): void {
   stickyHeight.value = element && previewOpen.value && getComputedStyle(element).position === 'sticky' ? Math.ceil(element.getBoundingClientRect().height) : 0
 }
 
-const errorText = computed(() => userActions.error.value || themeActions.error.value)
-const liveStatus = computed(() => status.value || themeActions.status.value || userActions.status.value)
-
 watch(previewOpen, measureSticky, { flush: 'post' })
 
-onMounted(async () => {
+onMounted(() => {
   previewsObserver = new ResizeObserver(measureSticky)
   if (previewsRef.value) previewsObserver.observe(previewsRef.value)
-  await Promise.all([refreshUserPanelThemes(), refreshPanelThemeState()])
-  if (props.request.id && draft.value.id !== props.request.id) {
-    draft.value = initialDraft()
-    name.value = draft.value.name
-  }
 })
 
 onBeforeUnmount(() => {
   previewsObserver?.disconnect()
-  clearTimeout(validateTimer)
-  // 讓卸載後才回來的驗證回應被丟掉。
-  validateSeq += 1
 })
 </script>
 
@@ -545,5 +261,5 @@ onBeforeUnmount(() => {
   </Dialog>
 </template>
 
-<style scoped src="@/components/panel-theme/PanelThemeEditorSections.css"></style>
-<style scoped src="@/components/panel-theme/PanelThemeEditor.css"></style>
+<style scoped src="#src/components/panel-theme/PanelThemeEditorSections.css"></style>
+<style scoped src="#src/components/panel-theme/PanelThemeEditor.css"></style>

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { AGENT_STATE_POLICY, AGENT_STATES, type AgentState } from '../src/types/agent.ts'
+import { AGENT_STATE_POLICY, AGENT_STATES, type AgentState } from '#shared/types/agent.ts'
 import { SUCCESS_DISPLAY_MS } from '../src/utils/pet-motion-plan.ts'
-import { SESSION_REMOVE_MS, SESSION_STALE_MS, sessionLifecycleAction } from '../src/utils/session-lifecycle.ts'
+import { SESSION_REMOVE_MS, SESSION_STALE_MS, sessionLifecycleAction } from '#shared/utils/session-lifecycle.ts'
 
 const MINUTE = 60_000
 const free = { hasPendingPermission: false }

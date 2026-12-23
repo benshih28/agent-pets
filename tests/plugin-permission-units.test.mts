@@ -1,16 +1,15 @@
 import assert from 'node:assert/strict'
 import * as fs from 'node:fs'
-import * as os from 'node:os'
 import * as path from 'node:path'
 import test from 'node:test'
-import { strToU8, zipSync } from 'fflate'
 import { PluginRegistry } from '../electron/plugin-registry.ts'
-import { grantedPermissionUnits as permissionUnits } from '../src/utils/plugin-permission-units.ts'
+import { grantedPermissionUnits as permissionUnits } from '#shared/utils/plugin-permission-units.ts'
 import { groupPermissionUnits, permissionUnitsOfPlan } from '../src/utils/plugin-permissions.ts'
-import { PLUGIN_CONTRIBUTION_REGISTRY } from '../src/types/plugin.ts'
-import type { PluginManifest, PluginPanelThemeContribution, PluginPanelThemeFontFace, PluginSkinContribution } from '../src/types/plugin.ts'
-import { removeTempTree } from './support/temp-dir.mts'
+import { PLUGIN_CONTRIBUTION_REGISTRY } from '#shared/types/plugin.ts'
+import type { PluginManifest, PluginPanelThemeContribution, PluginPanelThemeFontFace, PluginSkinContribution } from '#shared/types/plugin.ts'
+import { tempDirectory } from './support/temp-dir.mts'
 import { invalid } from './support/invalid.mts'
+import { pluginArchive, testManifest } from './support/plugin-fixtures.mts'
 
 // 主行程的結果寫進 registry.json 的 grantedPermissions.units 並決定更新是否需重新同意，所以任何字串、排序或去重的變化都是授權變更。
 
@@ -124,17 +123,9 @@ test('the registry turns any other true permission key into its own unit', () =>
   assert.deepEqual(shown.map(entry => [entry.unit, entry.risk, entry.known]), [['network', 'high', true], ['teleport', 'high', false]])
 })
 
-function withUserData(run: (directory: string) => void): void {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-permission-units-'))
-  try { run(directory) } finally { removeTempTree(directory) }
-}
-
 function archive(version: string, permissions: Record<string, unknown>, contributes: Record<string, unknown>): Uint8Array {
-  const manifest = {
-    id: 'units-plugin', name: { 'zh-TW': '權限', 'en-US': 'Units' }, version, apiVersion: '1', author: 'Test',
-    entry: 'dist/main.js', permissions, contributes,
-  }
-  return zipSync({ 'plugin.json': strToU8(JSON.stringify(manifest)), 'dist/main.js': strToU8('export default {}') })
+  const manifest = testManifest({ id: 'units-plugin', name: { 'zh-TW': '權限', 'en-US': 'Units' }, version, entry: 'dist/main.js' })
+  return pluginArchive({ ...manifest, permissions, contributes }, { 'dist/main.js': 'export default {}' })
 }
 
 function plan(registry: PluginRegistry, data: Uint8Array) {
@@ -143,36 +134,35 @@ function plan(registry: PluginRegistry, data: Uint8Array) {
   return result.value
 }
 
-test('install grants, update diffs and reconsent follow the registry units', () => {
-  withUserData((userData) => {
-    const registry = new PluginRegistry(userData)
-    const first = plan(registry, archive('1.0.0', { storage: true, network: { hosts: ['b.example', 'a.example'] } }, { feed: true }))
-    assert.deepEqual(first.addedPermissions, ['contributes:feed', 'network:a.example', 'network:b.example', 'storage'])
-    assert.equal(first.requiresReconsent, false)
-    assert.equal(registry.install(first.token).ok, true)
-    const stored = JSON.parse(fs.readFileSync(path.join(userData, 'plugins', 'registry.json'), 'utf8')) as {
-      plugins: Record<string, { grantedPermissions: { units: string[] } }>
-    }
-    assert.deepEqual(stored.plugins['units-plugin'].grantedPermissions.units, ['contributes:feed', 'network:a.example', 'network:b.example', 'storage'])
+test('install grants, update diffs and reconsent follow the registry units', (t) => {
+  const userData = tempDirectory(t, 'agent-pets-permission-units-')
+  const registry = new PluginRegistry(userData)
+  const first = plan(registry, archive('1.0.0', { storage: true, network: { hosts: ['b.example', 'a.example'] } }, { feed: true }))
+  assert.deepEqual(first.addedPermissions, ['contributes:feed', 'network:a.example', 'network:b.example', 'storage'])
+  assert.equal(first.requiresReconsent, false)
+  assert.equal(registry.install(first.token).ok, true)
+  const stored = JSON.parse(fs.readFileSync(path.join(userData, 'plugins', 'registry.json'), 'utf8')) as {
+    plugins: Record<string, { grantedPermissions: { units: string[] } }>
+  }
+  assert.deepEqual(stored.plugins['units-plugin'].grantedPermissions.units, ['contributes:feed', 'network:a.example', 'network:b.example', 'storage'])
 
-    const same = plan(registry, archive('1.1.0', { network: { hosts: ['a.example', 'b.example'] }, storage: true }, { feed: true }))
-    assert.deepEqual(same.addedPermissions, [])
-    assert.equal(same.requiresReconsent, false)
+  const same = plan(registry, archive('1.1.0', { network: { hosts: ['a.example', 'b.example'] }, storage: true }, { feed: true }))
+  assert.deepEqual(same.addedPermissions, [])
+  assert.equal(same.requiresReconsent, false)
 
-    const more = plan(registry, archive('1.2.0', {
-      storage: true, agentStatus: true, network: { hosts: ['a.example', 'b.example'], userGranted: true },
-      links: { hosts: ['docs.example'] }, secrets: ['token'], schedule: { minIntervalSec: 60 },
-    }, { feed: true, reaction: true, badge: true }))
-    assert.deepEqual(more.addedPermissions, [
-      'agentStatus', 'contributes:badge', 'contributes:reaction', 'links:docs.example', 'network:userGranted', 'schedule', 'secrets:token',
-    ])
-    assert.equal(more.requiresReconsent, true)
-    assert.deepEqual(registry.install(more.token), { ok: false, error: 'permission_reconsent_required' })
+  const more = plan(registry, archive('1.2.0', {
+    storage: true, agentStatus: true, network: { hosts: ['a.example', 'b.example'], userGranted: true },
+    links: { hosts: ['docs.example'] }, secrets: ['token'], schedule: { minIntervalSec: 60 },
+  }, { feed: true, reaction: true, badge: true }))
+  assert.deepEqual(more.addedPermissions, [
+    'agentStatus', 'contributes:badge', 'contributes:reaction', 'links:docs.example', 'network:userGranted', 'schedule', 'secrets:token',
+  ])
+  assert.equal(more.requiresReconsent, true)
+  assert.deepEqual(registry.install(more.token), { ok: false, error: 'permission_reconsent_required' })
 
-    const fewer = plan(registry, archive('1.3.0', { storage: true }, {}))
-    assert.deepEqual(fewer.addedPermissions, [])
-    assert.equal(fewer.requiresReconsent, false)
-  })
+  const fewer = plan(registry, archive('1.3.0', { storage: true }, {}))
+  assert.deepEqual(fewer.addedPermissions, [])
+  assert.equal(fewer.requiresReconsent, false)
 })
 
 test('the install screen groups every unit with its 1.12.5 risk', () => {

@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { t } from '@/i18n'
-import { useHistoryFormat } from '@/composables/useHistoryFormat'
-import type { HistoryModelStat } from '@/types/history'
-import { agentDisplayName } from '@/utils/agent-label'
-import Card from '@/components/ui/Card.vue'
-import ProgressTrack from '@/components/ui/ProgressTrack.vue'
+import { t } from '#src/i18n.ts'
+import { useHistoryFormat } from '#src/composables/useHistoryFormat.ts'
+import type { HistoryModelStat } from '#shared/types/history.ts'
+import { agentDisplayName } from '#src/utils/agent-label.ts'
+import Card from '#src/components/ui/Card.vue'
+import ProgressTrack from '#src/components/ui/ProgressTrack.vue'
 
 const props = defineProps<{ models: HistoryModelStat[]; totalTokens: number }>()
 const { tokens } = useHistoryFormat()

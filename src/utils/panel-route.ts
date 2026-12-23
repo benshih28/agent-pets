@@ -1,4 +1,4 @@
-import { PANEL_SIZES, type PanelSize, type PanelSizeKey } from './panel-layout.ts'
+import { PANEL_SIZES, type PanelSize, type PanelSizeKey } from '#shared/utils/panel-layout.ts'
 
 export type PanelView = 'sessions' | 'settings'
 export type PanelOverlay = 'wizard' | 'mcp'
@@ -29,10 +29,6 @@ export function reducePanelRoute(state: PanelRouteState, action: PanelRouteActio
 
 export function panelSizeKey(state: PanelRouteState): PanelSizeKey {
   return state.overlay ?? state.view
-}
-
-export function panelSizeFor(state: PanelRouteState): PanelSize {
-  return PANEL_SIZES[panelSizeKey(state)]
 }
 
 export type PanelResizeRequest = { release: true } | (PanelSize & { release?: undefined })

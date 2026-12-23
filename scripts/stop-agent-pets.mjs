@@ -73,9 +73,6 @@ export function isProjectAgentPetsProcess(processInfo, workspaceRoot) {
     if (commandLine.includes('/node_modules/electron/dist/electron.exe')) {
       return 'workspace Electron process (command line)'
     }
-  }
-
-  if (!executablePath && commandLine.includes(root)) {
     if (commandLine.includes('/release/') && commandLine.includes(macAppSuffix)) {
       return 'release macOS Agent Pets.app (command line)'
     }
@@ -151,23 +148,14 @@ function listMacProcesses() {
 }
 
 export function findProjectAgentPetsProcesses(workspaceRoot = process.cwd()) {
-  if (WINDOWS) {
-    return listWindowsProcesses()
-      .map(processInfo => ({
-        ...processInfo,
-        reason: isProjectAgentPetsProcess(processInfo, workspaceRoot),
-      }))
-      .filter(processInfo => processInfo.reason !== null)
-  }
-  if (MAC) {
-    return listMacProcesses()
-      .map(processInfo => ({
-        ...processInfo,
-        reason: isProjectAgentPetsProcess(processInfo, workspaceRoot),
-      }))
-      .filter(processInfo => processInfo.reason !== null)
-  }
-  return []
+  const list = WINDOWS ? listWindowsProcesses : MAC ? listMacProcesses : null
+  if (!list) return []
+  return list()
+    .map(processInfo => ({
+      ...processInfo,
+      reason: isProjectAgentPetsProcess(processInfo, workspaceRoot),
+    }))
+    .filter(processInfo => processInfo.reason !== null)
 }
 
 function stopProcess(processInfo) {

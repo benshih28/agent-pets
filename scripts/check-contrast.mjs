@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// 插件主題由執行期驗證器（electron/plugin-panel-themes.ts）以同樣的規則檢查。
+// 插件主題由執行期驗證器（shared/panel-theme/panel-themes.ts）以同樣的規則檢查。
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { cssDeclarations } from './check-design-tokens.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
-export const tokensPath = join(here, '..', 'src', 'styles', 'tokens.css')
+export const tokensPath = join(here, '..', 'shared', 'styles', 'tokens.css')
 
 export const CONTEXTS = {
   light: [':root', ":root[data-window='panel']", ":root[data-theme='light']"],

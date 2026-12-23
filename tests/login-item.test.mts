@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict'
 import * as fs from 'node:fs'
-import * as os from 'node:os'
 import * as path from 'node:path'
 import test from 'node:test'
 import { createLoginItemAdapter, mapDarwinLoginItemStatus, type LoginItemApp } from '../electron/login-item.ts'
-import { removeTempTree } from './support/temp-dir.mts'
+import { tempDirectory } from './support/temp-dir.mts'
 
 test('maps macOS SMAppService status', () => {
   assert.equal(mapDarwinLoginItemStatus({ openAtLogin: true, status: 'enabled' }, true), 'enabled')
@@ -49,8 +48,7 @@ test('unpackaged apps are unsupported and windows keeps the portable path', (t) 
   assert.equal(unsupported.supported, false)
   assert.equal(unsupported.getStatus(), 'unsupported')
 
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'login-item-'))
-  t.after(() => removeTempTree(directory))
+  const directory = tempDirectory(t, 'login-item-')
   const portable = path.join(directory, 'AgentPets.exe')
   fs.writeFileSync(portable, '')
   let open = false

@@ -1,7 +1,6 @@
-import { createRequire } from 'node:module'
-import { join } from 'node:path'
+import { loadKoffi } from './load-koffi.ts'
 
-// 只接受 src/types/host-app.ts 白名單中的小寫 basename，不接受事件給的路徑或 PID。
+// 只接受 shared/types/host-app.ts 白名單中的小寫 basename，不接受事件給的路徑或 PID。
 
 export type WindowsActivationResult = 'activated' | 'not_found' | 'failed'
 
@@ -110,13 +109,6 @@ const SW_RESTORE = 9
 const DWMWA_CLOAKED = 14
 const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 const IMAGE_PATH_CAPACITY = 1024
-
-type KoffiModule = typeof import('koffi')
-
-function loadKoffi(): KoffiModule {
-  const runtimeRequire = createRequire(typeof __filename === 'string' ? __filename : join(process.cwd(), 'package.json'))
-  return runtimeRequire('koffi') as KoffiModule
-}
 
 export function createNativeWindowsApi(platform: NodeJS.Platform = process.platform): WindowsWindowApi | null {
   if (platform !== 'win32') return null

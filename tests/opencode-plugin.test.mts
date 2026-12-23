@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { openCodePluginContent } from '../electron/setup.ts'
+import { openCodePluginContent } from '../electron/integrations/opencode-plugin.ts'
 
 test('generated OpenCode plugins are valid modules with permission hooks', async () => {
   for (const source of ['opencode-cli', 'opencode-desktop'] as const) {

@@ -1,116 +1,34 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import type { DesktopPreferences } from '../src/types/desktop.ts'
-import type { PetMotionIpcDependencies } from '../electron/ipc/pet-motion.ts'
-import { registerPetMotionIpc } from '../electron/ipc/pet-motion.ts'
-import { fakeBrowserWindow, fakeIpcMainEvent } from './support/fake-electron.mts'
+import { IPC } from '#shared/ipc/contract.ts'
+import { createPetMotionIpc } from '../electron/ipc/pet-motion.ts'
+import { registerIpc } from '../electron/ipc/register.ts'
 import { createFakeIpcMain } from './support/fake-ipc.mts'
+import { fakeIpcSource, ipcEvent, ipcWindows } from './support/ipc-harness.mts'
 
-function fixture() {
+test('pet motion IPC accepts only the pet window and only well-formed payloads', () => {
   const { ipcMain, listeners } = createFakeIpcMain()
-  const petEvent = fakeIpcMainEvent()
-  const foreignEvent = fakeIpcMainEvent()
   const calls: string[] = []
-  let position: [number, number] = [100, 200]
-  const size: [number, number] = [80, 80]
-  let bounds = { x: 100, y: 200, width: 80, height: 80 }
-  let cursor = { x: 10, y: 10 }
-  let dragHandle: ReturnType<typeof setInterval> | null = null
-  let intervalCallback: (() => void) | null = null
-  const handle = setInterval(() => undefined, 60_000)
-  clearInterval(handle)
-  const pet = fakeBrowserWindow({
-    getPosition: () => position,
-    getSize: () => size,
-    getBounds: () => bounds,
-    setPosition: (x: number, y: number) => {
-      position = [x, y]
-      bounds = { ...bounds, x, y }
-      calls.push(`position:${x},${y}`)
-    },
-    setBounds: (next: { x: number; y: number; width: number; height: number }) => {
-      position = [next.x, next.y]
-      bounds = { ...next }
-      calls.push(`position:${next.x},${next.y}`)
-    },
-  })
-  const panel = fakeBrowserWindow({ hide: () => { calls.push('panel:hide') } })
-  const preferences = { shimejiEnabled: true, dndEnabled: false } as DesktopPreferences
-  const deps: PetMotionIpcDependencies = {
-    ipcMain,
-    getPetWindow: () => pet,
-    isTrustedIpcSender: event => event === petEvent,
-    clearEdgeDwell: () => calls.push('edge:clear'),
-    clearShimejiPersist: () => calls.push('persist:clear'),
-    getDragPollHandle: () => dragHandle,
-    setDragPollHandle: value => { dragHandle = value },
-    setInterval: callback => { intervalCallback = callback; return handle },
-    clearInterval: value => calls.push(`interval:clear:${value === handle}`),
-    getCursorScreenPoint: () => cursor,
-    getPetWindowMode: () => 'normal',
-    applyNormalPetBounds: () => calls.push('mode:normal'),
-    setEdgeRestoreBounds: value => { calls.push(`edge-restore:${value === null ? 'null' : 'set'}`) },
-    setAnchorBottomCenter: value => { calls.push(`anchor:${value === null ? 'null' : 'set'}`) },
-    getPanelWindow: () => panel,
-    persistCurrentPetWindowState: () => calls.push('state:persist'),
-    scheduleEdgeDwell: () => calls.push('edge:schedule'),
-    getDesktopPreferences: () => preferences,
-    hasActivePermissionRequests: () => false,
-    currentPowerSaveState: () => false,
-    displayForBounds: () => ({ id: 1, workArea: { x: -5_000, y: -5_000, width: 10_000, height: 10_000 } }),
-    clampWindowBounds: target => target,
-    setNormalPetBounds: value => { bounds = value ?? bounds; calls.push('bounds:save') },
-    scheduleShimejiPositionPersist: () => calls.push('shimeji:persist'),
+  registerIpc(ipcMain, ipcWindows, { petMotion: createPetMotionIpc({
+    startDrag: () => { calls.push('start') },
+    endDrag: moved => { calls.push(`end:${moved}`) },
+    hover: () => { calls.push('hover') },
+    walk: deltaX => { calls.push(`walk:${deltaX}`) },
+  }) })
+  const { startDrag, notifyDragEnd, notifyPetHover, shimejiWalkStep } = IPC.petMotion
+  const pet = ipcEvent('pet')
+  for (const event of [startDrag, notifyDragEnd, notifyPetHover, shimejiWalkStep]) {
+    listeners.get(event.channel)!(fakeIpcSource(), { moved: true, deltaX: 10 })
   }
-  registerPetMotionIpc(deps)
-  return {
-    listeners,
-    petEvent,
-    foreignEvent,
-    calls,
-    deps,
-    pet,
-    setCursor(value: { x: number; y: number }) { cursor = value },
-    getIntervalCallback: () => intervalCallback,
-    getPosition: () => position,
-    getBounds: () => bounds,
+  assert.deepEqual(calls, [])
+
+  listeners.get(startDrag.channel)!(pet)
+  // 陣列上掛欄位不算合法的 payload。
+  listeners.get(notifyDragEnd.channel)!(pet, Object.assign([], { moved: true }))
+  listeners.get(notifyDragEnd.channel)!(pet, { moved: true })
+  listeners.get(notifyPetHover.channel)!(pet)
+  for (const payload of [Object.assign([], { deltaX: 100 }), 'x', null, { deltaX: Number.NaN }, { deltaX: '5' }, { deltaX: 100 }]) {
+    listeners.get(shimejiWalkStep.channel)!(pet, payload)
   }
-}
-
-test('pet drag IPC polls OS cursor coordinates and persists once when drag ends', () => {
-  const state = fixture()
-  const start = state.listeners.get('pet-drag-start')!
-  start(state.foreignEvent)
-  assert.equal(state.calls.length, 0)
-
-  start(state.petEvent)
-  assert.equal(state.getIntervalCallback() !== null, true)
-  assert.deepEqual(state.calls.slice(0, 4), ['edge:clear', 'persist:clear', 'edge-restore:null', 'anchor:null'])
-  assert.ok(state.calls.includes('panel:hide'))
-  state.setCursor({ x: 15, y: 12 })
-  state.getIntervalCallback()?.()
-  assert.deepEqual(state.getPosition(), [105, 202])
-  state.getIntervalCallback()?.()
-  assert.equal(state.calls.filter(call => call === 'position:105,202').length, 1)
-
-  state.listeners.get('pet-drag-end')!(state.petEvent, Object.assign([], { moved: true }))
-  assert.ok(!state.calls.includes('edge:schedule'))
-  state.listeners.get('pet-drag-end')!(state.petEvent, { moved: true })
-  assert.ok(state.calls.includes('state:persist'))
-  assert.ok(state.calls.includes('edge:schedule'))
-})
-
-test('shimeji movement clamps one step and stops for DND', () => {
-  const state = fixture()
-  const walk = state.listeners.get('shimeji-walk-step')!
-  walk(state.petEvent, Object.assign([], { deltaX: 100 }))
-  walk(state.petEvent, 'x')
-  assert.ok(!state.calls.includes('shimeji:persist'))
-  walk(state.petEvent, { deltaX: 100 })
-  assert.deepEqual(state.getPosition(), [124, 200])
-  assert.ok(state.calls.includes('shimeji:persist'))
-
-  state.deps.getDesktopPreferences().dndEnabled = true
-  walk(state.petEvent, { deltaX: 20 })
-  assert.deepEqual(state.getPosition(), [124, 200])
+  assert.deepEqual(calls, ['start', 'end:false', 'end:true', 'hover', 'walk:100'])
 })

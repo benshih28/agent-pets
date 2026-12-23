@@ -1,27 +1,8 @@
-import { createRequire } from 'node:module'
-import { join } from 'node:path'
-import type { TypeObject } from 'koffi'
-
-export interface WindowsRect {
-  left: number
-  top: number
-  right: number
-  bottom: number
-}
-
-export interface WindowsFullscreenWindowSnapshot {
-  processId: number
-  ownProcessId: number
-  visible: boolean
-  minimized: boolean
-  cloaked: boolean
-  frameBounds: WindowsRect
-  monitorBounds: WindowsRect
-  style: number
-}
+import { loadKoffi } from './load-koffi.ts'
+import { isExternalFullscreenWindow, type WindowsFullscreenWindowSnapshot } from './windows-fullscreen-rule.ts'
+import { createWin32Binding, emptyRect, isNullPointer, sameNativePointer, type NativeMonitorInfo, type Win32Binding } from './windows-fullscreen-win32.ts'
 
 export interface WindowsFullscreenState {
-  fullscreen: boolean
   petDisplayFullscreen: boolean
   panelDisplayFullscreen: boolean
 }
@@ -40,17 +21,12 @@ export interface WindowsFullscreenDetector {
 }
 
 const EMPTY_STATE: WindowsFullscreenState = {
-  fullscreen: false,
   petDisplayFullscreen: false,
   panelDisplayFullscreen: false,
 }
 
-const FULLSCREEN_EDGE_TOLERANCE_PX = 1
 const MONITOR_DEFAULTTONEAREST = 2
 const GWL_STYLE = -16
-const WS_CHILD = 0x40000000
-const WS_CAPTION = 0x00c00000
-const WS_THICKFRAME = 0x00040000
 const DWMWA_EXTENDED_FRAME_BOUNDS = 9
 const DWMWA_CLOAKED = 14
 const EVENT_SYSTEM_FOREGROUND = 0x0003
@@ -75,173 +51,6 @@ const NATIVE_EVENTS = [
   EVENT_OBJECT_HIDE,
   EVENT_OBJECT_LOCATIONCHANGE,
 ]
-
-type KoffiModule = typeof import('koffi')
-
-interface Win32Api {
-  getForegroundWindow: () => unknown
-  isWindowVisible: (windowHandle: unknown) => boolean
-  isIconic: (windowHandle: unknown) => boolean
-  getWindowThreadProcessId: (windowHandle: unknown, processId: number[]) => number
-  getWindowLong: (windowHandle: unknown, index: number) => number
-  monitorFromWindow: (windowHandle: unknown, flags: number) => unknown
-  getMonitorInfo: (monitorHandle: unknown, info: NativeMonitorInfo) => boolean
-  dwmGetWindowFrameAttribute: (
-    windowHandle: unknown,
-    attribute: number,
-    output: WindowsRect,
-    outputSize: number,
-  ) => number
-  dwmGetWindowCloakedAttribute: (
-    windowHandle: unknown,
-    attribute: number,
-    output: number[],
-    outputSize: number,
-  ) => number
-  setWinEventHook: (
-    eventMin: number,
-    eventMax: number,
-    moduleHandle: unknown,
-    callback: unknown,
-    processId: number,
-    threadId: number,
-    flags: number,
-  ) => unknown
-  unhookWinEvent: (hook: unknown) => boolean
-}
-
-interface NativeMonitorInfo {
-  cbSize: number
-  rcMonitor: WindowsRect
-  rcWork: WindowsRect
-  dwFlags: number
-}
-
-interface Win32Binding {
-  api: Win32Api
-  koffi: KoffiModule
-  eventCallbackPointerType: TypeObject
-  rectSize: number
-  monitorInfoSize: number
-}
-
-function isNullPointer(value: unknown): boolean {
-  return value === null || value === undefined || value === 0n
-}
-
-function sameNativePointer(left: unknown, right: unknown): boolean {
-  return !isNullPointer(left) && !isNullPointer(right) && left === right
-}
-
-// Electron exposes an HWND as a little-endian byte buffer while Koffi uses BigInt pointers; convert here so the
-// detector never passes the address of Electron's buffer to a Win32 API.
-export function nativeWindowHandleToPointer(handle: Uint8Array | null): bigint | null {
-  if (!handle || handle.byteLength === 0) return null
-  const length = Math.min(handle.byteLength, 8)
-  let pointer = 0n
-  for (let index = 0; index < length; index += 1) {
-    pointer |= BigInt(handle[index] ?? 0) << BigInt(index * 8)
-  }
-  return pointer === 0n ? null : pointer
-}
-
-function emptyRect(): WindowsRect {
-  return { left: 0, top: 0, right: 0, bottom: 0 }
-}
-
-function isFiniteRect(rect: WindowsRect): boolean {
-  return [rect.left, rect.top, rect.right, rect.bottom].every(value => Number.isFinite(value))
-}
-
-function edgesMatch(left: WindowsRect, right: WindowsRect): boolean {
-  return Math.abs(left.left - right.left) <= FULLSCREEN_EDGE_TOLERANCE_PX
-    && Math.abs(left.top - right.top) <= FULLSCREEN_EDGE_TOLERANCE_PX
-    && Math.abs(left.right - right.right) <= FULLSCREEN_EDGE_TOLERANCE_PX
-    && Math.abs(left.bottom - right.bottom) <= FULLSCREEN_EDGE_TOLERANCE_PX
-}
-
-// A normal maximized window ends at rcWork (below the taskbar) and keeps caption/frame styles, so it does not qualify.
-export function isExternalFullscreenWindow(
-  snapshot: WindowsFullscreenWindowSnapshot,
-): boolean {
-  if (snapshot.processId === snapshot.ownProcessId) return false
-  if (!snapshot.visible || snapshot.minimized || snapshot.cloaked) return false
-  if (!isFiniteRect(snapshot.frameBounds) || !isFiniteRect(snapshot.monitorBounds)) return false
-  if (snapshot.frameBounds.right <= snapshot.frameBounds.left
-    || snapshot.frameBounds.bottom <= snapshot.frameBounds.top
-    || snapshot.monitorBounds.right <= snapshot.monitorBounds.left
-    || snapshot.monitorBounds.bottom <= snapshot.monitorBounds.top) return false
-
-  const style = snapshot.style >>> 0
-  if ((style & WS_CHILD) !== 0) return false
-  if ((style & WS_CAPTION) !== 0 || (style & WS_THICKFRAME) !== 0) return false
-  return edgesMatch(snapshot.frameBounds, snapshot.monitorBounds)
-}
-
-function loadKoffi(): KoffiModule {
-  const runtimeRequire = createRequire(
-    typeof __filename === 'string' ? __filename : join(process.cwd(), 'package.json'),
-  )
-  return runtimeRequire('koffi') as KoffiModule
-}
-
-function createWin32Binding(koffi: KoffiModule): Win32Binding {
-  const user32 = koffi.load('user32.dll')
-  const dwmapi = koffi.load('dwmapi.dll')
-  const rectType = koffi.struct('AgentPetsFullscreenRect', {
-    left: 'long',
-    top: 'long',
-    right: 'long',
-    bottom: 'long',
-  })
-  const monitorInfoType = koffi.struct('AgentPetsFullscreenMonitorInfo', {
-    cbSize: 'uint32_t',
-    rcMonitor: rectType,
-    rcWork: rectType,
-    dwFlags: 'uint32_t',
-  })
-  const eventCallbackType = koffi.proto(
-    'void __stdcall AgentPetsWinEventProc(void *hook, uint32_t event, void *hwnd, int32_t objectId, int32_t childId, uint32_t threadId, uint32_t time)',
-  )
-
-  // Win32 BOOL 是 4-byte int，不是 1-byte bool：宣告 int 再以 !== 0 判斷，避免讀到未定義的高位元組。
-  const isWindowVisible = user32.func('int IsWindowVisible(void *hwnd)')
-  const isIconic = user32.func('int IsIconic(void *hwnd)')
-  const getMonitorInfo = user32.func('int GetMonitorInfoW(void *monitor, _Inout_ AgentPetsFullscreenMonitorInfo *info)')
-  const unhookWinEvent = user32.func('int UnhookWinEvent(void *hook)')
-
-  return {
-    koffi,
-    eventCallbackPointerType: koffi.pointer(eventCallbackType),
-    rectSize: koffi.sizeof(rectType),
-    monitorInfoSize: koffi.sizeof(monitorInfoType),
-    api: {
-      getForegroundWindow: user32.func('void *GetForegroundWindow()') as Win32Api['getForegroundWindow'],
-      isWindowVisible: windowHandle => isWindowVisible(windowHandle) !== 0,
-      isIconic: windowHandle => isIconic(windowHandle) !== 0,
-      getWindowThreadProcessId: user32.func(
-        'uint32_t GetWindowThreadProcessId(void *hwnd, _Out_ uint32_t *processId)',
-      ) as Win32Api['getWindowThreadProcessId'],
-      getWindowLong: user32.func(
-        'long GetWindowLongW(void *hwnd, int index)',
-      ) as Win32Api['getWindowLong'],
-      monitorFromWindow: user32.func(
-        'void *MonitorFromWindow(void *hwnd, uint32_t flags)',
-      ) as Win32Api['monitorFromWindow'],
-      getMonitorInfo: (monitorHandle, info) => getMonitorInfo(monitorHandle, info) !== 0,
-      dwmGetWindowFrameAttribute: dwmapi.func(
-        'long DwmGetWindowAttribute(void *hwnd, uint32_t attribute, _Out_ AgentPetsFullscreenRect *value, uint32_t size)',
-      ) as Win32Api['dwmGetWindowFrameAttribute'],
-      dwmGetWindowCloakedAttribute: dwmapi.func(
-        'long DwmGetWindowAttribute(void *hwnd, uint32_t attribute, _Out_ uint32_t *value, uint32_t size)',
-      ) as Win32Api['dwmGetWindowCloakedAttribute'],
-      setWinEventHook: user32.func(
-        'void *SetWinEventHook(uint32_t eventMin, uint32_t eventMax, void *module, AgentPetsWinEventProc *callback, uint32_t processId, uint32_t threadId, uint32_t flags)',
-      ) as Win32Api['setWinEventHook'],
-      unhookWinEvent: hook => unhookWinEvent(hook) !== 0,
-    },
-  }
-}
 
 class UnavailableWindowsFullscreenDetector implements WindowsFullscreenDetector {
   readonly available = false
@@ -370,7 +179,6 @@ class NativeWindowsFullscreenDetector implements WindowsFullscreenDetector {
     if (isNullPointer(fullscreenMonitor)) return EMPTY_STATE
 
     return {
-      fullscreen: true,
       petDisplayFullscreen: this.targetIsOnMonitor(this.targets.pet, fullscreenMonitor),
       panelDisplayFullscreen: this.targetIsOnMonitor(this.targets.panel, fullscreenMonitor),
     }
@@ -439,8 +247,7 @@ class NativeWindowsFullscreenDetector implements WindowsFullscreenDetector {
   }
 
   private emitState(nextState: WindowsFullscreenState): void {
-    if (nextState.fullscreen === this.lastState.fullscreen
-      && nextState.petDisplayFullscreen === this.lastState.petDisplayFullscreen
+    if (nextState.petDisplayFullscreen === this.lastState.petDisplayFullscreen
       && nextState.panelDisplayFullscreen === this.lastState.panelDisplayFullscreen) return
     this.lastState = nextState
     try {

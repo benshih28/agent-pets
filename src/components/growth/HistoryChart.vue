@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { locale, t } from '@/i18n'
-import { useHistoryFormat } from '@/composables/useHistoryFormat'
-import type { HistoryDailyStat } from '@/types/history'
-import { niceCeiling } from '@/utils/token-format'
-import { axisLabelParts, axisLabelVisible, dayLabel } from '@/utils/history-axis'
+import { locale, t } from '#src/i18n.ts'
+import { useHistoryFormat } from '#src/composables/useHistoryFormat.ts'
+import type { HistoryDailyStat } from '#shared/types/history.ts'
+import { niceCeiling } from '#src/utils/token-format.ts'
+import { axisLabelParts, axisLabelVisible, dayLabel } from '#src/utils/history-axis.ts'
 
 const props = defineProps<{ days: HistoryDailyStat[]; todayKey: string; weekdayLabels: boolean }>()
 const { tokens, duration } = useHistoryFormat()
@@ -132,4 +132,4 @@ const detail = computed(() => {
   </div>
 </template>
 
-<style scoped src="@/components/growth/HistoryChart.css"></style>
+<style scoped src="#src/components/growth/HistoryChart.css"></style>

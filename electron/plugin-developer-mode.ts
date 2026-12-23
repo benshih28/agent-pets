@@ -1,6 +1,6 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { isPluginId } from '../src/types/id-patterns.ts'
+import { isPluginId } from '#shared/types/id-patterns.ts'
 
 interface WatchedSource {
   pluginId: string

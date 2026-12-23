@@ -1,4 +1,4 @@
-import type { PluginInstancePreferences, PluginPanelSnapshot, PluginPreferences } from '../../types/plugin'
+import type { PluginInstancePreferences, PluginPanelSnapshot, PluginPreferences } from '#shared/types/plugin.ts'
 
 export type PluginPreferencePatch = Partial<Pick<PluginInstancePreferences, 'enabled' | 'muted' | 'rateLimitPer10Min' | 'targetPetId' | 'grantedHosts'>>
 

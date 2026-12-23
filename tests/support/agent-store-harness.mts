@@ -1,9 +1,7 @@
-import './src-alias.mts'
-import { mock } from 'node:test'
 import { createPinia, setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
-
-export const START_TIME = Date.UTC(2026, 10, 10, 4, 0, 0)
+import { fakeElectronAPI, type ApiCall, type ApiOverrides } from './fake-electron-api.mts'
+import { trackTimers } from './tracked-timers.mts'
 
 export class FakeStorage {
   readonly values = new Map<string, string>()
@@ -19,10 +17,6 @@ export class FakeStorage {
   clear(): void { this.values.clear() }
 }
 
-export interface ApiCall { name: string; args: unknown[] }
-
-type ApiOverrides = Record<string, (...args: never[]) => unknown>
-
 interface Globals {
   window?: unknown
   localStorage?: unknown
@@ -33,6 +27,7 @@ const globals = globalThis as unknown as Globals
 globals.window = globalThis
 
 const { useAgentStore } = await import('../../src/stores/agentStore.ts')
+const { installWindowBackend } = await import('../../src/backend.ts')
 
 export type AgentStore = ReturnType<typeof useAgentStore>
 
@@ -51,45 +46,16 @@ export function createAgentStoreHarness(options: {
   api?: ApiOverrides | null
   now?: number
 } = {}): AgentStoreHarness {
-  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: options.now ?? START_TIME })
-  const mockedSet = globalThis.setTimeout
-  const mockedClear = globalThis.clearTimeout
-  const live = new Set<unknown>()
-  const trackedSet = ((callback: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
-    const handle = mockedSet(() => {
-      live.delete(handle)
-      callback(...args)
-    }, ms)
-    live.add(handle)
-    return handle
-  }) as typeof setTimeout
-  globalThis.setTimeout = trackedSet
-  globalThis.clearTimeout = ((handle?: Parameters<typeof clearTimeout>[0]) => {
-    live.delete(handle)
-    mockedClear(handle)
-  }) as typeof clearTimeout
+  const timers = trackTimers(options.now)
 
   const storage = new FakeStorage()
   for (const [key, value] of Object.entries(options.storage ?? {})) storage.values.set(key, value)
   globals.localStorage = storage
 
-  const calls: ApiCall[] = []
-  if (options.api === null) {
-    globals.electronAPI = undefined
-  } else {
-    const overrides = options.api ?? {}
-    globals.electronAPI = new Proxy({}, {
-      get(_target, name) {
-        if (typeof name !== 'string') return undefined
-        return (...args: unknown[]) => {
-          calls.push({ name, args })
-          const override = overrides[name] as ((...values: unknown[]) => unknown) | undefined
-          return override ? override(...args) : Promise.resolve(undefined)
-        }
-      },
-    })
-  }
+  const fake = fakeElectronAPI(options.api ?? {})
+  globals.electronAPI = options.api === null ? undefined : fake.api
 
+  installWindowBackend()
   const pinia = createPinia()
   setActivePinia(pinia)
   const store = useAgentStore()
@@ -97,17 +63,18 @@ export function createAgentStoreHarness(options: {
   return {
     store,
     storage,
-    calls,
-    liveTimers: () => live.size,
-    tick: ms => mock.timers.tick(ms),
+    calls: fake.calls,
+    liveTimers: timers.liveTimers,
+    tick: timers.tick,
     flush: async () => {
       await nextTick()
       await Promise.resolve()
     },
     dispose: () => {
       store.$dispose()
-      mock.timers.reset()
+      timers.restore()
       globals.electronAPI = undefined
+      installWindowBackend()
       globals.localStorage = undefined
     },
   }

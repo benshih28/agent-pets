@@ -1,16 +1,16 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import type { PermissionDecisionValue, PermissionRequestView } from '@/types/permission'
-import { t } from '@/i18n'
-import { useAgentStore } from '@/stores/agentStore'
-import { alsoAnswerableKey, permissionSourceName } from '@/utils/permission-source'
-import { formatClockDuration } from '@/utils/intl-format'
-import Button from '@/components/ui/Button.vue'
-import Icon from '@/components/ui/Icon.vue'
-import PermissionRiskBadge from '@/components/permission/PermissionRiskBadge.vue'
-import PermissionDetails from '@/components/permission/PermissionDetails.vue'
-import PermissionCountdown from '@/components/permission/PermissionCountdown.vue'
-import { usePermissionClock } from '@/components/permission/usePermissionClock'
+import type { PermissionDecisionValue, PermissionRequestView } from '#shared/types/permission.ts'
+import { t } from '#src/i18n.ts'
+import { useAgentStore } from '#src/stores/agentStore.ts'
+import { alsoAnswerableKey, permissionSourceName } from '#src/utils/permission-source.ts'
+import { formatClockDuration } from '#src/utils/intl-format.ts'
+import Button from '#src/components/ui/Button.vue'
+import Icon from '#src/components/ui/Icon.vue'
+import PermissionRiskBadge from '#src/components/permission/PermissionRiskBadge.vue'
+import PermissionDetails from '#src/components/permission/PermissionDetails.vue'
+import PermissionCountdown from '#src/components/permission/PermissionCountdown.vue'
+import { useNow } from '#src/composables/useNow.ts'
 
 const props = defineProps<{
   request: PermissionRequestView
@@ -21,7 +21,7 @@ const emit = defineEmits<{
 }>()
 
 const store = useAgentStore()
-const now = usePermissionClock()
+const now = useNow()
 const deciding = ref<PermissionDecisionValue | null>(null)
 
 const title = computed(() => `${permissionSourceName(props.request.agentId)} · ${t('permissionInlineTitle')}`)

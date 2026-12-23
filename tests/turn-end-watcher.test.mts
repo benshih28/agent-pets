@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict'
-import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import type { AgentFamilyKey, AgentState, AgentStatusEvent } from '../src/types/agent.ts'
+import type { AgentFamilyKey, AgentState, AgentStatusEvent } from '#shared/types/agent.ts'
 import { HistoryStore } from '../electron/history.ts'
 import { SessionSnapshotStore, type SessionSnapshotEntry } from '../electron/main/session-snapshot.ts'
-import { SESSION_REMOVE_MS } from '../src/utils/session-lifecycle.ts'
+import { SESSION_REMOVE_MS } from '#shared/utils/session-lifecycle.ts'
 import type { TranscriptFingerprint, TranscriptProbe, TranscriptTurnEnd } from '../electron/transcript-turn-end.ts'
 import {
   TURN_END_CLOCK_SKEW_MS,
@@ -14,7 +12,7 @@ import {
   TURN_END_QUIET_MS,
   createTurnEndWatcher,
 } from '../electron/main/turn-end-watcher.ts'
-import { removeTempTree } from './support/temp-dir.mts'
+import { tempDirectory } from './support/temp-dir.mts'
 
 const MINUTE = 60_000
 const START = 1_000_000
@@ -225,9 +223,9 @@ test('overlapping checks do not run twice, and stop() ends the timer', async () 
 })
 
 test('the settled event lands in the same history session as the hook events', async (t) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-turn-end-history-'))
+  const directory = tempDirectory(t, 'agent-pets-turn-end-history-')
   const history = new HistoryStore(path.join(directory, 'history.sqlite'), { now: () => START + 60_000 })
-  t.after(() => { history.close(); removeTempTree(directory) })
+  t.after(() => history.close())
   const snapshot = new SessionSnapshotStore(() => START + TURN_END_QUIET_MS)
   const dispatched: AgentStatusEvent[] = []
   const watcher = createTurnEndWatcher({

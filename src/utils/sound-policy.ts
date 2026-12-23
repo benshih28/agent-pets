@@ -1,5 +1,5 @@
 // 測試會直接用 Node 執行這個檔案，執行期 import 必須是相對路徑。
-import { SOUND_CUE_REGISTRY, SOUND_POLICY, type SoundCue, type SoundCueSwitch } from '../types/sound.ts'
+import { SOUND_CUE_REGISTRY, SOUND_POLICY, type SoundCue, type SoundCueSwitch } from '#shared/types/sound.ts'
 
 export interface SoundGate extends Readonly<Record<SoundCueSwitch, boolean>> {
   readonly soundEnabled: boolean

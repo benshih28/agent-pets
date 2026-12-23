@@ -1,34 +1,34 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { useAgentStore } from '@/stores/agentStore'
-import { locale, t, tPlural } from '@/i18n'
-import { FAMILY_SOURCES, familyOfSource, isAgentFamilyKey, QUOTA_FAMILY_KEYS, SOURCE_FAMILIES, SOURCE_LABELS } from '@/types/agent'
-import type { PluginEventSourceState, PluginEventSourceStatusView } from '@/types/plugin'
-import { useQuotaFormat } from '@/composables/useQuotaFormat'
-import SessionRow from '@/components/status-panel/SessionRow.vue'
-import Button from '@/components/ui/Button.vue'
-import Card from '@/components/ui/Card.vue'
-import EmptyState from '@/components/ui/EmptyState.vue'
-import Icon from '@/components/ui/Icon.vue'
-import ProgressTrack from '@/components/ui/ProgressTrack.vue'
-import SegmentedControl from '@/components/ui/SegmentedControl.vue'
-import Select from '@/components/ui/Select.vue'
-import { AGENT_STATE_PRESENTATION } from '@/utils/agent-state-presentation'
-import { formatTimeFull } from '@/utils/intl-format'
+import { useAgentStore } from '#src/stores/agentStore.ts'
+import { locale, t, tPlural } from '#src/i18n.ts'
+import { FAMILY_SOURCES, familyOfSource, isAgentFamilyKey, isLiveState, isRunningState, QUOTA_FAMILY_KEYS, SOURCE_FAMILIES, SOURCE_LABELS } from '#shared/types/agent.ts'
+import type { PluginEventSourceState, PluginEventSourceStatusView } from '#shared/types/plugin.ts'
+import { useQuotaFormat } from '#src/composables/useQuotaFormat.ts'
+import SessionRow from '#src/components/status-panel/SessionRow.vue'
+import Button from '#src/components/ui/Button.vue'
+import Card from '#src/components/ui/Card.vue'
+import EmptyState from '#src/components/ui/EmptyState.vue'
+import Icon from '#src/components/ui/Icon.vue'
+import ProgressTrack from '#src/components/ui/ProgressTrack.vue'
+import SegmentedControl from '#src/components/ui/SegmentedControl.vue'
+import Select from '#src/components/ui/Select.vue'
+import { agentSessionKey } from '#shared/utils/session-key.ts'
+import { AGENT_STATE_PRESENTATION } from '#src/utils/agent-state-presentation.ts'
+import { formatTimeFull } from '#src/utils/intl-format.ts'
+import { QUOTA_PROGRESS_TONE } from '#src/utils/quota-math.ts'
 import {
   countByBucket,
   groupSessions,
   projectLabels,
   type SessionFilter,
   type SessionSort,
-} from '@/utils/session-view'
+} from '#src/utils/session-view.ts'
 
 const props = defineProps<{ nowTick: number; pluginEventSourceStatuses: PluginEventSourceStatusView[] }>()
 const emit = defineEmits<{ managePlugins: [] }>()
 const store = useAgentStore()
 const { quotaPercent, formatReset, quotaTone } = useQuotaFormat(() => props.nowTick)
-const QUOTA_STRIP_TONE = { healthy: 'success', warn: 'warn', critical: 'error' } as const
-const LIVE_STATES = new Set(['thinking', 'tool-running', 'waiting-permission', 'waiting-input'])
 
 const filter = ref<SessionFilter>('all')
 const sourceFamily = ref('all')
@@ -73,7 +73,8 @@ function projectLabel(project?: string): string {
 
 function sessionDetail(session: (typeof store.sessionList)[number]): string {
   if (session.state === 'waiting-permission') {
-    if (store.permissionRequest?.sessionId === session.sessionId) return t('permissionInlineHint')
+    const request = store.permissionRequest
+    if (request && agentSessionKey({ source: request.agentId, sessionId: request.sessionId }) === session.key) return t('permissionInlineHint')
     return t('returnToTerminal')
   }
   if (session.toolName) return `${AGENT_STATE_PRESENTATION[session.state].label} · ${session.toolName}`
@@ -142,7 +143,7 @@ function formatTime(timestamp: number): string {
               :session="session"
               :project-label="projectLabel(session.project)"
               :detail="sessionDetail(session)"
-              :live="LIVE_STATES.has(session.state)"
+              :live="isLiveState(session.state)"
             />
           </Card>
         </section>
@@ -176,7 +177,7 @@ function formatTime(timestamp: number): string {
               class="session-item"
             >
               <div class="session-row">
-                <span class="session-status-dot" :class="{ live: status.state === 'thinking' || status.state === 'tool-running' }" aria-hidden="true" />
+                <span class="session-status-dot" :class="{ live: isRunningState(status.state) }" aria-hidden="true" />
                 <div class="session-info">
                   <span class="session-title-line">{{ t('pluginEventSourceFromPlugin', { name: status.pluginName[locale] }) }}</span>
                   <span class="session-detail">{{ status.displayName[locale] }}</span>
@@ -198,7 +199,7 @@ function formatTime(timestamp: number): string {
           <span>{{ family.label }}</span>
           <strong>{{ quotaPercent(family.remainingPercent) }}</strong>
         </div>
-        <ProgressTrack :value="family.remainingPercent" :tone="QUOTA_STRIP_TONE[quotaTone(family.remainingPercent)]" size="sm" decorative />
+        <ProgressTrack :value="family.remainingPercent" :tone="QUOTA_PROGRESS_TONE[quotaTone(family.remainingPercent)]" size="sm" decorative />
         <span class="quota-strip-reset">{{ formatReset(family.resetsAt) }}</span>
       </div>
     </div>

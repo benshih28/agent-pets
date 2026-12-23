@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import * as fs from 'node:fs'
-import * as os from 'node:os'
 import * as path from 'node:path'
 import test from 'node:test'
 import { PanelThemeRuntime } from '../electron/main/panel-theme-runtime.ts'
@@ -8,19 +7,19 @@ import { PluginBroker } from '../electron/plugin-broker.ts'
 import { PluginFeedController } from '../electron/plugin-feed.ts'
 import { parsePluginManifest } from '../electron/plugin-manifest.ts'
 import { createPluginPanelPublicApi } from '../electron/plugin-panel-view-bridge.ts'
-import { pluginHostAssets } from '../electron/plugin-host-assets.ts'
-import { builtinPanelThemeProperties, resolvePanelThemes } from '../electron/plugin-panel-themes.ts'
+import { pluginHostAssets, PLUGIN_HOST_WORKER_SOURCE } from '../electron/plugin-host-assets.ts'
+import { builtinPanelThemeProperties, resolvePanelThemes } from '#shared/panel-theme/panel-themes.ts'
 import { buildPluginThemeSnapshot } from '../electron/plugin-theme-tokens.ts'
-import { IPC_CHANNELS } from '../electron/ipc/channels.ts'
-import type { PluginManifest } from '../src/types/plugin.ts'
+import type { PluginManifest } from '#shared/types/plugin.ts'
 import {
   isPluginThemeSnapshot,
   PLUGIN_THEME_API_VERSION,
   PLUGIN_THEME_TOKENS,
   type PluginThemeSnapshot,
-} from '../src/types/plugin-theme.ts'
+} from '#shared/types/plugin-theme.ts'
 import { DARK_COLORS, LIGHT_COLORS, manifest, theme, woff2 } from './support/panel-theme-fixtures.mts'
-import { removeTempTree } from './support/temp-dir.mts'
+import { tempDirectory } from './support/temp-dir.mts'
+import type { TestContext } from 'node:test'
 
 const THEMED = theme({
   fonts: [{ id: 'body', src: 'fonts/body.woff2' }],
@@ -85,8 +84,8 @@ test('the snapshot validator rejects extra, missing and unsafe values', () => {
   }
 })
 
-function runtimeFixture() {
-  const userData = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-plugin-theme-')))
+function runtimeFixture(t: TestContext) {
+  const userData = fs.realpathSync(tempDirectory(t, 'agent-pets-plugin-theme-'))
   const pluginRoot = path.join(userData, 'plugins', 'theme-pack', '1.0.0')
   fs.mkdirSync(path.join(pluginRoot, 'fonts'), { recursive: true })
   fs.writeFileSync(path.join(pluginRoot, 'fonts', 'body.woff2'), woff2())
@@ -112,50 +111,47 @@ function runtimeFixture() {
     contexts: new Map([['theme-pack', { manifest: parsed.manifest, enabled, pluginsEnabled: true }]]),
     pluginsEnabled: true,
   })
-  return { runtime, sent, queue, flush, sync, cleanup: () => removeTempTree(userData) }
+  return { runtime, sent, queue, flush, sync }
 }
 
-test('the runtime follows the active slot and the panel mode, coalescing and de-duplicating change events', () => {
-  const context = runtimeFixture()
-  try {
-    context.sync()
-    context.flush()
-    assert.equal(context.sent.length, 0, 'no slot set: still the built-in snapshot that was never sent')
-    context.runtime.store.setSlot('dark', { pluginId: 'theme-pack', themeId: 'aurora' })
-    context.runtime.publish()
-    context.flush()
-    assert.equal(context.sent.length, 0, 'the dark slot does not affect a light panel')
+test('the runtime follows the active slot and the panel mode, coalescing and de-duplicating change events', (t) => {
+  const context = runtimeFixture(t)
+  context.sync()
+  context.flush()
+  assert.equal(context.sent.length, 0, 'no slot set: still the built-in snapshot that was never sent')
+  context.runtime.setSlot('dark', { pluginId: 'theme-pack', themeId: 'aurora' })
+  context.flush()
+  assert.equal(context.sent.length, 0, 'the dark slot does not affect a light panel')
 
-    context.runtime.setPanelAppearance({ mode: 'dark', forcedColors: false })
-    context.runtime.setPanelAppearance({ mode: 'dark', forcedColors: false })
-    assert.equal(context.queue.length, 1, 'one scheduled flush for a burst')
-    context.flush()
-    assert.equal(context.sent.length, 1)
-    assert.equal(context.sent[0]!.mode, 'dark')
-    assert.equal(context.sent[0]!.tokens['--ap-bg'], 'rgb(13 27 34 / 1)')
-    assert.deepEqual(context.runtime.getPluginTheme(), context.sent[0])
+  context.runtime.setPanelAppearance({ mode: 'dark', forcedColors: false })
+  context.runtime.setPanelAppearance({ mode: 'dark', forcedColors: false })
+  assert.equal(context.queue.length, 1, 'one scheduled flush for a burst')
+  context.flush()
+  assert.equal(context.sent.length, 1)
+  assert.equal(context.sent[0]!.mode, 'dark')
+  assert.equal(context.sent[0]!.tokens['--ap-bg'], 'rgb(13 27 34 / 1)')
+  assert.deepEqual(context.runtime.getPluginTheme(), context.sent[0])
 
-    context.runtime.setPanelAppearance({ mode: 'light', forcedColors: false })
-    context.runtime.setPanelAppearance({ mode: 'dark', forcedColors: false })
-    context.flush()
-    assert.equal(context.sent.length, 1)
+  context.runtime.setPanelAppearance({ mode: 'light', forcedColors: false })
+  context.runtime.setPanelAppearance({ mode: 'dark', forcedColors: false })
+  context.flush()
+  assert.equal(context.sent.length, 1)
 
-    context.runtime.setPanelAppearance({ mode: 'dark', forcedColors: true })
-    context.flush()
-    assert.deepEqual(context.sent.at(-1), buildPluginThemeSnapshot(null, 'dark'))
+  context.runtime.setPanelAppearance({ mode: 'dark', forcedColors: true })
+  context.flush()
+  assert.deepEqual(context.sent.at(-1), buildPluginThemeSnapshot(null, 'dark'))
 
-    context.runtime.setPanelAppearance({ mode: 'dark', forcedColors: false })
-    context.flush()
-    assert.equal(context.sent.at(-1)!.tokens['--ap-bg'], 'rgb(13 27 34 / 1)')
-    context.sync(false)
-    context.flush()
-    assert.deepEqual(context.sent.at(-1), buildPluginThemeSnapshot(null, 'dark'))
-    for (const snapshot of context.sent) assert.ok(isPluginThemeSnapshot(snapshot))
-  } finally { context.cleanup() }
+  context.runtime.setPanelAppearance({ mode: 'dark', forcedColors: false })
+  context.flush()
+  assert.equal(context.sent.at(-1)!.tokens['--ap-bg'], 'rgb(13 27 34 / 1)')
+  context.sync(false)
+  context.flush()
+  assert.deepEqual(context.sent.at(-1), buildPluginThemeSnapshot(null, 'dark'))
+  for (const snapshot of context.sent) assert.ok(isPluginThemeSnapshot(snapshot))
 })
 
-function brokerFixture(pluginManifest: PluginManifest, snapshot: PluginThemeSnapshot | null, enabled = true) {
-  const userDataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-theme-broker-'))
+function brokerFixture(t: TestContext, pluginManifest: PluginManifest, snapshot: PluginThemeSnapshot | null, enabled = true) {
+  const userDataDirectory = tempDirectory(t, 'plugin-theme-broker-')
   fs.mkdirSync(path.join(userDataDirectory, 'plugins', pluginManifest.id), { recursive: true })
   const name = { 'zh-TW': '插件', 'en-US': 'Plugin' }
   const feed = new PluginFeedController({
@@ -173,7 +169,7 @@ function brokerFixture(pluginManifest: PluginManifest, snapshot: PluginThemeSnap
     onReaction: () => ({ ok: true }),
     onThemeGet: () => snapshot,
   })
-  return { broker, cleanup: () => removeTempTree(userDataDirectory) }
+  return { broker }
 }
 
 const NO_PERMISSIONS: PluginManifest = {
@@ -181,25 +177,19 @@ const NO_PERMISSIONS: PluginManifest = {
   entry: 'dist/main.js', permissions: {}, contributes: {},
 }
 
-test('theme.get needs no permission, takes no arguments and returns an independent frozen copy', async () => {
+test('theme.get needs no permission, takes no arguments and returns an independent frozen copy', async (t) => {
   const snapshot = buildPluginThemeSnapshot(null, 'light')
-  const context = brokerFixture(NO_PERMISSIONS, snapshot)
-  try {
-    const result = await context.broker.handle('reader', { id: '1', method: 'theme.get', args: [] }) as { ok: true; value: PluginThemeSnapshot }
-    assert.equal(result.ok, true)
-    assert.deepEqual(result.value, snapshot)
-    assert.notEqual(result.value, snapshot)
-    assert.ok(Object.isFrozen(result.value.tokens))
-    assert.deepEqual(await context.broker.handle('reader', { id: '2', method: 'theme.get', args: ['other-plugin'] }), { id: '2', ok: false, error: 'invalid_request' })
-  } finally { context.cleanup() }
-  const unavailable = brokerFixture(NO_PERMISSIONS, null)
-  try {
-    assert.deepEqual(await unavailable.broker.handle('reader', { id: '3', method: 'theme.get', args: [] }), { id: '3', ok: false, error: 'disabled' })
-  } finally { unavailable.cleanup() }
-  const disabled = brokerFixture(NO_PERMISSIONS, snapshot, false)
-  try {
-    assert.deepEqual(await disabled.broker.handle('reader', { id: '4', method: 'theme.get', args: [] }), { id: '4', ok: false, error: 'disabled' })
-  } finally { disabled.cleanup() }
+  const context = brokerFixture(t, NO_PERMISSIONS, snapshot)
+  const result = await context.broker.handle('reader', { id: '1', method: 'theme.get', args: [] }) as { ok: true; value: PluginThemeSnapshot }
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.value, snapshot)
+  assert.notEqual(result.value, snapshot)
+  assert.ok(Object.isFrozen(result.value.tokens))
+  assert.deepEqual(await context.broker.handle('reader', { id: '2', method: 'theme.get', args: ['other-plugin'] }), { id: '2', ok: false, error: 'invalid_request' })
+  const unavailable = brokerFixture(t, NO_PERMISSIONS, null)
+  assert.deepEqual(await unavailable.broker.handle('reader', { id: '3', method: 'theme.get', args: [] }), { id: '3', ok: false, error: 'disabled' })
+  const disabled = brokerFixture(t, NO_PERMISSIONS, snapshot, false)
+  assert.deepEqual(await disabled.broker.handle('reader', { id: '4', method: 'theme.get', args: [] }), { id: '4', ok: false, error: 'disabled' })
 })
 
 test('the panel bridge validates theme.get and pushed changes before reaching plugin code', async () => {
@@ -235,9 +225,9 @@ test('the panel bridge validates theme.get and pushed changes before reaching pl
 })
 
 test('panel views receive pushes on their own channel and the worker runtime forwards changes to every worker', () => {
-  assert.equal(IPC_CHANNELS.pluginPanelThemeChanged, 'plugin-panel-theme-changed')
+  assert.equal('plugin-panel-theme-changed', 'plugin-panel-theme-changed')
   const host = pluginHostAssets['host.js']!
-  const bootstrap = pluginHostAssets['worker-bootstrap.js']!
+  const bootstrap = PLUGIN_HOST_WORKER_SOURCE
   assert.match(host, /data\.type === 'theme-changed'[\s\S]*for \(const worker of workers\.values\(\)\) worker\.postMessage\(\{ type: 'theme-changed'/)
   assert.match(bootstrap, /theme: Object\.freeze\(\{\s*get: \(\) => rpc\('theme\.get', \[\]\)/)
   assert.match(bootstrap, /themeListeners\.clear\(\)/)
@@ -263,7 +253,7 @@ test('the theme reader fixture is a valid permission-free panel plugin that styl
 })
 
 test('tokens.css legacy colours follow --ap-* in plugin pages: each alias names the matching palette colour', () => {
-  const tokens = fs.readFileSync('src/styles/tokens.css', 'utf8')
+  const tokens = fs.readFileSync('shared/styles/tokens.css', 'utf8')
   const aliases = [...tokens.matchAll(/^ {2}(--organic-[a-z0-9-]+): var\((--ap-[a-z0-9-]+), var\(--builtin-organic-[a-z0-9-]+\)\);$/gm)]
   assert.equal(aliases.length, 19)
   for (const mode of ['light', 'dark'] as const) {

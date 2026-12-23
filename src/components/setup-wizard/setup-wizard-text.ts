@@ -1,8 +1,10 @@
 // onboarding-i18n 測試會讀這個檔案，確認每個後端錯誤／檢查碼都有在地化文字。
-import type { AdapterRuntimeStatus, AgentAdapterId, AgentConfigDirIgnoredReason, DiagnosticReport, InstallErrorCode, InstallOutcome } from '@/types/agent-adapter'
-import type { AgentSource } from '@/types/agent'
-import { nodeFloorList } from '@/utils/node-requirement'
-import { t, type TranslationKey } from '@/i18n'
+import type { AdapterRuntimeStatus, AgentConfigDirIgnoredReason, DiagnosticReport, InstallErrorCode, InstallOutcome } from '#shared/types/agent-adapter.ts'
+import type { AgentAdapterId } from '#shared/types/agent.ts'
+import type { AgentSource } from '#shared/types/agent.ts'
+import { nodeFloorList } from '#shared/utils/node-requirement.ts'
+import { t } from '#src/i18n.ts'
+import type { TranslationKey } from '#shared/i18n.ts'
 
 export interface ToolStatus extends AdapterRuntimeStatus {
   verifiedAt?: number

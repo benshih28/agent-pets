@@ -1,7 +1,7 @@
 import type { MenuItemConstructorOptions } from 'electron'
-import type { DesktopPreferences, DesktopPreferencesPatch } from '../src/types/desktop'
-import type { PetWindowMode } from '../src/types/pet-window'
-import { t } from '../src/i18n.ts'
+import type { DesktopPreferences, DesktopPreferencesPatch } from '#shared/types/desktop.ts'
+import type { PetWindowMode } from '#shared/types/pet-window.ts'
+import { t } from './i18n.ts'
 import type { AttentionSummary } from './attention-tracker.ts'
 import { dndRemainingMs, resolveDndUntil, type DndPreset } from './dnd-schedule.ts'
 

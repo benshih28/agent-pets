@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, inject, provide, ref, toRef, useId } from 'vue'
-import { t } from '@/i18n'
-import { useDialogA11y } from '@/composables/useDialogA11y'
-import Button from '@/components/ui/Button.vue'
-import Icon from '@/components/ui/Icon.vue'
-import { DIALOG_HOST_KEY, DIALOG_NESTED_KEY, dialogTeleportTarget } from '@/components/ui/dialog-host'
+import { t } from '#src/i18n.ts'
+import { useDialogA11y } from '#src/composables/useDialogA11y.ts'
+import Button from '#src/components/ui/Button.vue'
+import Icon from '#src/components/ui/Icon.vue'
+import { DIALOG_HOST_KEY, DIALOG_NESTED_KEY, dialogTeleportTarget } from '#src/components/ui/dialog-host.ts'
 
 const props = withDefaults(defineProps<{
   open: boolean

@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict'
-import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
+import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
-import { HistoryStore, safeModelId, trimQueuedEvents } from '../electron/history.ts'
-import type { AgentState, AgentStatusEvent } from '../src/types/agent.ts'
-import { removeTempTree } from './support/temp-dir.mts'
+import { trimQueuedEvents } from '../electron/history/queue.ts'
+import { safeModelId } from '../electron/history/values.ts'
+import { HistoryStore } from '../electron/history.ts'
+import { directSink } from '../electron/history/aggregates.ts'
+import type { SqliteStore } from '../electron/storage/sqlite.ts'
+import type { AgentState, AgentStatusEvent } from '#shared/types/agent.ts'
+import type { HistoryTokenQuality } from '#shared/types/history.ts'
+import { tempDirectory } from './support/temp-dir.mts'
+import type { TestContext } from 'node:test'
 
 interface RawDatabase {
   exec(sql: string): void
@@ -22,8 +27,8 @@ function rawDatabase(store: HistoryStore): RawDatabase {
   return (store as unknown as { database: RawDatabase }).database
 }
 
-function databasePath(): { filePath: string; directory: string } {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-history-'))
+function databasePath(t: TestContext): { filePath: string; directory: string } {
+  const directory = tempDirectory(t, 'agent-pets-history-')
   return { filePath: path.join(directory, 'history.sqlite'), directory }
 }
 
@@ -41,12 +46,12 @@ function event(overrides: Partial<AgentStatusEvent> = {}): AgentStatusEvent {
 test('history writes idempotent events and serves seven-day aggregates', (t) => {
   const dayOne = Date.UTC(2026, 7, 10, 1, 0, 0)
   const now = Date.UTC(2026, 7, 13, 1, 0, 0)
-  const database = databasePath()
+  const database = databasePath(t)
   const store = new HistoryStore(database.filePath, {
     now: () => now,
     localDate: timestamp => timestamp < Date.UTC(2026, 7, 13) ? '2026-08-10' : '2026-08-13',
   })
-  t.after(() => { store.close(); removeTempTree(database.directory) })
+  t.after(() => store.close())
 
   assert.equal(store.recordEvent(event({ timestamp: dayOne, eventId: 'start' })), true)
   assert.equal(store.recordEvent(event({ state: 'tool-running', timestamp: dayOne + 60_000, eventId: 'tool' })), true)
@@ -74,9 +79,9 @@ test('history writes idempotent events and serves seven-day aggregates', (t) => 
 
 test('history distinguishes estimated and exact token quality and redacts event content', (t) => {
   const now = Date.UTC(2026, 7, 13, 1, 0, 0)
-  const database = databasePath()
+  const database = databasePath(t)
   const store = new HistoryStore(database.filePath, { now: () => now })
-  t.after(() => { store.close(); removeTempTree(database.directory) })
+  t.after(() => store.close())
 
   assert.equal(store.recordEvent(event({
     eventId: 'estimated',
@@ -103,9 +108,9 @@ test('history distinguishes estimated and exact token quality and redacts event 
 
 test('quota snapshots are bounded and history clear is independent from XP storage', (t) => {
   const now = Date.UTC(2026, 7, 13, 1, 0, 0)
-  const database = databasePath()
+  const database = databasePath(t)
   const store = new HistoryStore(database.filePath, { now: () => now })
-  t.after(() => { store.close(); removeTempTree(database.directory) })
+  t.after(() => store.close())
 
   assert.equal(store.recordQuotaSnapshot({
     updatedAt: new Date(now).toISOString(),
@@ -130,9 +135,9 @@ test('quota snapshots are bounded and history clear is independent from XP stora
 
 test('history filters by project and keeps identical session IDs isolated', (t) => {
   const now = Date.UTC(2026, 7, 13, 1, 0, 0)
-  const database = databasePath()
+  const database = databasePath(t)
   const store = new HistoryStore(database.filePath, { now: () => now })
-  t.after(() => { store.close(); removeTempTree(database.directory) })
+  t.after(() => store.close())
 
   const projectA = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
   const projectB = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
@@ -171,9 +176,9 @@ test('history filters by project and keeps identical session IDs isolated', (t) 
 
 test('history counts each terminal session once across distinct completion events', (t) => {
   const now = Date.UTC(2026, 7, 13, 1, 0, 0)
-  const database = databasePath()
+  const database = databasePath(t)
   const store = new HistoryStore(database.filePath, { now: () => now })
-  t.after(() => { store.close(); removeTempTree(database.directory) })
+  t.after(() => store.close())
 
   assert.equal(store.recordEvent(event({ eventId: 'success-1', state: 'success', timestamp: now })), true)
   assert.equal(store.recordEvent(event({ eventId: 'success-2', state: 'success', timestamp: now + 1_000 })), true)
@@ -209,12 +214,12 @@ test('history counts each terminal session once across distinct completion event
 
 test('daily summary pet/date index preserves 1,000 seeded query results', (t) => {
   const now = Date.UTC(2026, 9, 26, 12)
-  const database = databasePath()
+  const database = databasePath(t)
   const store = new HistoryStore(database.filePath, {
     now: () => now,
     localDate: timestamp => new Date(timestamp).toISOString().slice(0, 10),
   })
-  t.after(() => { store.close(); removeTempTree(database.directory) })
+  t.after(() => store.close())
 
   const dates = Array.from({ length: 7 }, (_, index) => `2026-10-${String(20 + index).padStart(2, '0')}`)
   const pets = ['aang-airbender', 'local-usage', 'wolf']
@@ -278,7 +283,7 @@ test('daily summary pet/date index preserves 1,000 seeded query results', (t) =>
 
 test('history v4 migration repairs inflated completion aggregates from unique sessions', (t) => {
   const now = Date.UTC(2026, 7, 13, 1, 0, 0)
-  const database = databasePath()
+  const database = databasePath(t)
   const first = new HistoryStore(database.filePath, { now: () => now })
   assert.equal(first.recordEvent(event({
     eventId: 'finish',
@@ -288,13 +293,6 @@ test('history v4 migration repairs inflated completion aggregates from unique se
   })), true)
   first.close()
 
-  const moduleRequire = createRequire(import.meta.url)
-  const { DatabaseSync } = moduleRequire('node:sqlite') as {
-    DatabaseSync: new (filePath: string) => {
-      exec(sql: string): void
-      close(): void
-    }
-  }
   const raw = new DatabaseSync(database.filePath)
   raw.exec(`
     UPDATE daily_stats SET sessions_completed = 9;
@@ -303,15 +301,38 @@ test('history v4 migration repairs inflated completion aggregates from unique se
   raw.close()
 
   const repaired = new HistoryStore(database.filePath, { now: () => now })
-  t.after(() => { repaired.close(); removeTempTree(database.directory) })
+  t.after(() => repaired.close())
   assert.equal(repaired.getSummary().totals.sessionsCompleted, 1)
   assert.equal(repaired.getSummary().totals.tokenInput, 10)
   assert.equal(repaired.getSummary().totals.tokenOutput, 5)
 })
 
+test('history v4 migration leaves an unbound session alone when a named project reused its id', (t) => {
+  const now = Date.UTC(2026, 7, 13, 12, 0, 0)
+  const { filePath } = databasePath(t)
+  const first = new HistoryStore(filePath, { now: () => now })
+  const finish = (eventId: string, state: 'success' | 'error', hoursAgo: number, project?: string) => first.recordEvent(event({
+    eventId, state, sessionId: 'shared', timestamp: now - hoursAgo * 3_600_000, project,
+  }))
+  finish('unbound', 'error', 10)
+  finish('named', 'success', 2, 'demo')
+  const failed = first.getSummary().totals.sessionsFailed
+  assert.equal(failed, 1)
+  first.close()
+  const raw = new DatabaseSync(filePath)
+  raw.exec('DELETE FROM schema_migrations WHERE version = 4')
+  const sessions = () => raw.prepare('SELECT project_id, terminal_state, ended_at FROM sessions ORDER BY session_pk').all()
+  const before = sessions()
+
+  const repaired = new HistoryStore(filePath, { now: () => now })
+  t.after(() => { repaired.close(); raw.close(); })
+  assert.deepEqual(sessions(), before)
+  assert.equal(repaired.getSummary().totals.sessionsFailed, failed)
+})
+
 test('history v6 migration adds cache columns and downgrades legacy exact local-log rows to estimated', (t) => {
   const now = Date.UTC(2026, 7, 13, 1, 0, 0)
-  const database = databasePath()
+  const database = databasePath(t)
   const first = new HistoryStore(database.filePath, { now: () => now, localDate: () => '2026-08-13' })
   assert.equal(first.recordTokenUsage({
     adapterId: 'claude-code', agentId: 'claude', sourceEventId: 'legacy-1', occurredAt: now,
@@ -319,10 +340,6 @@ test('history v6 migration adds cache columns and downgrades legacy exact local-
   }), true)
   first.close()
 
-  const moduleRequire = createRequire(import.meta.url)
-  const { DatabaseSync } = moduleRequire('node:sqlite') as {
-    DatabaseSync: new (filePath: string) => { exec(sql: string): void; close(): void }
-  }
   const raw = new DatabaseSync(database.filePath)
   raw.exec(`
     DROP INDEX IF EXISTS idx_daily_stats_summary_cover;
@@ -335,7 +352,7 @@ test('history v6 migration adds cache columns and downgrades legacy exact local-
   raw.close()
 
   const migrated = new HistoryStore(database.filePath, { now: () => now, localDate: () => '2026-08-13' })
-  t.after(() => { migrated.close(); removeTempTree(database.directory) })
+  t.after(() => migrated.close())
   const summary = migrated.getSummary()
   assert.equal(summary.totals.tokenInput, 900)
   assert.equal(summary.totals.tokenCacheRead, 0)
@@ -351,9 +368,9 @@ test('history v6 migration adds cache columns and downgrades legacy exact local-
 })
 
 test('quota snapshots clamp out-of-range remaining percentages instead of dropping the window', (t) => {
-  const database = databasePath()
+  const database = databasePath(t)
   const store = new HistoryStore(database.filePath, { now: () => Date.UTC(2026, 7, 13, 1, 0, 0) })
-  t.after(() => { store.close(); removeTempTree(database.directory) })
+  t.after(() => store.close())
   assert.equal(store.recordQuotaSnapshot({
     updatedAt: '2026-08-13T01:00:00.000Z',
     providers: [{ id: 'claude', name: 'Claude', windows: [
@@ -369,9 +386,9 @@ test('quota snapshots clamp out-of-range remaining percentages instead of droppi
 test('summary supports 30 and 90 day ranges with a previous-period comparison', (t) => {
   const day = 24 * 60 * 60 * 1000
   const now = Date.UTC(2026, 7, 13, 12, 0, 0)
-  const database = databasePath()
+  const database = databasePath(t)
   const store = new HistoryStore(database.filePath, { now: () => now })
-  t.after(() => { store.close(); removeTempTree(database.directory) })
+  t.after(() => store.close())
   const add = (daysAgo: number, id: string) => store.recordEvent(event({
     state: 'success', sessionId: id, eventId: id, timestamp: now - daysAgo * day, tokenUsage: { input: 10, output: 5, quality: 'exact' },
   }))
@@ -403,9 +420,9 @@ test('summary supports 30 and 90 day ranges with a previous-period comparison', 
 
 test('unchanged quota readings are not rewritten, changed ones are, and old snapshots expire', (t) => {
   let now = Date.UTC(2026, 7, 13, 1, 0, 0)
-  const database = databasePath()
+  const database = databasePath(t)
   const store = new HistoryStore(database.filePath, { now: () => now })
-  t.after(() => { store.close(); removeTempTree(database.directory) })
+  t.after(() => store.close())
   const snapshot = (updatedAt: number, remaining: number) => ({
     updatedAt: new Date(updatedAt).toISOString(),
     providers: [{ id: 'codex', name: 'Codex', windows: [{ id: 's', label: 'Session', remainingPercent: remaining }] }],
@@ -423,9 +440,9 @@ test('unchanged quota readings are not rewritten, changed ones are, and old snap
 test('achievement completed-session facts can be read incrementally', (t) => {
   const day = 24 * 60 * 60 * 1000
   const now = Date.UTC(2026, 7, 13, 12, 0, 0)
-  const database = databasePath()
+  const database = databasePath(t)
   const store = new HistoryStore(database.filePath, { now: () => now })
-  t.after(() => { store.close(); removeTempTree(database.directory) })
+  t.after(() => store.close())
   store.recordEvent(event({ eventId: 'old', sessionId: 'old', state: 'success', timestamp: now - 5 * day }))
   store.recordEvent(event({ eventId: 'new', sessionId: 'new', state: 'success', timestamp: now - 1000 }))
   assert.equal(store.getAchievementReconciledAt(), 0)
@@ -436,9 +453,9 @@ test('achievement completed-session facts can be read incrementally', (t) => {
 })
 
 test('history database runs WAL with synchronous=NORMAL and partial success indexes (v7)', (t) => {
-  const database = databasePath()
+  const database = databasePath(t)
   const store = new HistoryStore(database.filePath)
-  t.after(() => { store.close(); removeTempTree(database.directory) })
+  t.after(() => store.close())
   assert.deepEqual(store.getPragmaState(), { journalMode: 'wal', synchronous: 1 })
   const raw = rawDatabase(store)
   const indexes = raw.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('events', 'daily_stats')").all()
@@ -455,14 +472,21 @@ test('history database runs WAL with synchronous=NORMAL and partial success inde
 })
 
 test('single-statement daily upsert accumulates, floors at zero and merges quality', (t) => {
-  const database = databasePath()
+  const database = databasePath(t)
   const store = new HistoryStore(database.filePath)
-  t.after(() => { store.close(); removeTempTree(database.directory) })
-  // updateDailyStat 是 private；這個測試直接驗證單一 upsert 陳述式的累加與下限，不經過事件流程。
-  const priv = store as unknown as { updateDailyStat(...a: unknown[]): void }
-  priv.updateDailyStat('2026-01-01', 'p', '', 'codex', 'success', 1000, 10, 5, 'estimated', 2, 3)
-  priv.updateDailyStat('2026-01-01', 'p', '', 'codex', 'error', 500, 1, 1, 'exact', 0, 0)
-  priv.updateDailyStat('2026-01-01', 'p', '', 'codex', null, 0, -100, -1, 'none', -1, -50)
+  t.after(() => store.close())
+  // 直接驗證單一 upsert 陳述式的累加與下限，不經過事件流程。
+  const sink = directSink(rawDatabase(store) as unknown as SqliteStore)
+  const fact = (
+    completed: number, failed: number, activeMs: number, tokenInput: number, tokenOutput: number,
+    tokenQuality: HistoryTokenQuality, tokenCacheRead: number, tokenCacheWrite: number,
+  ) => sink.daily({
+    localDate: '2026-01-01', petId: 'p', projectId: '', adapterId: 'codex',
+    completed, failed, activeMs, tokenInput, tokenOutput, tokenCacheRead, tokenCacheWrite, tokenQuality,
+  })
+  fact(1, 0, 1000, 10, 5, 'estimated', 2, 3)
+  fact(0, 1, 500, 1, 1, 'exact', 0, 0)
+  fact(0, 0, 0, -100, -1, 'none', -1, -50)
   const row = rawDatabase(store).prepare('SELECT * FROM daily_stats WHERE pet_id = ?').get('p')
   assert.ok(row)
   assert.equal(row.sessions_completed, 1)
@@ -476,9 +500,9 @@ test('single-statement daily upsert accumulates, floors at zero and merges quali
 })
 
 test('queueEvent micro-batches into one commit and isolates a failing event', (t) => {
-  const database = databasePath()
+  const database = databasePath(t)
   const store = new HistoryStore(database.filePath, { now: () => 2_000_000 })
-  t.after(() => { store.close(); removeTempTree(database.directory) })
+  t.after(() => store.close())
   let recorded = 0
   const base = { source: 'codex', sessionId: 's1', project: 'p', projectId: 'a'.repeat(32) } as const
   const onRecorded = () => { recorded += 1 }
@@ -510,9 +534,9 @@ function activeOracle(events: Array<{ state: string, timestamp: number }>): numb
 
 test('heartbeats roll up into one row per session-day with identical active time and rebuild result', (t) => {
   const start = Date.UTC(2026, 7, 13, 1, 0, 0)
-  const database = databasePath()
+  const database = databasePath(t)
   const store = new HistoryStore(database.filePath, { now: () => start + 10 * 24 * 3600_000, localDate: ts => new Date(ts).toISOString().slice(0, 10) })
-  t.after(() => { store.close(); removeTempTree(database.directory) })
+  t.after(() => store.close())
   let seed = 7
   const rand = () => { seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0; return seed / 2 ** 32 }
   const sent: Array<{ state: string, timestamp: number }> = []
@@ -540,9 +564,9 @@ test('heartbeats roll up into one row per session-day with identical active time
 
 test('heartbeat replays and stale heartbeats do not change state; tokens keep a real row', (t) => {
   const start = Date.UTC(2026, 7, 13, 1, 0, 0)
-  const database = databasePath()
+  const database = databasePath(t)
   const store = new HistoryStore(database.filePath, { now: () => start + 3600_000 })
-  t.after(() => { store.close(); removeTempTree(database.directory) })
+  t.after(() => store.close())
   assert.equal(store.recordEvent(event({ timestamp: start })), true)
   assert.equal(store.recordEvent(event({ state: 'tool-running', timestamp: start + 60_000 })), true)
   assert.equal(store.recordEvent(event({ state: 'tool-running', timestamp: start + 60_000 })), false)
@@ -557,9 +581,9 @@ test('heartbeat replays and stale heartbeats do not change state; tokens keep a 
 
 test('runtime prune deletes expired events and sessions in bounded batches', async (t) => {
   const now = Date.UTC(2026, 7, 13, 1, 0, 0)
-  const database = databasePath()
+  const database = databasePath(t)
   const store = new HistoryStore(database.filePath, { now: () => now, retentionDays: 30 })
-  t.after(() => { store.close(); removeTempTree(database.directory) })
+  t.after(() => store.close())
   const old = now - 60 * 24 * 3600_000
   const raw = rawDatabase(store)
   store.batch(() => {
@@ -583,18 +607,10 @@ test('runtime prune deletes expired events and sessions in bounded batches', asy
 test('v6 migration is set-based: 50k events rebuild identically to the legacy row-by-row logic within a time bound', (t) => {
   const now = Date.UTC(2026, 9, 26, 12)
   const localDate = (timestamp: number): string => new Date(timestamp).toISOString().slice(0, 10)
-  const database = databasePath()
+  const database = databasePath(t)
   const first = new HistoryStore(database.filePath, { now: () => now, localDate })
   first.close()
 
-  const moduleRequire = createRequire(import.meta.url)
-  const { DatabaseSync } = moduleRequire('node:sqlite') as {
-    DatabaseSync: new (filePath: string) => {
-      exec(sql: string): void
-      close(): void
-      prepare(sql: string): { all(...p: unknown[]): Array<Record<string, unknown>>, run(...p: unknown[]): unknown }
-    }
-  }
   const raw = new DatabaseSync(database.filePath)
   const EVENTS = 50_000
   const pets = ['aang-airbender', 'wolf', 'local-usage']
@@ -645,7 +661,7 @@ test('v6 migration is set-based: 50k events rebuild identically to the legacy ro
   const started = Date.now()
   const migrated = new HistoryStore(database.filePath, { now: () => now, localDate })
   const elapsedMs = Date.now() - started
-  t.after(() => { migrated.close(); removeTempTree(database.directory) })
+  t.after(() => migrated.close())
   t.diagnostic(`v6 rebuild of ${EVENTS} events: ${elapsedMs} ms`)
   assert.ok(elapsedMs < 10_000, `v6/v7 migration of ${EVENTS} events took ${elapsedMs} ms`)
 
@@ -695,13 +711,13 @@ test('v6 migration is set-based: 50k events rebuild identically to the legacy ro
 })
 
 test('a failed batch commit re-queues events in order, sheds heartbeats first and retries', async (t) => {
-  const database = databasePath()
+  const database = databasePath(t)
   const store = new HistoryStore(database.filePath, { now: () => 2_000_000 })
-  t.after(() => { store.close(); removeTempTree(database.directory) })
-  const priv = store as unknown as { transaction: (work: () => unknown) => unknown, queuedEvents: unknown[] }
-  const original = priv.transaction.bind(store)
+  t.after(() => store.close())
+  const priv = store as unknown as { database: { transaction: (work: () => unknown) => unknown } }
+  const original = priv.database.transaction.bind(priv.database)
   let failures = 1
-  priv.transaction = (work) => {
+  priv.database.transaction = (work) => {
     if (failures > 0) { failures -= 1; throw new Error('SQLITE_BUSY') }
     return original(work)
   }
@@ -712,8 +728,7 @@ test('a failed batch commit re-queues events in order, sheds heartbeats first an
   store.queueEvent({ ...base, state: 'thinking', timestamp: 1_000_000 })
   store.queueEvent({ ...base, state: 'success', timestamp: 1_001_000 })
   assert.equal(store.flushQueued(), 0)
-  assert.equal(priv.queuedEvents.length, 2, 'events survive the failed commit')
-  assert.equal(store.flushQueued(), 2, 'retry persists them')
+  assert.equal(store.flushQueued(), 2, 'events survive the failed commit and the retry persists them')
   assert.equal(store.getSummary('aang-airbender', undefined, 7).totals.sessionsCompleted, 1)
 })
 
@@ -727,8 +742,7 @@ test('trimQueuedEvents drops oldest heartbeats and never terminal events while h
 
 test('v8 migration adds the model column, model aggregates and token-time index to a v7 database, idempotently', (t) => {
   const now = Date.UTC(2026, 7, 13, 1, 0, 0)
-  const database = databasePath()
-  t.after(() => removeTempTree(database.directory))
+  const database = databasePath(t)
   const first = new HistoryStore(database.filePath, { now: () => now, localDate: () => '2026-08-13' })
   first.recordTokenUsageBatch([
     { adapterId: 'claude-code', agentId: 'claude', sourceEventId: 'a', occurredAt: now - 1_000, input: 30, output: 5, cacheRead: 2, quality: 'exact', model: 'claude-opus-4-5' },
@@ -771,9 +785,9 @@ test('v8 migration adds the model column, model aggregates and token-time index 
 
 test('model aggregates follow updates, moves, clear and rebuild, and usage blocks come from local rows', (t) => {
   let now = Date.UTC(2026, 7, 13, 10, 30, 0)
-  const database = databasePath()
+  const database = databasePath(t)
   const store = new HistoryStore(database.filePath, { now: () => now, localDate: timestamp => new Date(timestamp).toISOString().slice(0, 10), timezoneOffsetMinutes: () => 0 })
-  t.after(() => { store.close(); removeTempTree(database.directory) })
+  t.after(() => store.close())
   const base = { adapterId: 'claude-code', agentId: 'claude', quality: 'exact' as const }
   store.recordTokenUsage({ ...base, sourceEventId: 'm1', occurredAt: now - 20 * 60_000, input: 10, output: 1, model: 'claude-sonnet-4-5' })
   store.recordTokenUsage({ ...base, sourceEventId: 'm1', occurredAt: now - 20 * 60_000, input: 25, output: 4, model: 'claude-sonnet-4-5' })
@@ -799,8 +813,7 @@ test('model aggregates follow updates, moves, clear and rebuild, and usage block
 
 test('a v8 database whose model aggregate is missing or empty is rebuilt on open', (t) => {
   const now = Date.UTC(2026, 7, 13, 1, 0, 0)
-  const database = databasePath()
-  t.after(() => removeTempTree(database.directory))
+  const database = databasePath(t)
   const options = { now: () => now, localDate: () => '2026-08-13' }
   const first = new HistoryStore(database.filePath, options)
   first.recordTokenUsage({ adapterId: 'codex', agentId: 'codex', sourceEventId: 'a', occurredAt: now - 1_000, input: 8, output: 2, quality: 'exact', model: 'gpt-5-codex' })
@@ -826,4 +839,37 @@ test('model ids that look like paths, drives or placeholders are rejected', () =
   ]) {
     assert.equal(safeModelId(bad), '', String(bad))
   }
+})
+
+test('history v3 migration moves per-pet token usage into the shared local-usage bucket', (t) => {
+  const now = Date.UTC(2026, 7, 13, 1, 0, 0)
+  const database = databasePath(t)
+  const first = new HistoryStore(database.filePath, { now: () => now })
+  first.recordTokenUsage({ adapterId: 'codex', agentId: 'codex', sessionId: 's', sourceEventId: 'u', occurredAt: now, input: 10, output: 5, quality: 'exact' })
+  first.close()
+  const raw = new DatabaseSync(database.filePath)
+  raw.exec("UPDATE events SET pet_id = 'wolf'; UPDATE daily_stats SET pet_id = 'wolf'; DELETE FROM schema_migrations WHERE version = 3;")
+  raw.close()
+
+  const migrated = new HistoryStore(database.filePath, { now: () => now })
+  t.after(() => migrated.close())
+  assert.equal(migrated.getSummary('another-pet').totals.tokenInput, 10)
+  const pets = rawDatabase(migrated).prepare("SELECT pet_id FROM events UNION SELECT pet_id FROM daily_stats").all().map(row => row.pet_id)
+  assert.deepEqual(pets, ['local-usage'])
+})
+
+test('history v4 migration marks a session with a success event as succeeded', (t) => {
+  const now = Date.UTC(2026, 7, 13, 1, 0, 0)
+  const database = databasePath(t)
+  const first = new HistoryStore(database.filePath, { now: () => now })
+  first.recordEvent(event({ eventId: 'finish', state: 'success', timestamp: now }))
+  first.close()
+  const raw = new DatabaseSync(database.filePath)
+  raw.exec("UPDATE sessions SET terminal_state = 'error', ended_at = NULL, pet_id = 'stale'; DELETE FROM schema_migrations WHERE version = 4;")
+  raw.close()
+
+  const repaired = new HistoryStore(database.filePath, { now: () => now })
+  t.after(() => repaired.close())
+  const session = rawDatabase(repaired).prepare('SELECT terminal_state, ended_at, pet_id FROM sessions').get()!
+  assert.deepEqual([session.terminal_state, session.ended_at, session.pet_id], ['success', now, 'aang-airbender'])
 })

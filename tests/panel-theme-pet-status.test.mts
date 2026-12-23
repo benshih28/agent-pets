@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { derivePetStatusColors, parsePanelThemes, PanelThemeValidationError, PET_BUBBLE_SURFACE_ALPHA, PET_PILL_SURFACE_ALPHA, PET_PILL_TRACK_ALPHA, PET_STATUS_TOKENS, petStatusProperties } from '../electron/plugin-panel-themes.ts'
-import { contrastRatio, compositeColor, parsePanelThemeColor, type PanelThemeRgba } from '../electron/panel-theme-color.ts'
+import { derivePetStatusColors, parsePanelThemes, PanelThemeValidationError, PET_BUBBLE_SURFACE_ALPHA, PET_PILL_SURFACE_ALPHA, PET_PILL_TRACK_ALPHA, PET_STATUS_TOKENS, petStatusProperties } from '#shared/panel-theme/panel-themes.ts'
+import { contrastRatio, compositeColor, parsePanelThemeColor, type PanelThemeRgba } from '#shared/panel-theme/color.ts'
 import { petThemeTargetProperties } from '../src/utils/panel-theme-css.ts'
 import { CONTEXTS, tokenMap } from '../scripts/check-contrast.mjs'
-import { PANEL_THEME_COLOR_PROPERTIES, PET_STATUS_PROPERTIES, PET_THEME_COLOR_PROPERTIES } from '../src/types/panel-theme.ts'
+import { PANEL_THEME_COLOR_PROPERTIES, PET_STATUS_PROPERTIES, PET_THEME_COLOR_PROPERTIES } from '#shared/types/panel-theme.ts'
 import { DARK_COLORS, LIGHT_COLORS, theme } from './support/panel-theme-fixtures.mts'
 
 const color = (value: string): PanelThemeRgba => {
@@ -108,7 +108,7 @@ test('the pet window receives exactly the palette properties its CSS reaches', (
     assert.ok(CONTEXTS[context].includes('.desktop-pet'))
   }
   assert.deepEqual([...reached].sort(), [...PET_THEME_COLOR_PROPERTIES].sort())
-  const tokens = readFileSync('src/styles/tokens.css', 'utf8')
+  const tokens = readFileSync('shared/styles/tokens.css', 'utf8')
   assert.match(tokens, new RegExp(`--pet-bubble-surface: color-mix\\(in srgb, var\\(--color-surface\\) ${Math.round(PET_BUBBLE_SURFACE_ALPHA * 100)}%, transparent\\);`))
   assert.match(tokens, new RegExp(`--organic-status-surface: color-mix\\(in srgb, var\\(--color-surface\\) ${Math.round(PET_PILL_SURFACE_ALPHA * 100)}%, transparent\\);`))
   assert.match(tokens, new RegExp(`--organic-status-track: color-mix\\(in srgb, var\\(--color-text\\) ${Math.round(PET_PILL_TRACK_ALPHA * 100)}%, transparent\\);`))

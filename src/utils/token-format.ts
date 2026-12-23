@@ -1,4 +1,4 @@
-import { formatNumber } from './intl-format.ts'
+import { formatNumber } from '#src/utils/intl-format.ts'
 
 export type TokenFormatMode = 'compact' | 'full'
 

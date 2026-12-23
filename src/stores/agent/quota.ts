@@ -1,7 +1,10 @@
 import { computed, ref, shallowRef } from 'vue'
-import { t, translateBackendError } from '@/i18n'
-import { isQuotaFamilyKey } from '@/types/agent'
-import { forecastQuota, recordQuotaSample, type QuotaForecast, type QuotaSeries } from '@/utils/quota-forecast'
+import type { ElectronAPI } from '#shared/ipc/contract.ts'
+import { backend } from '#src/backend.ts'
+import { t, translateBackendError } from '#src/i18n.ts'
+import { isQuotaFamilyKey, QUOTA_FAMILY_KEYS } from '#shared/types/agent.ts'
+import { QUOTA_ERROR_KINDS, type QuotaErrorKind } from '#shared/types/quota.ts'
+import { forecastQuota, recordQuotaSample, type QuotaForecast, type QuotaSeries } from '#src/utils/quota-forecast.ts'
 
 // Kept at/below main's quota cache TTL; otherwise the two throttles stack and the meter lags.
 export const QUOTA_REFRESH_MS = 2 * 60_000
@@ -12,9 +15,11 @@ export const QUOTA_SETTLE_MIN_INTERVAL_MS = 45_000
 const MAX_QUOTA_WINDOWS = 32
 const MAX_QUOTA_TEXT_LENGTH = 96
 
-type QuotaUsage = Awaited<ReturnType<NonNullable<Window['electronAPI']>['getQuotaUsage']>>
-type QuotaProviderErrorKind = NonNullable<QuotaUsage['providers'][number]['errorKind']>
-const QUOTA_ERROR_KINDS = new Set<string>(['not-signed-in', 'expired', 'timeout', 'rate-limited', 'unavailable'])
+type QuotaUsage = Awaited<ReturnType<ElectronAPI['getQuotaUsage']>>
+
+function isQuotaErrorKind(value: unknown): value is QuotaErrorKind {
+  return (QUOTA_ERROR_KINDS as readonly unknown[]).includes(value)
+}
 
 function normalizeQuotaUsage(value: unknown): QuotaUsage | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
@@ -24,7 +29,7 @@ function normalizeQuotaUsage(value: unknown): QuotaUsage | null {
 
   const providers: QuotaUsage['providers'] = []
   const seen = new Set<string>()
-  for (const candidate of raw.providers.slice(0, 2)) {
+  for (const candidate of raw.providers.slice(0, QUOTA_FAMILY_KEYS.length)) {
     if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) continue
     const provider = candidate as Record<string, unknown>
     if (!isQuotaFamilyKey(provider.id) || seen.has(provider.id)) continue
@@ -58,7 +63,7 @@ function normalizeQuotaUsage(value: unknown): QuotaUsage | null {
       ...(typeof provider.plan === 'string' ? { plan: provider.plan.slice(0, MAX_QUOTA_TEXT_LENGTH) } : {}),
       windows,
       ...(typeof provider.error === 'string' ? { error: provider.error.slice(0, 240) } : {}),
-      ...(QUOTA_ERROR_KINDS.has(provider.errorKind as string) ? { errorKind: provider.errorKind as QuotaProviderErrorKind } : {}),
+      ...(isQuotaErrorKind(provider.errorKind) ? { errorKind: provider.errorKind } : {}),
       ...(typeof provider.fetchedAt === 'string' && Number.isFinite(Date.parse(provider.fetchedAt))
         ? { fetchedAt: new Date(provider.fetchedAt).toISOString() }
         : {}),
@@ -73,7 +78,6 @@ export function useQuota() {
   const quotaLoading = ref(false)
   const quotaError = ref('')
   const quotaThrottleSec = ref<number | null>(null)
-  const quotaCheckedAt = ref(0)
   const quotaStaleSignal = ref(0)
   let quotaRequestedAt = 0
 
@@ -140,7 +144,8 @@ export function useQuota() {
   }
 
   async function refreshQuota(force = false) {
-    if (!window.electronAPI?.getQuotaUsage || quotaLoading.value) return quotaUsage.value
+    const api = backend()
+    if (!api || quotaLoading.value) return quotaUsage.value
     const now = Date.now()
     if (!force && quotaUsage.value && now - quotaRequestedAt < QUOTA_REFRESH_MS) return quotaUsage.value
     quotaLoading.value = true
@@ -148,13 +153,12 @@ export function useQuota() {
     quotaThrottleSec.value = null
     quotaRequestedAt = now
     try {
-      const usage = await window.electronAPI.getQuotaUsage(force)
+      const usage = await api.getQuotaUsage(force)
       const throttled = (usage as { throttled?: { retryInSec?: unknown } } | null)?.throttled?.retryInSec
       if (typeof throttled === 'number' && Number.isFinite(throttled)) quotaThrottleSec.value = Math.max(1, Math.round(throttled))
       if (!setQuotaUsage(usage)) {
         quotaError.value = 'Quota service returned invalid data.'
       }
-      quotaCheckedAt.value = Date.now()
       return quotaUsage.value
     } catch (error) {
       quotaError.value = translateBackendError(error instanceof Error ? error.message : t('quotaLoadFailed'))
@@ -169,7 +173,6 @@ export function useQuota() {
     quotaLoading,
     quotaError,
     quotaThrottleSec,
-    quotaCheckedAt,
     quotaByFamily,
     quotaStaleSignal,
     quotaForecast,

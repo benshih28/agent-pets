@@ -1,34 +1,20 @@
 import assert from 'node:assert/strict'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { zipSync, type Zippable } from 'fflate'
 import { parsePetBehaviorManifest } from '../electron/pet-behavior-manifest.ts'
 import { sanitizePetId } from '../electron/pet-id.ts'
-import {
-  PET_IMPORT_STAGING_DIRNAME,
-  PetImportStaging,
-  parsePetZip,
-  parseUntrustedJson,
-  type ParsedPetKit,
-  type ParsePetZipOptions,
-} from '../electron/pet-import.ts'
+import { parsePetZip, parseUntrustedJson, type ParsedPetKit, type ParsePetZipOptions } from '../electron/pet-import/kit.ts'
+import { PET_IMPORT_STAGING_DIRNAME, PetImportStaging } from '../electron/pet-import/staging.ts'
 import { linkDirectory } from './support/fs-capabilities.mts'
-import { removeTempTree } from './support/temp-dir.mts'
+import { removeTempTree, tempDirectory } from './support/temp-dir.mts'
+import { pngHeader } from './support/png-header.mts'
 
 const text = (value: string) => new TextEncoder().encode(value)
 
-function png(width: number, height: number): Uint8Array {
-  const bytes = new Uint8Array(64)
-  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52])
-  new DataView(bytes.buffer).setUint32(16, width)
-  new DataView(bytes.buffer).setUint32(20, height)
-  return bytes
-}
-
-const V1 = png(1536, 208 * 9)
-const V2 = png(1536, 208 * 11)
+const V1 = pngHeader(1536, 208 * 9, 64)
+const V2 = pngHeader(1536, 208 * 11, 64)
 
 const OPTIONS: ParsePetZipOptions = {
   limits: { maxZipBytes: 10 * 1024 * 1024, maxEntries: 64, maxUncompressedBytes: 25 * 1024 * 1024, maxJsonBytes: 256 * 1024, maxImageBytes: 20 * 1024 * 1024 },
@@ -120,7 +106,7 @@ test('rejects ambiguous, oversized or hostile kits before writing anything', () 
   assert.deepEqual(parsePetZip(kit({ id: 'x' }, {}), OPTIONS), { ok: false, error: 'No spritesheet image found in this zip' })
   const bigJson = parsePetZip(zipSync({ 'pet.json': text(`{"pad":"${'a'.repeat(300 * 1024)}"}`), 'a.png': V2 }), OPTIONS)
   assert.deepEqual(bigJson, { ok: false, error: 'pet.json exceeds the 256 KB safety limit' })
-  assert.equal(parsePetZip(kit({ id: 'x' }, { 'a.png': png(192 * 32, 208 * 64) }), OPTIONS).ok, false)
+  assert.equal(parsePetZip(kit({ id: 'x' }, { 'a.png': pngHeader(192 * 32, 208 * 64, 64) }), OPTIONS).ok, false)
   assert.equal(parsePetZip(zipSync({ '../pet.json': text('{}'), 'a.png': V2 }), OPTIONS).ok, false)
   const mac = parsed({ id: 'mac' }, { '__MACOSX/._a.png': text('junk'), 'a.png': V2 })
   assert.equal(mac.atlas.version, 2)
@@ -134,12 +120,6 @@ test('prefers the declared spritesheet next to pet.json', () => {
   }), OPTIONS)
   assert.equal(pet.ok && pet.pet.atlas.version, 2)
 })
-
-function tempRoot(t: { after(fn: () => void): void }): string {
-  const root = mkdtempSync(join(tmpdir(), 'agent-pets-import-'))
-  t.after(() => removeTempTree(root))
-  return root
-}
 
 function staging(root: string, builtIn: string[] = []): PetImportStaging {
   return new PetImportStaging({ root, sanitizePetId: OPTIONS.sanitizePetId, builtinPetIds: async () => builtIn, ttlMs: 60_000 })
@@ -155,7 +135,7 @@ function stagingEntries(root: string): string[] {
 }
 
 test('stages privately, previews, and installs atomically with the detected version', async t => {
-  const root = tempRoot(t)
+  const root = tempDirectory(t, 'agent-pets-import-')
   const importer = staging(root)
   const preview = await importer.stage(parsed({ id: 'fox', displayName: 'Fox' }))
   assert.match(preview.token, /^[0-9a-f]{32}$/)
@@ -183,7 +163,7 @@ test('stages privately, previews, and installs atomically with the detected vers
 })
 
 test('a duplicate id is never overwritten silently: replace or keep both', async t => {
-  const root = tempRoot(t)
+  const root = tempDirectory(t, 'agent-pets-import-')
   const importer = staging(root)
   const first = await importer.stage(parsed({ id: 'fox', displayName: 'Fox' }, { 'a.png': V1 }))
   assert.equal((await importer.commit(first.token, 'install', first.expectedState)).ok, true)
@@ -205,7 +185,7 @@ test('a duplicate id is never overwritten silently: replace or keep both', async
 })
 
 test('built-in ids can only be kept beside', async t => {
-  const root = tempRoot(t)
+  const root = tempDirectory(t, 'agent-pets-import-')
   const importer = staging(root, ['aang-airbender'])
   const preview = await importer.stage(parsed({ id: 'aang-airbender', displayName: 'Aang' }))
   assert.equal(preview.conflict?.builtIn, true)
@@ -215,7 +195,7 @@ test('built-in ids can only be kept beside', async t => {
 })
 
 test('a destination that changes after the preview is re-checked (TOCTOU) and re-prompted', async t => {
-  const root = tempRoot(t)
+  const root = tempDirectory(t, 'agent-pets-import-')
   const importer = staging(root)
   const preview = await importer.stage(parsed({ id: 'owl' }))
   mkdirSync(join(root, 'custom', 'owl'), { recursive: true })
@@ -237,7 +217,7 @@ test('a destination that changes after the preview is re-checked (TOCTOU) and re
 })
 
 test('a failed replace restores the previous pet and leaves no partial folders', async t => {
-  const root = tempRoot(t)
+  const root = tempDirectory(t, 'agent-pets-import-')
   let calls = 0
   const importer = new PetImportStaging({
     root,
@@ -261,7 +241,7 @@ test('a failed replace restores the previous pet and leaves no partial folders',
 })
 
 test('if rolling back a failed replace also fails, the backup survives and is restored later', async t => {
-  const root = tempRoot(t)
+  const root = tempDirectory(t, 'agent-pets-import-')
   let calls = 0
   const options = { root, sanitizePetId, builtinPetIds: async () => [] as string[] }
   const importer = new PetImportStaging({
@@ -299,7 +279,7 @@ test('pet ids that are not portable folder names are rejected', () => {
 })
 
 test('a staged directory that vanished fails cleanly', async t => {
-  const root = tempRoot(t)
+  const root = tempDirectory(t, 'agent-pets-import-')
   const importer = staging(root)
   const preview = await importer.stage(parsed({ id: 'gnat' }))
   removeTempTree(importer.previewDirectory(preview.token)!)
@@ -308,7 +288,7 @@ test('a staged directory that vanished fails cleanly', async t => {
 })
 
 test('cancel and a new import discard staged files', async t => {
-  const root = tempRoot(t)
+  const root = tempDirectory(t, 'agent-pets-import-')
   const importer = staging(root)
   const first = await importer.stage(parsed({ id: 'a' }))
   const second = await importer.stage(parsed({ id: 'b' }))
@@ -320,7 +300,7 @@ test('cancel and a new import discard staged files', async t => {
 })
 
 test('startup recovery restores interrupted replaces and removes only our own stale entries', async t => {
-  const root = tempRoot(t)
+  const root = tempDirectory(t, 'agent-pets-import-')
   const stagingRoot = join(root, PET_IMPORT_STAGING_DIRNAME)
   const hex = 'a'.repeat(32)
   mkdirSync(join(stagingRoot, `stage-${hex}`), { recursive: true })
@@ -347,7 +327,7 @@ test('startup recovery restores interrupted replaces and removes only our own st
 })
 
 test('a symlinked staging root is refused', async t => {
-  const root = tempRoot(t)
+  const root = tempDirectory(t, 'agent-pets-import-')
   const elsewhere = join(root, 'elsewhere')
   mkdirSync(elsewhere)
   linkDirectory(elsewhere, join(root, PET_IMPORT_STAGING_DIRNAME))

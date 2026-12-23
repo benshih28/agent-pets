@@ -1,5 +1,5 @@
 import { computed, onUnmounted, ref } from 'vue'
-import type { AgentState } from '@/types/agent'
+import { isWaitingState, type AgentState } from '#shared/types/agent.ts'
 
 export function usePetFidget(isPaused: () => boolean, state: () => AgentState) {
   const isFidgeting = ref(false)
@@ -41,7 +41,7 @@ export function usePetFidget(isPaused: () => boolean, state: () => AgentState) {
 }
 
 export function usePetUrgency(isPaused: () => boolean, state: () => AgentState, since: () => number | undefined) {
-  const isWaiting = computed(() => state() === 'waiting-permission' || state() === 'waiting-input')
+  const isWaiting = computed(() => isWaitingState(state()))
   const urgencyTick = ref(Date.now())
   let urgencyTimer: ReturnType<typeof setInterval> | null = null
 

@@ -4,13 +4,21 @@ import globals from 'globals'
 import tseslint from 'typescript-eslint'
 import pluginVue from 'eslint-plugin-vue'
 import vueParser from 'vue-eslint-parser'
-import { nodeTestClosure } from './scripts/node-test-closure.mjs'
 
 const root = fileURLToPath(new URL('.', import.meta.url))
 const vueFiles = ['src/**/*.vue']
-const tsFiles = ['src/**/*.ts', 'electron/**/*.ts', 'tests/**/*.mts', 'vite.config.mts']
+const tsFiles = ['shared/**/*.ts', 'src/**/*.ts', 'electron/**/*.ts', 'tests/**/*.mts', 'vite.config.mts']
 
-const nodeClosure = nodeTestClosure(root).filter(file => file.endsWith('.ts'))
+const typeEscapeRestrictions = [
+  { selector: 'TSAsExpression > TSNeverKeyword.typeAnnotation', message: '不要用 `as never` 跳過型別檢查：測試假物件用 tests/support 的 helper，刻意的非法輸入用 `invalid<T>()`。' },
+  { selector: 'TSTypeAssertion > TSNeverKeyword.typeAnnotation', message: '不要用 `<never>` 跳過型別檢查。' },
+]
+const backendMessage = '畫面端只由 src/backend.ts 讀取 electronAPI，其他地方用 `backend()`。'
+const backendRestrictions = [
+  { selector: 'MemberExpression[property.name="electronAPI"]', message: backendMessage },
+  { selector: 'MemberExpression[property.value="electronAPI"]', message: backendMessage },
+  { selector: 'ObjectPattern > Property[key.name="electronAPI"]', message: backendMessage },
+]
 
 export default tseslint.config(
   { ignores: ['dist/**', 'dist-electron/**', 'release/**', 'node_modules/**', 'tests/fixtures/**', 'docs/plugins/examples/**', 'public/**', '.claude/**', '.playwright-mcp/**'] },
@@ -47,34 +55,7 @@ export default tseslint.config(
       // `<Transition>` 以 key 切換子節點（v-else-if 在 Transition 本身），不是子節點上的 v-if/v-show。
       'vue/require-toggle-inside-transition': 'off',
       '@typescript-eslint/no-explicit-any': 'error',
-      'no-restricted-syntax': ['error',
-        { selector: 'TSAsExpression > TSNeverKeyword.typeAnnotation', message: '不要用 `as never` 跳過型別檢查：測試假物件用 tests/support 的 helper，刻意的非法輸入用 `invalid<T>()`。' },
-        { selector: 'TSTypeAssertion > TSNeverKeyword.typeAnnotation', message: '不要用 `<never>` 跳過型別檢查。' },
-      ],
-    },
-  },
-
-  {
-    files: ['src/**/*.ts', 'src/**/*.vue'],
-    ignores: nodeClosure,
-    rules: {
-      'no-restricted-imports': ['error', {
-        // `../../electron/*` 是 src 之外的檔案，沒有 `@/` 可用。
-        patterns: [{ group: ['./*', '../*', '.', '!../**/electron/*'], message: 'src 內的 import 一律使用 `@/`（conventions §1）。' }],
-      }],
-    },
-  },
-  {
-    files: nodeClosure,
-    rules: {
-      'no-restricted-imports': 'off',
-      '@typescript-eslint/no-restricted-imports': ['error', {
-        patterns: [{
-          group: ['@/*'],
-          allowTypeImports: true,
-          message: '此檔案會被 tests/*.test.mts 以 Node 直接載入，執行期 import 必須用相對路徑（`@/` 只能用在 import type）。',
-        }],
-      }],
+      'no-restricted-syntax': ['error', ...typeEscapeRestrictions],
     },
   },
 
@@ -82,6 +63,12 @@ export default tseslint.config(
   {
     files: ['src/env.d.ts'],
     rules: { '@typescript-eslint/no-empty-object-type': 'off', '@typescript-eslint/no-explicit-any': 'off' },
+  },
+
+  {
+    files: ['src/**/*.ts', 'src/**/*.vue'],
+    ignores: ['src/backend.ts'],
+    rules: { 'no-restricted-syntax': ['error', ...typeEscapeRestrictions, ...backendRestrictions] },
   },
 
   {

@@ -6,7 +6,7 @@ import {
   computePanelPlacement,
   fitPanelHeight,
   shouldHidePanelOnBlur,
-} from '../src/utils/panel-layout.ts'
+} from '#shared/utils/panel-layout.ts'
 
 const inside = (rect: { x: number; y: number; width: number; height: number }, area: { x: number; y: number; width: number; height: number }) =>
   rect.x >= area.x && rect.y >= area.y && rect.x + rect.width <= area.x + area.width && rect.y + rect.height <= area.y + area.height

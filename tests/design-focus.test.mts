@@ -5,7 +5,7 @@ import { join } from 'node:path'
 
 const root = join(import.meta.dirname, '..', 'src')
 const base = readFileSync(join(root, 'styles', 'base.css'), 'utf8')
-const tokens = readFileSync(join(root, 'styles', 'tokens.css'), 'utf8')
+const tokens = readFileSync(join(root, '..', 'shared', 'styles', 'tokens.css'), 'utf8')
 const ui = join(root, 'components', 'ui')
 
 test('base.css ships a global zero-specificity :focus-visible ring built from tokens', () => {

@@ -1,6 +1,6 @@
 // 單行「11/2（週一）」比預設寬度的日欄還寬，所以拆成日期行與選用的星期行。
 
-import { dateTimeFormatter } from './intl-format.ts'
+import { dateTimeFormatter } from '#src/utils/intl-format.ts'
 
 export interface AxisLabelParts {
   date: string

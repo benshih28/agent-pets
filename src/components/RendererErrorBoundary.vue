@@ -1,19 +1,20 @@
 <script setup lang="ts">
 import { onErrorCaptured, ref } from 'vue'
-import { t } from '@/i18n'
-import Button from '@/components/ui/Button.vue'
-import Icon from '@/components/ui/Icon.vue'
+import { backend } from '#src/backend.ts'
+import { t } from '#src/i18n.ts'
+import Button from '#src/components/ui/Button.vue'
+import Icon from '#src/components/ui/Icon.vue'
 
 const failed = ref(false)
 
 onErrorCaptured(() => {
-  // The error itself is reported by app.config.errorHandler.
+  // 不回傳 false：錯誤要繼續傳到 app.config.errorHandler 才會回報給主程序。
   failed.value = true
-  return false
 })
 
 function reload() {
-  if (window.electronAPI?.reloadRenderer) window.electronAPI.reloadRenderer()
+  const api = backend()
+  if (api) api.reloadRenderer()
   else window.location.reload()
 }
 </script>

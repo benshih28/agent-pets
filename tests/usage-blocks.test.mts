@@ -6,7 +6,7 @@ import {
   USAGE_BLOCK_MS,
   usageBlockView,
   type UsageBlockEntry,
-} from '../src/utils/usage-blocks.ts'
+} from '#shared/utils/usage-blocks.ts'
 
 const HOUR = 60 * 60 * 1000
 const MINUTE = 60 * 1000

@@ -1,28 +1,35 @@
+import { readClock } from './read-clock.ts'
 import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { writeFileAtomicSync } from './atomic-file-write.ts'
-import { renameSyncWithRetry } from './fs-rename.ts'
+import { CodedError } from './coded-error.ts'
+import { isPathInside } from './path-inside.ts'
+import { writeFileAtomicSync } from './storage/atomic-file-write.ts'
+import { renameSyncWithRetry } from './storage/fs-rename.ts'
 import { zipSync } from 'fflate'
 import { guardArchive } from './archive-guard.ts'
 import { parsePluginManifest } from './plugin-manifest.ts'
-import { rasterImageTypeIn, type RasterImageType } from './raster-image.ts'
-import { checkPanelThemePackagedImage, isWoff2, panelThemeAssetPaths, PANEL_THEME_FONT_MAX_BYTES, PANEL_THEME_IMAGE_MAX_BYTES } from './plugin-panel-themes.ts'
+import { rasterImageTypeIn, type RasterImageType } from '#shared/utils/raster-image.ts'
+import { checkPanelThemePackagedImage, isWoff2, panelThemeAssetPaths, PANEL_THEME_FONT_MAX_BYTES, PANEL_THEME_IMAGE_MAX_BYTES } from '#shared/panel-theme/panel-themes.ts'
 import { verifyPluginSignature } from './plugin-signature.ts'
-import type { PluginManifest, PluginRuntimeState } from '../src/types/plugin.ts'
-import type { PluginRegistryError } from '../src/types/ipc.ts'
-import { isPluginId, isKeyFingerprint, isSemverCore } from '../src/types/id-patterns.ts'
-import { isRecord } from './value-guards.ts'
+import { comparePluginSemver } from './plugin-catalog.ts'
+import type { PluginInstallKind, PluginInstallPlan, PluginManifest, PluginRuntimeState } from '#shared/types/plugin.ts'
+import type { PluginRegistryError } from '#shared/types/ipc.ts'
+import { isPluginId, isKeyFingerprint, isSemverCore } from '#shared/types/id-patterns.ts'
+import { isRecord } from '#shared/utils/value-guards.ts'
 import { PLUGIN_STORAGE_DIRECTORY_NAMES } from './plugin-storage-directory.ts'
-import { grantedPermissionUnits } from '../src/utils/plugin-permission-units.ts'
+import { grantedPermissionUnits } from '#shared/utils/plugin-permission-units.ts'
+import { isErrorCode, readRegularJson } from './storage/json-file.ts'
+import { ensureRealDirectory, isRealDirectory, isRedirected } from './storage/directory.ts'
+import { readRegularBytes } from './storage/regular-bytes.ts'
 
 export const PLUGIN_ARCHIVE_MAX_BYTES = 5 * 1024 * 1024
 export const PLUGIN_ARCHIVE_SKIN_MAX_BYTES = 25 * 1024 * 1024
 export const PLUGIN_ARCHIVE_SKIN_IMAGE_MAX_BYTES = 20 * 1024 * 1024
 export const PLUGIN_ARCHIVE_MAX_FILES = 64
 export const PLUGIN_REGISTRY_FILENAME = 'registry.json'
-
-export type PluginInstallKind = 'new' | 'update' | 'downgrade' | 'reinstall' | 'incompatible'
+/** 等待確認的安裝計畫把檔案留在記憶體裡；超過總量就丟掉最舊的。至少要容得下一個最大的套件。 */
+export const PLUGIN_PENDING_PLANS_MAX_BYTES = 2 * PLUGIN_ARCHIVE_SKIN_MAX_BYTES
 
 export interface PluginRegistryEntry {
   id: string
@@ -35,49 +42,37 @@ export interface PluginRegistryEntry {
   trustedKeyFingerprint?: string
 }
 
-export interface PluginInstallPlan {
-  token: string
-  kind: PluginInstallKind
-  pluginId?: string
-  name?: PluginManifest['name']
-  version?: string
-  author?: string
-  previousVersion?: string
-  permissions?: PluginManifest['permissions']
-  contributes?: PluginManifest['contributes']
-  addedPermissions: string[]
-  requiresReconsent: boolean
-  signatureStatus?: 'unsigned' | 'valid'
-  signatureFingerprint?: string
-  previousTrustedFingerprint?: string
-  signatureChange?: 'first-trust' | 'unsigned-to-signed' | 'key-changed' | 'signed-to-unsigned' | 'unchanged' | 'developer-unverified'
-  requiresSignatureConfirmation?: boolean
-  developerMode?: boolean
-}
-
-export type { PluginRegistryError } from '../src/types/ipc.ts'
+export type { PluginRegistryError } from '#shared/types/ipc.ts'
 
 export type PluginRegistryResult<T> = { ok: true; value: T } | { ok: false; error: PluginRegistryError; diagnostic?: string }
 
 interface PreparedPlan {
   publicPlan: PluginInstallPlan
-  files: Map<string, Uint8Array>
-  manifest: PluginManifest | null
+  /** 不相容的計畫沒有可安裝的內容。 */
+  payload: { manifest: PluginManifest; files: Map<string, Uint8Array>; sourceFolder?: string } | null
+  bytes: number
   createdAt: number
 }
+
+export type PluginRegistryInstallResult = PluginRegistryResult<PluginRegistryEntry> & { sourceFolder?: string }
+
+type UnkeyedPlan<Plan = PluginInstallPlan> = Plan extends unknown ? Omit<Plan, 'token'> : never
 
 const ALLOWED_EXTENSIONS = ['.js', '.json', '.png', '.webp', '.html', '.css', '.woff2'] as const
 const PLAN_TTL_MS = 10 * 60 * 1_000
 const REGISTRY_MAX_BYTES = 1024 * 1024
 
-function compareVersions(left: string, right: string): number {
-  const a = left.split('.').map(Number)
-  const b = right.split('.').map(Number)
-  for (let index = 0; index < 3; index += 1) {
-    const difference = (a[index] ?? 0) - (b[index] ?? 0)
-    if (difference !== 0) return Math.sign(difference)
-  }
-  return 0
+const RUNTIME_STATES: readonly unknown[] = ['installed', 'enabled', 'disabled_crashed', 'incompatible'] satisfies PluginRuntimeState[]
+
+function isRuntimeState(value: unknown): value is PluginRuntimeState {
+  return RUNTIME_STATES.includes(value)
+}
+
+/** 已信任的簽章指紋；舊版紀錄沒有 `trustedKeyFingerprint`，以驗證通過的簽章指紋代替。 */
+export function trustedKeyOf(
+  entry: Pick<PluginRegistryEntry, 'signatureStatus' | 'signatureFingerprint' | 'trustedKeyFingerprint'> | undefined,
+): string | undefined {
+  return entry?.trustedKeyFingerprint ?? (entry?.signatureStatus === 'valid' ? entry.signatureFingerprint : undefined)
 }
 
 // 比寵物 spritesheet 的白名單窄，不含 JPEG。
@@ -87,34 +82,29 @@ function hasRasterSignature(data: Uint8Array): boolean {
   return rasterImageTypeIn(data, PLUGIN_ARCHIVE_RASTER_TYPES) !== null
 }
 
-function regularDirectory(directory: string): boolean {
-  try {
-    const stat = fs.lstatSync(directory)
-    return stat.isDirectory() && !stat.isSymbolicLink()
-  } catch (error) {
-    if (isFsError(error, 'ENOENT')) return false
-    throw error
-  }
+function unsafePath(message: string): CodedError<'filesystem_unsafe'> {
+  return new CodedError('filesystem_unsafe', message)
 }
 
-function isFsError(error: unknown, code: string): boolean {
-  return Boolean(error && typeof error === 'object' && 'code' in error && error.code === code)
+// ELOOP 是 O_NOFOLLOW 或 symlink 迴圈回報的系統錯誤。
+function isUnsafePathError(error: unknown): boolean {
+  return isErrorCode(error, 'filesystem_unsafe') || isErrorCode(error, 'ELOOP')
 }
 
 function ensureDirectory(directory: string): void {
-  try {
-    fs.mkdirSync(directory, { recursive: true, mode: 0o700 })
-  } catch (error) {
-    if (!isFsError(error, 'EEXIST')) throw error
-  }
-  const stat = fs.lstatSync(directory)
-  if (!stat.isDirectory() || stat.isSymbolicLink()) throw new TypeError('unsafe plugin directory')
+  ensureRealDirectory(directory, () => unsafePath('unsafe plugin directory'), { recursive: true })
 }
 
 function assertSafeExistingDirectory(directory: string): void {
-  if (!regularDirectory(directory)) throw new TypeError('unsafe plugin directory')
-  const real = fs.realpathSync(directory)
-  if (path.resolve(real) !== path.resolve(directory)) throw new TypeError('plugin directory path is redirected')
+  if (!isRealDirectory(directory)) throw unsafePath('unsafe plugin directory')
+  if (isRedirected(directory)) throw unsafePath('plugin directory path is redirected')
+}
+
+// 只用在提交點之後與暫存目錄：刪不掉就留給下一次清掃，不影響已完成的操作。
+function discardDirectory(directory: string): void {
+  try {
+    if (fs.lstatSync(directory).isDirectory()) fs.rmSync(directory, { recursive: true, force: true })
+  } catch {}
 }
 
 function atomicWriteJson(filePath: string, value: unknown): void {
@@ -125,26 +115,16 @@ function atomicWriteJson(filePath: string, value: unknown): void {
 }
 
 function readRegistry(filePath: string): Record<string, PluginRegistryEntry> {
-  let stat: fs.Stats
-  try {
-    stat = fs.lstatSync(filePath)
-  } catch (error) {
-    if (isFsError(error, 'ENOENT')) return {}
-    throw error
-  }
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > REGISTRY_MAX_BYTES) throw new TypeError('unsafe plugin registry')
-  let value: unknown
-  try {
-    value = JSON.parse(fs.readFileSync(filePath, 'utf8')) as unknown
-  } catch {
-    throw new TypeError('invalid plugin registry')
-  }
+  const read = readRegularJson(filePath, REGISTRY_MAX_BYTES)
+  if (read.status === 'missing') return {}
+  if (read.status === 'unsafe') throw read.error ?? unsafePath('unsafe plugin registry')
+  const value = read.status === 'ok' ? read.value : null
   if (!isRecord(value) || !isRecord(value.plugins)) throw new TypeError('invalid plugin registry')
   const entries: Record<string, PluginRegistryEntry> = {}
   for (const [id, raw] of Object.entries(value.plugins)) {
     if (!isPluginId(id) || !isRecord(raw) || raw.id !== id || !isSemverCore(raw.currentVersion)
       || !Number.isSafeInteger(raw.installedAt)
-      || (raw.status !== 'installed' && raw.status !== 'enabled' && raw.status !== 'disabled_crashed' && raw.status !== 'incompatible')) {
+      || !isRuntimeState(raw.status)) {
       continue
     }
     const signatureStatus = raw.signatureStatus === 'valid' || raw.signatureStatus === 'unverified'
@@ -204,19 +184,24 @@ export class PluginRegistry {
     this.registryPath = path.join(this.pluginsDirectory, PLUGIN_REGISTRY_FILENAME)
     this.now = options.now ?? Date.now
     this.createToken = options.createToken ?? randomUUID
+    this.sweepLeftovers()
   }
 
-  list(): PluginRegistryEntry[] {
+  /** 讀不到時是 null。要依「沒安裝」刪東西的地方只能用這個，`list()` 分不出沒有插件與讀不到。 */
+  read(): PluginRegistryEntry[] | null {
     try {
       return Object.values(readRegistry(this.registryPath)).map(entry => ({ ...entry }))
     } catch {
-      return []
+      return null
     }
   }
 
+  list(): PluginRegistryEntry[] {
+    return this.read() ?? []
+  }
+
   setStatus(pluginId: string, status: PluginRuntimeState): boolean {
-    if (!isPluginId(pluginId)
-      || (status !== 'installed' && status !== 'enabled' && status !== 'disabled_crashed' && status !== 'incompatible')) return false
+    if (!isPluginId(pluginId) || !isRuntimeState(status)) return false
     try {
       const entries = readRegistry(this.registryPath)
       const current = entries[pluginId]
@@ -232,7 +217,7 @@ export class PluginRegistry {
     return this.planInstallArchive(archive, false)
   }
 
-  private planInstallArchive(archive: Uint8Array, developerMode: boolean): PluginRegistryResult<PluginInstallPlan> {
+  private planInstallArchive(archive: Uint8Array, developerMode: boolean, sourceFolder?: string): PluginRegistryResult<PluginInstallPlan> {
     if (!(archive instanceof Uint8Array) || archive.byteLength > PLUGIN_ARCHIVE_SKIN_MAX_BYTES) {
       return { ok: false, error: 'archive_too_large' }
     }
@@ -271,7 +256,7 @@ export class PluginRegistry {
           signatureChange: developerMode ? 'developer-unverified' : 'unchanged',
           requiresSignatureConfirmation: false,
           developerMode,
-        }, guarded.files, null)
+        }, null)
       }
       if (parsed.error === 'invalid_panel_theme') {
         return {
@@ -348,7 +333,7 @@ export class PluginRegistry {
     } catch {
       return { ok: false, error: 'registry_unavailable' }
     }
-    const comparison = existing ? compareVersions(manifest.version, existing.currentVersion) : 1
+    const comparison = existing ? comparePluginSemver(manifest.version, existing.currentVersion) ?? 0 : 1
     const kind: PluginInstallKind = !existing
       ? 'new'
       : comparison > 0 ? 'update'
@@ -358,8 +343,7 @@ export class PluginRegistry {
       ? existing.grantedPermissions.units.filter((value): value is string => typeof value === 'string')
       : []
     const addedPermissions = requestedPermissions.filter(value => !grantedPermissions.includes(value))
-    const trustedFingerprint = existing?.trustedKeyFingerprint
-      ?? (existing?.signatureStatus === 'valid' ? existing.signatureFingerprint : undefined)
+    const trustedFingerprint = trustedKeyOf(existing)
     const signatureChange = developerMode
       ? 'developer-unverified'
       : signature.status === 'valid'
@@ -385,7 +369,7 @@ export class PluginRegistry {
       signatureChange,
       requiresSignatureConfirmation,
       developerMode,
-    }, guarded.files, manifest)
+    }, { manifest, files: guarded.files, ...(sourceFolder ? { sourceFolder } : {}) })
   }
 
   async planInstallDirectory(directory: string): Promise<PluginRegistryResult<PluginInstallPlan>> {
@@ -421,21 +405,12 @@ export class PluginRegistry {
         if (fileCount > PLUGIN_ARCHIVE_MAX_FILES || stat.size > PLUGIN_ARCHIVE_SKIN_IMAGE_MAX_BYTES) return false
         totalBytes += stat.size
         if (!Number.isSafeInteger(totalBytes) || totalBytes > PLUGIN_ARCHIVE_SKIN_MAX_BYTES) return false
-        let handle: Awaited<ReturnType<typeof fs.promises.open>> | null = null
         try {
-          const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0
-          handle = await fs.promises.open(absolutePath, fs.constants.O_RDONLY | noFollow)
-          const opened = await handle.stat()
-          const realPath = await fs.promises.realpath(absolutePath)
-          const relativeRealPath = path.relative(rootReal, realPath)
-          if (!opened.isFile() || opened.isSymbolicLink() || opened.size !== stat.size
-            || opened.dev !== stat.dev || opened.ino !== stat.ino
-            || relativeRealPath === '..' || relativeRealPath.startsWith(`..${path.sep}`) || path.isAbsolute(relativeRealPath)) return false
-          files[relativePath] = await handle.readFile()
+          const read = await readRegularBytes(absolutePath, PLUGIN_ARCHIVE_SKIN_IMAGE_MAX_BYTES)
+          if (read.status !== 'ok' || !isPathInside(rootReal, await fs.promises.realpath(absolutePath))) return false
+          files[relativePath] = read.bytes
         } catch {
           return false
-        } finally {
-          try { await handle?.close() } catch {}
         }
       }
       return true
@@ -444,27 +419,30 @@ export class PluginRegistry {
     if (!await collect(rootReal, '') || fileCount === 0) return { ok: false, error: 'invalid_archive' }
     try {
       const archive = zipSync(files, { level: 0 })
-      return this.planInstallArchive(archive, true)
+      return this.planInstallArchive(archive, true, directory)
     } catch {
       return { ok: false, error: 'invalid_archive' }
     }
   }
 
-  install(planToken: string, acceptAdditionalPermissions = false, acceptSignatureChange = false): PluginRegistryResult<PluginRegistryEntry> {
+  /** 查詢尚未過期的計畫。 */
+  plan(planToken: string): PluginInstallPlan | null {
+    return this.getPlan(planToken)?.publicPlan ?? null
+  }
+
+  install(planToken: string, acceptAdditionalPermissions = false, acceptSignatureChange = false): PluginRegistryInstallResult {
     const prepared = this.getPlan(planToken)
     if (!prepared) return { ok: false, error: 'plan_not_found' }
-    if (prepared.publicPlan.kind === 'incompatible' || !prepared.manifest || !prepared.publicPlan.pluginId) {
-      return { ok: false, error: 'incompatible' }
-    }
+    if (!prepared.payload) return { ok: false, error: 'incompatible' }
     if (prepared.publicPlan.requiresReconsent && !acceptAdditionalPermissions) {
       return { ok: false, error: 'permission_reconsent_required' }
     }
     if (prepared.publicPlan.requiresSignatureConfirmation && !acceptSignatureChange) {
       return { ok: false, error: 'signature_confirmation_required' }
     }
-    const manifest = prepared.manifest
+    const { manifest, files, sourceFolder } = prepared.payload
     const pluginId = manifest.id
-    const now = this.safeNow()
+    const now = readClock(this.now)
     if (now === null) return { ok: false, error: 'install_failed' }
     const pluginDirectory = path.join(this.pluginsDirectory, pluginId)
     const versionDirectory = path.join(pluginDirectory, manifest.version)
@@ -472,25 +450,23 @@ export class PluginRegistry {
     const backupDirectory = path.join(pluginDirectory, `.backup-${this.createToken()}`)
     let backedUpExisting = false
     let stagedInstalled = false
-    let previousEntries: Record<string, PluginRegistryEntry>
-    let entries: Record<string, PluginRegistryEntry>
+    let entry: PluginRegistryEntry
+    this.sweepLeftovers()
     try {
       ensureDirectory(this.pluginsDirectory)
       assertSafeExistingDirectory(this.pluginsDirectory)
       ensureDirectory(pluginDirectory)
       assertSafeExistingDirectory(pluginDirectory)
-      previousEntries = readRegistry(this.registryPath)
-      entries = { ...previousEntries }
+      const entries = readRegistry(this.registryPath)
       const existingTarget = fs.existsSync(versionDirectory)
       if (existingTarget) {
         const stat = fs.lstatSync(versionDirectory)
-        if (!stat.isDirectory() || stat.isSymbolicLink()) throw new TypeError('unsafe plugin version directory')
+        if (!stat.isDirectory() || stat.isSymbolicLink()) throw unsafePath('unsafe plugin version directory')
       }
       ensureDirectory(stagingDirectory)
-      for (const [relativePath, bytes] of prepared.files) {
+      for (const [relativePath, bytes] of files) {
         const output = path.resolve(stagingDirectory, relativePath)
-        const relative = path.relative(stagingDirectory, output)
-        if (relative.startsWith('..') || path.isAbsolute(relative)) throw new TypeError('unsafe plugin file path')
+        if (!isPathInside(stagingDirectory, output)) throw unsafePath('unsafe plugin file path')
         ensureDirectory(path.dirname(output))
         fs.writeFileSync(output, bytes, { flag: 'wx', mode: 0o600 })
       }
@@ -504,9 +480,8 @@ export class PluginRegistry {
       const signatureFingerprint = prepared.publicPlan.developerMode
         ? undefined
         : prepared.publicPlan.signatureStatus === 'valid' ? prepared.publicPlan.signatureFingerprint : undefined
-      const trustedKeyFingerprint = signatureFingerprint ?? previousEntry?.trustedKeyFingerprint
-        ?? (previousEntry?.signatureStatus === 'valid' ? previousEntry.signatureFingerprint : undefined)
-      const entry: PluginRegistryEntry = {
+      const trustedKeyFingerprint = signatureFingerprint ?? trustedKeyOf(previousEntry)
+      entry = {
         id: pluginId,
         currentVersion: manifest.version,
         status: 'installed',
@@ -518,17 +493,6 @@ export class PluginRegistry {
       }
       entries[pluginId] = entry
       atomicWriteJson(this.registryPath, { plugins: entries })
-      this.plans.delete(planToken)
-      if (backedUpExisting) fs.rmSync(backupDirectory, { recursive: true, force: true })
-      for (const name of fs.readdirSync(pluginDirectory)) {
-        if (PLUGIN_STORAGE_DIRECTORY_NAMES.includes(name) || name === manifest.version || name.startsWith('.')) continue
-        const oldVersion = path.join(pluginDirectory, name)
-        try {
-          const stat = fs.lstatSync(oldVersion)
-          if (stat.isDirectory() && !stat.isSymbolicLink() && isSemverCore(name)) fs.rmSync(oldVersion, { recursive: true, force: true })
-        } catch {}
-      }
-      return { ok: true, value: { ...entry } }
     } catch (error) {
       try { fs.rmSync(stagingDirectory, { recursive: true, force: true }) } catch {}
       if (stagedInstalled) {
@@ -537,11 +501,18 @@ export class PluginRegistry {
       if (backedUpExisting) {
         try { renameSyncWithRetry(backupDirectory, versionDirectory) } catch {}
       }
-      if (isFsError(error, 'ELOOP') || (error instanceof TypeError && error.message.includes('unsafe'))) {
-        return { ok: false, error: 'filesystem_unsafe' }
-      }
-      return { ok: false, error: 'install_failed' }
+      return { ok: false, error: isUnsafePathError(error) ? 'filesystem_unsafe' : 'install_failed' }
     }
+    this.plans.delete(planToken)
+    if (backedUpExisting) discardDirectory(backupDirectory)
+    try {
+      for (const name of fs.readdirSync(pluginDirectory)) {
+        if (!PLUGIN_STORAGE_DIRECTORY_NAMES.includes(name) && name !== manifest.version && isSemverCore(name)) {
+          discardDirectory(path.join(pluginDirectory, name))
+        }
+      }
+    } catch {}
+    return { ok: true, value: { ...entry }, ...(sourceFolder ? { sourceFolder } : {}) }
   }
 
   discardPlan(planToken: string): void {
@@ -566,7 +537,7 @@ export class PluginRegistry {
       const existingDataNames = PLUGIN_STORAGE_DIRECTORY_NAMES.filter(name => fs.existsSync(path.join(pluginDirectory, name)))
       for (const name of existingDataNames) {
         const stat = fs.lstatSync(path.join(pluginDirectory, name))
-        if (!stat.isDirectory() || stat.isSymbolicLink()) throw new TypeError('unsafe plugin data directory')
+        if (!stat.isDirectory() || stat.isSymbolicLink()) throw unsafePath('unsafe plugin data directory')
       }
       const keptDataNames = keepData ? existingDataNames : []
       renameSyncWithRetry(pluginDirectory, removalDirectory)
@@ -578,9 +549,6 @@ export class PluginRegistry {
       const next = { ...entries }
       delete next[pluginId]
       atomicWriteJson(this.registryPath, { plugins: next })
-      fs.rmSync(removalDirectory, { recursive: true, force: true })
-      if (!keepData) fs.rmSync(pluginDirectory, { recursive: true, force: true })
-      return { ok: true, value: { removed: true, keptData: keepData } }
     } catch (error) {
       try {
         if (movedPluginDirectory && fs.existsSync(removalDirectory)) {
@@ -595,26 +563,54 @@ export class PluginRegistry {
           renameSyncWithRetry(removalDirectory, pluginDirectory)
         }
       } catch {}
-      return {
-        ok: false,
-        error: error instanceof TypeError && error.message.includes('unsafe') ? 'filesystem_unsafe' : 'install_failed',
-      }
+      return { ok: false, error: isUnsafePathError(error) ? 'filesystem_unsafe' : 'install_failed' }
     }
+    discardDirectory(removalDirectory)
+    return { ok: true, value: { removed: true, keptData: keepData } }
   }
 
-  private keepPlan(
-    publicPlan: Omit<PluginInstallPlan, 'token'>,
-    files: Map<string, Uint8Array>,
-    manifest: PluginManifest | null,
-  ): PluginRegistryResult<PluginInstallPlan> {
-    const now = this.safeNow()
+  // 只清自己前綴的目錄。`.backup-` 在目前版本目錄還在時才多餘；`.removing-` 在 registry 已無該插件時才代表移除已提交。
+  private sweepLeftovers(): void {
+    try {
+      assertSafeExistingDirectory(this.pluginsDirectory)
+      const entries = readRegistry(this.registryPath)
+      for (const name of fs.readdirSync(this.pluginsDirectory)) {
+        const removing = /^\.(.+)\.removing-/.exec(name)?.[1]
+        if (removing !== undefined) {
+          if (isPluginId(removing) && !entries[removing]) discardDirectory(path.join(this.pluginsDirectory, name))
+          continue
+        }
+        const pluginDirectory = path.join(this.pluginsDirectory, name)
+        if (!isPluginId(name) || !isRealDirectory(pluginDirectory)) continue
+        const current = entries[name]?.currentVersion
+        const backupIsSpare = current !== undefined && isRealDirectory(path.join(pluginDirectory, current))
+        for (const child of fs.readdirSync(pluginDirectory)) {
+          if (child.startsWith('.staging-') || (child.startsWith('.backup-') && backupIsSpare)) {
+            discardDirectory(path.join(pluginDirectory, child))
+          }
+        }
+      }
+    } catch {}
+  }
+
+  private keepPlan(publicPlan: UnkeyedPlan, payload: PreparedPlan['payload']): PluginRegistryResult<PluginInstallPlan> {
+    const now = readClock(this.now)
     if (now === null) return { ok: false, error: 'install_failed' }
+    const bytes = payload ? [...payload.files.values()].reduce((total, file) => total + file.byteLength, 0) : 0
+    let held = bytes
     for (const [token, plan] of this.plans) {
       if (now - plan.createdAt > PLAN_TTL_MS) this.plans.delete(token)
+      else held += plan.bytes
+    }
+    for (const [token, plan] of this.plans) {
+      if (held <= PLUGIN_PENDING_PLANS_MAX_BYTES) break
+      if (plan.bytes === 0) continue
+      this.plans.delete(token)
+      held -= plan.bytes
     }
     const token = this.createToken()
-    const plan = { ...publicPlan, token }
-    this.plans.set(token, { publicPlan: plan, files, manifest, createdAt: now })
+    const plan: PluginInstallPlan = { ...publicPlan, token }
+    this.plans.set(token, { publicPlan: plan, payload, bytes, createdAt: now })
     return { ok: true, value: plan }
   }
 
@@ -622,20 +618,11 @@ export class PluginRegistry {
     if (typeof token !== 'string' || token.length > 128) return null
     const plan = this.plans.get(token)
     if (!plan) return null
-    const now = this.safeNow()
+    const now = readClock(this.now)
     if (now === null || now - plan.createdAt > PLAN_TTL_MS) {
       this.plans.delete(token)
       return null
     }
     return plan
-  }
-
-  private safeNow(): number | null {
-    try {
-      const value = this.now()
-      return Number.isSafeInteger(value) && value >= 0 ? value : null
-    } catch {
-      return null
-    }
   }
 }

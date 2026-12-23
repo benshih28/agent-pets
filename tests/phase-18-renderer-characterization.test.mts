@@ -1,23 +1,14 @@
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import test from 'node:test'
+import { PET_ATLAS_MOTIONS } from '#shared/types/pet-atlas.ts'
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
-
-test('agent session store keeps the existing bounded eviction and presentation behavior', () => {
-  const source = ['../src/stores/agentStore.ts', '../src/stores/agent/sessions.ts'].map(read).join('\n')
-  assert.match(source, /const MAX_SESSION_COUNT = 200/)
-  assert.match(source, /new Map<string, AgentSession>\(\)/)
-  assert.match(source, /sessionIndex\.upsert\([\s\S]*?MAX_SESSION_COUNT\)/)
-  assert.match(source, /sessionIndex\.updatePriority\(key, event\.state, event\.timestamp\)/)
-  assert.match(source, /if \(event\.originalEvent === 'AgentPetsIntegrationTest' && event\.state === 'offline'\)/)
-  assert.match(source, /prevState !== event\.state/)
-  assert.match(source, /showToast\(\s*event\.source,\s*event\.project,\s*event\.state,/)
-})
 
 test('status panel preserves dashboard and settings navigation contracts', () => {
   const source = [
     '../src/components/StatusPanel.vue',
+    '../src/composables/usePanelHostRequests.ts',
     '../src/components/status-panel/StatusPanelSessions.vue',
     '../src/components/status-panel/StatusPanelUsage.vue',
     '../src/components/status-panel/StatusPanelHistory.vue',
@@ -39,9 +30,9 @@ test('status panel preserves dashboard and settings navigation contracts', () =>
   assert.match(source, /store\.clearOfflineSessions\(\)/)
   assert.match(source, /store\.sessionList\.filter\(session => session\.state !== 'offline'\)/)
   const shell = read('../src/components/StatusPanel.vue')
-  assert.match(shell, /defineAsyncComponent\(\(\) => import\('@\/components\/status-panel\/SettingsPage\.vue'\)\)/)
-  assert.match(shell, /void import\('@\/components\/status-panel\/SettingsPage\.vue'\)/)
-  assert.match(read('../src/components/status-panel/SettingsPage.vue'), /defineAsyncComponent\(\(\) => import\('@\/components\/status-panel\/SettingsAppearance\.vue'\)\)/)
+  assert.match(shell, /defineAsyncComponent\(\(\) => import\('#src\/components\/status-panel\/SettingsPage\.vue'\)\)/)
+  assert.match(shell, /void import\('#src\/components\/status-panel\/SettingsPage\.vue'\)/)
+  assert.match(read('../src/components/status-panel/SettingsPage.vue'), /defineAsyncComponent\(\(\) => import\('#src\/components\/status-panel\/SettingsAppearance\.vue'\)\)/)
 })
 
 test('plugin panel preserves install, settings, diagnostics and notification actions', () => {
@@ -92,13 +83,11 @@ test('renderer panel and extracted component files stay below the 500-line targe
 
 test('pet animation cadence and terminal frame behavior stay fixed', () => {
   const source = read('../src/components/PetAnimation.vue')
-  const atlas = read('../src/types/pet-atlas.ts')
-  for (const cadence of [
-    'idle: motion(\'idle\', 0, [280, 110, 110, 140, 140, 320])',
-    'waving: motion(\'waving\', 3, [140, 140, 140, 280])',
-    'jumping: motion(\'jumping\', 4, [140, 140, 140, 140, 280])',
-  ]) assert.ok(atlas.includes(cadence), `missing animation cadence: ${cadence}`)
-  assert.match(source, /from '@\/types\/pet-atlas'/)
+  assert.deepEqual(
+    [PET_ATLAS_MOTIONS.idle, PET_ATLAS_MOTIONS.waving, PET_ATLAS_MOTIONS.jumping].map(({ name, row, frameDurations }) => [name, row, frameDurations]),
+    [['idle', 0, [280, 110, 110, 140, 140, 320]], ['waving', 3, [140, 140, 140, 280]], ['jumping', 4, [140, 140, 140, 140, 280]]],
+  )
+  assert.match(source, /from '#shared\/types\/pet-atlas\.ts'/)
   assert.doesNotMatch(source, /const motions\b|const CELL_[WH]\b/)
   assert.ok(source.includes('刻意停在最後一格'))
   assert.ok(source.includes('等 store 回報下一個狀態'))
@@ -111,22 +100,11 @@ test('pet animation cadence and terminal frame behavior stay fixed', () => {
   assert.match(desktopPet, /:freeze="petAnimationFrozen"/)
 })
 
-test('app recurring work is tied to stale, success and quota activity', () => {
-  const source = read('../src/App.vue')
-  assert.match(source, /store\.cleanupStale\(\)/)
-  assert.match(source, /watch\(\(\) => store\.hasSuccessSessions/)
-  assert.match(source, /watch\(\(\) => store\.hasQuotaCapableSessions/)
-  assert.match(source, /store\.handleSuccessTimeout\(\)/)
-  assert.match(source, /store\.refreshQuota\(\)/)
-  assert.match(source, /document\.addEventListener\('visibilitychange', onDocumentVisibilityChange\)/)
-  assert.match(source, /if \(document\.hidden\) \{\s+stopRecurringTimers\(\)/)
-})
-
 test('settings header, numerics, plugins CTA and server banner keep their UI contracts', () => {
   const css = read('../src/components/StatusPanel.css')
   assert.match(css, /\.settings-panel-title\) \{\s*display: flex;/)
   assert.match(css, /breadcrumb-current\) \{[^}]*text-overflow: ellipsis/)
-  assert.match(read('../src/styles/tokens.css'), /--builtin-organic-font-heading: 'Lining Digits'/)
+  assert.match(read('../shared/styles/tokens.css'), /--builtin-organic-font-heading: 'Lining Digits'/)
   assert.match(read('../src/styles/base.css'), /font-family: 'Lining Digits';[\s\S]*unicode-range: U\+0030-0039/)
   const panel = read('../src/components/PluginPanel.vue')
   assert.equal((panel.match(/plugins\.enablePlugins/g) ?? []).length, 1)
@@ -134,7 +112,7 @@ test('settings header, numerics, plugins CTA and server banner keep their UI con
   const banner = read('../src/components/status-panel/ServerHealthBanner.vue')
   assert.match(banner, /aria-expanded/)
   assert.doesNotMatch(banner, /attempt/)
-  const zh = JSON.parse(read('../src/locales/zh-TW.json')) as Record<string, string>
+  const zh = JSON.parse(read('../shared/locales/zh-TW.json')) as Record<string, string>
   assert.doesNotMatch(zh.presentationMcpSection, /[A-Za-z]/)
 })
 

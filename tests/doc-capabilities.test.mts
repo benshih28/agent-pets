@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { AGENT_ADAPTER_REGISTRY } from '../src/types/agent-adapter.ts'
+import { AGENT_ADAPTER_REGISTRY } from '#shared/types/agent-adapter.ts'
 
 const NAMES: Record<string, string> = { OpenCode: 'opencode', Codex: 'codex', 'Claude Code': 'claude-code' }
 

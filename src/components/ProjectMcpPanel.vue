@@ -1,131 +1,38 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { useDialogA11y } from '@/composables/useDialogA11y'
+import { computed, ref } from 'vue'
+import { isSelectable, useProjectMcp } from '#src/composables/useProjectMcp.ts'
+import { useDialogA11y } from '#src/composables/useDialogA11y.ts'
 import type {
   ProjectMcpClientId,
   ProjectMcpInstallStatus,
-  ProjectMcpPlan,
-  ProjectMcpPlanClient,
   ProjectMcpProjectRecord,
   ProjectMcpProjectStatus,
-  ProjectMcpRemovalStatus,
   ProjectMcpResultCode,
-  ProjectMcpSetupSummary,
-} from '@/types/project-mcp'
-import { t, translateBackendError, type TranslationKey } from '@/i18n'
-import Button from '@/components/ui/Button.vue'
-import Card from '@/components/ui/Card.vue'
-import Checkbox from '@/components/ui/Checkbox.vue'
-import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
-import Icon from '@/components/ui/Icon.vue'
+} from '#shared/types/project-mcp.ts'
+import { t, translateBackendError } from '#src/i18n.ts'
+import type { TranslationKey } from '#shared/i18n.ts'
+import Button from '#src/components/ui/Button.vue'
+import Card from '#src/components/ui/Card.vue'
+import Checkbox from '#src/components/ui/Checkbox.vue'
+import ConfirmDialog from '#src/components/ui/ConfirmDialog.vue'
+import Icon from '#src/components/ui/Icon.vue'
 
 const emit = defineEmits<{
   (event: 'close'): void
 }>()
 
-const settingUp = ref(false)
-const setupResult = ref<ProjectMcpSetupSummary | null>(null)
-const setupError = ref('')
-const projects = ref<ProjectMcpProjectRecord[]>([])
-const loadingProjects = ref(false)
-const listError = ref('')
-const registryRecovered = ref(false)
-const removingProject = ref<string | null>(null)
-
-async function refreshProjects(): Promise<void> {
-  if (loadingProjects.value) return
-  loadingProjects.value = true
-  listError.value = ''
-  try {
-    const result = await window.electronAPI?.listProjectMcp()
-    if (!result?.ok) {
-      listError.value = translateBackendError(result?.error || t('mcpListFailed'))
-      return
-    }
-    projects.value = result.projects
-    registryRecovered.value = result.recovered === true
-  } catch {
-    listError.value = t('mcpListFailed')
-  } finally {
-    loadingProjects.value = false
-  }
-}
-
-const phase = ref<'list' | 'review'>('list')
-const plan = ref<ProjectMcpPlan | null>(null)
-const selected = ref<ProjectMcpClientId[]>([])
-const localOnly = ref(true)
+const {
+  projects, listError, registryRecovered, loadingProjects, refreshProjects,
+  settingUp, setupResult, setupError, phase, plan, selected, localOnly,
+  chooseProject, cancelReview, applySetup, toggleClient,
+  repairingClient, updateStaleClient,
+  removingProject, removeProject, forgetProject,
+} = useProjectMcp()
 const copiedKey = ref('')
-
-async function chooseProject(): Promise<void> {
-  if (settingUp.value) return
-  settingUp.value = true
-  setupError.value = ''
-  setupResult.value = null
-  try {
-    const result = await window.electronAPI?.setupProjectMcp()
-    if (result?.cancelled) return
-    if (!result?.ok || !result.clients) {
-      setupError.value = translateBackendError(result?.error || t('mcpSetupFailed'))
-      return
-    }
-    plan.value = result
-    selected.value = result.clients
-      .filter(item => item.suggested && isSelectable(item))
-      .map(item => item.client)
-    localOnly.value = true
-    phase.value = 'review'
-  } catch {
-    setupError.value = t('mcpSetupFailed')
-  } finally {
-    settingUp.value = false
-  }
-}
-
-function isSelectable(item: ProjectMcpPlanClient): boolean {
-  return item.status === 'not_configured'
-}
-
-function cancelReview(): void {
-  phase.value = 'list'
-  plan.value = null
-}
 
 const selectedTracked = computed(() => (
   plan.value?.clients?.filter(item => selected.value.includes(item.client) && item.gitTracked === true) ?? []
 ))
-
-async function applySetup(): Promise<void> {
-  const current = plan.value
-  if (settingUp.value || !current?.projectPath || selected.value.length === 0) return
-  settingUp.value = true
-  setupError.value = ''
-  try {
-    const result = await window.electronAPI?.applyProjectMcp({
-      projectPath: current.projectPath,
-      clients: [...selected.value],
-      localOnly: localOnly.value,
-    })
-    if (!result) {
-      setupError.value = t('mcpSetupFailed')
-      return
-    }
-    setupResult.value = result
-    phase.value = 'list'
-    plan.value = null
-    await refreshProjects()
-  } catch {
-    setupError.value = t('mcpSetupFailed')
-  } finally {
-    settingUp.value = false
-  }
-}
-
-function toggleClient(client: ProjectMcpClientId, checked: boolean): void {
-  selected.value = checked
-    ? [...new Set([...selected.value, client])]
-    : selected.value.filter(item => item !== client)
-}
 
 async function copyText(key: string, text: string): Promise<void> {
   try {
@@ -174,29 +81,6 @@ function displayName(project: ProjectMcpProjectRecord): string {
   const parts = project.projectPath.split(/[\\/]/).filter(Boolean)
   const parent = parts.length >= 2 ? parts[parts.length - 2] : ''
   return parent ? `${project.projectName} (${parent})` : project.projectName
-}
-
-const repairingClient = ref('')
-
-// Customized entries are never touched; the main process decides what counts as "ours".
-async function updateStaleClient(project: ProjectMcpProjectRecord, client: ProjectMcpClientId): Promise<void> {
-  if (repairingClient.value) return
-  repairingClient.value = `${project.projectPath}:${client}`
-  listError.value = ''
-  try {
-    const result = await window.electronAPI?.applyProjectMcp({
-      projectPath: project.projectPath,
-      clients: [client],
-      localOnly: false,
-      updateStale: true,
-    })
-    if (!result?.ok) listError.value = translateBackendError(result?.error || t('mcpSetupFailed'))
-    await refreshProjects()
-  } catch {
-    listError.value = t('mcpSetupFailed')
-  } finally {
-    repairingClient.value = ''
-  }
 }
 
 function connectedCount(project: ProjectMcpProjectRecord): number {
@@ -253,10 +137,6 @@ function projectStatusTone(status: ProjectMcpProjectStatus): 'success' | 'warn' 
   return PROJECT_STATUS_TONE[status] ?? 'neutral'
 }
 
-function removalSummaryLabel(statuses: ProjectMcpRemovalStatus[]): string {
-  return statuses.includes('conflict') ? t('mcpEntryChanged') : t('mcpRemoveFailed')
-}
-
 // Native confirm() steals focus; main reads the blur and hides the panel.
 const pendingRemoval = ref<ProjectMcpProjectRecord | null>(null)
 
@@ -271,40 +151,6 @@ async function confirmRemoveProject(): Promise<void> {
   if (project) await removeProject(project)
 }
 
-async function removeProject(project: ProjectMcpProjectRecord): Promise<void> {
-  if (removingProject.value) return
-  removingProject.value = project.projectPath
-  listError.value = ''
-  try {
-    const result = await window.electronAPI?.removeProjectMcp(project.projectPath)
-    if (!result?.ok) {
-      listError.value = translateBackendError(
-        result?.error || removalSummaryLabel(result?.results.map(item => item.status) ?? []),
-      )
-    }
-    await refreshProjects()
-  } catch {
-    listError.value = t('mcpRemoveFailed')
-  } finally {
-    removingProject.value = null
-  }
-}
-
-async function forgetProject(project: ProjectMcpProjectRecord): Promise<void> {
-  if (removingProject.value) return
-  removingProject.value = project.projectPath
-  listError.value = ''
-  try {
-    const result = await window.electronAPI?.forgetProjectMcp(project.projectPath)
-    if (result && !result.ok) listError.value = translateBackendError(result.error || t('mcpRemoveFailed'))
-    await refreshProjects()
-  } catch {
-    listError.value = t('mcpRemoveFailed')
-  } finally {
-    removingProject.value = null
-  }
-}
-
 const overlayRef = ref<HTMLElement | null>(null)
 const panelRef = ref<HTMLElement | null>(null)
 useDialogA11y({
@@ -312,10 +158,6 @@ useDialogA11y({
   container: panelRef,
   scope: overlayRef,
   onClose: () => emit('close'),
-})
-
-onMounted(() => {
-  void refreshProjects()
 })
 </script>
 
@@ -530,4 +372,4 @@ onMounted(() => {
   </div>
 </template>
 
-<style scoped src="@/components/ProjectMcpPanel.css"></style>
+<style scoped src="#src/components/ProjectMcpPanel.css"></style>

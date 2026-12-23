@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { useAgentStore } from '@/stores/agentStore'
-import { t } from '@/i18n'
-import { hostAppLabel } from '@/types/host-app'
-import Button from '@/components/ui/Button.vue'
+import { useAgentStore } from '#src/stores/agentStore.ts'
+import { t } from '#src/i18n.ts'
+import { hostAppLabel } from '#shared/types/host-app.ts'
+import Button from '#src/components/ui/Button.vue'
 
 // No allow / deny here: the broker has no response channel for these sessions.
 const store = useAgentStore()

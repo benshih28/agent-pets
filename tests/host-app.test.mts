@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { isValidBundleId, parseHostHints, resolveHostBundleId } from '../electron/host-app.ts'
 import { normalizeAgentStatusEvent } from '../electron/event-normalizer.ts'
-import { HOST_APPS } from '../src/types/host-app.ts'
+import { HOST_APPS } from '#shared/types/host-app.ts'
 
 test('maps terminal, IDE and desktop hints onto the allowlist', () => {
   assert.deepEqual(parseHostHints({ termProgram: 'iTerm.app' }), { host: { kind: 'terminal', app: 'iterm2' } })

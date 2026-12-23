@@ -17,9 +17,9 @@ import {
   PLUGIN_COMMAND_ID_PATTERN,
   PLUGIN_ID_PATTERN,
   PLUGIN_ID_SOURCE,
-} from '../src/types/id-patterns.ts'
-import { pluginHostAssets } from '../electron/plugin-host-assets.ts'
-import { isRecord } from '../electron/value-guards.ts'
+} from '#shared/types/id-patterns.ts'
+import { pluginHostAssets, PLUGIN_HOST_WORKER_SOURCE } from '../electron/plugin-host-assets.ts'
+import { isRecord } from '#shared/utils/value-guards.ts'
 
 function sourceFiles(directory: string): string[] {
   return readdirSync(directory).flatMap(name => {
@@ -64,12 +64,12 @@ test('each identifier format has exactly one source: no copied regex literal or 
     String.raw`(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/`,
   ]
   const offenders: string[] = []
-  for (const file of [...sourceFiles('electron'), ...sourceFiles('src')]) {
-    if (file === path.join('src', 'types', 'id-patterns.ts')) continue
+  for (const file of ['shared', 'electron', 'src'].flatMap(sourceFiles)) {
+    if (file === path.join('shared', 'types', 'id-patterns.ts')) continue
     const source = readFileSync(file, 'utf8')
     for (const literal of literals) if (source.includes(literal)) offenders.push(`${file}: ${literal}`)
-    // plugin-panel-themes.ts 由目錄驗證器原封不動地內嵌，必須保留自己的副本。
-    if (/function isRecord\(/.test(source) && file !== path.join('electron', 'value-guards.ts') && file !== path.join('electron', 'plugin-panel-themes.ts')) {
+    // panel-themes.ts 由目錄驗證器原封不動地內嵌，必須保留自己的副本。
+    if (/function isRecord\(/.test(source) && file !== path.join('shared', 'utils', 'value-guards.ts') && file !== path.join('shared', 'panel-theme', 'panel-themes.ts')) {
       offenders.push(`${file}: isRecord`)
     }
   }
@@ -78,8 +78,7 @@ test('each identifier format has exactly one source: no copied regex literal or 
 
 test('the worker host and the test packer use the same plugin id rule', () => {
   assert.equal(PLUGIN_ID_PATTERN.source, `^${PLUGIN_ID_SOURCE}$`)
-  for (const asset of ['host.js', 'worker-bootstrap.js'] as const) {
-    const source = pluginHostAssets[asset]
+  for (const [asset, source] of [['host.js', pluginHostAssets['host.js']], ['worker', PLUGIN_HOST_WORKER_SOURCE]] as const) {
     assert.ok(source.includes(`${PLUGIN_ID_PATTERN}.test(`), asset)
     assert.ok(source.includes(`${PLUGIN_COMMAND_ID_PATTERN}.test(data.commandId)`), asset)
   }

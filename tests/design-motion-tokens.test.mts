@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
-const tokens = readFileSync(new URL('../src/styles/tokens.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+const tokens = readFileSync(new URL('../shared/styles/tokens.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
 const reduced = tokens.slice(tokens.indexOf('@media (prefers-reduced-motion: reduce)'))
 const rootBlock = tokens.slice(0, tokens.indexOf('}'))
 

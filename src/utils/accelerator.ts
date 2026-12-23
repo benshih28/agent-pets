@@ -38,8 +38,3 @@ export function acceleratorKeys(accelerator: string, platform: AcceleratorPlatfo
     .filter(Boolean)
     .map((part) => table[part.toLowerCase()] ?? (part.length === 1 ? part.toUpperCase() : part))
 }
-
-export function formatAccelerator(accelerator: string, platform: AcceleratorPlatform = detectPlatform()): string {
-  const keys = acceleratorKeys(accelerator, platform)
-  return platform === 'mac' ? keys.join('') : keys.join('+')
-}

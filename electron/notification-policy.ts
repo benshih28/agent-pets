@@ -1,6 +1,8 @@
-import type { AgentStatusEvent } from './event-server'
-import { t, type TranslationKey } from '../src/i18n.ts'
-import { AGENT_FAMILY_REGISTRY, AGENT_SOURCE_REGISTRY, AGENT_STATE_POLICY, isAgentSource, isAgentState, type NotifiableAgentState } from '../src/types/agent.ts'
+import { agentSessionKey } from '#shared/utils/session-key.ts'
+import type { AgentStatusEvent } from './event-server.ts'
+import { t } from './i18n.ts'
+import type { TranslationKey } from '#shared/i18n.ts'
+import { AGENT_FAMILY_REGISTRY, AGENT_SOURCE_REGISTRY, AGENT_STATE_POLICY, isAgentSource, isAgentState, type NotifiableAgentState, isIntegrationTestEvent } from '#shared/types/agent.ts'
 
 export type NotificationKind = NotifiableAgentState | 'achievement' | 'summary'
 
@@ -46,13 +48,13 @@ function displayText(value: string | undefined, maxLength = 96): string {
 }
 
 export function classifyNotification(event: AgentStatusEvent): NotificationCandidate | null {
-  if (event.originalEvent === 'AgentPetsIntegrationTest') return null
+  if (isIntegrationTestEvent(event)) return null
   if (!isNotifiableState(event.state)) return null
 
   const source = sourceName(event.source)
   const project = displayText(event.project)
   const body = project || t('agentTask')
-  const keyBase = `${event.source}:${event.sessionId}`
+  const keyBase = agentSessionKey(event)
 
   const kind = event.state
   const terminal = AGENT_STATE_POLICY[kind].notification.terminal

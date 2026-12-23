@@ -21,6 +21,7 @@ function styleSources(): Array<{ file: string; css: string }> {
     }
   }
   walk('src')
+  walk(path.join('shared', 'styles'))
   return out
 }
 

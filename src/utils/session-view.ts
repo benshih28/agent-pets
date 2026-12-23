@@ -1,15 +1,12 @@
-import type { AgentSession, AgentSource, AgentState } from '../types/agent.ts'
+import { isAttentionState, isRunningState, type AgentSession, type AgentSource, type AgentState } from '#shared/types/agent.ts'
 
 export type SessionBucket = 'attention' | 'running' | 'other'
 export type SessionFilter = 'all' | 'attention' | 'running'
 export type SessionSort = 'priority' | 'recent'
 
-const ATTENTION_STATES: ReadonlySet<AgentState> = new Set(['waiting-permission', 'waiting-input', 'error'])
-const RUNNING_STATES: ReadonlySet<AgentState> = new Set(['thinking', 'tool-running'])
-
 export function sessionBucket(state: AgentState): SessionBucket {
-  if (ATTENTION_STATES.has(state)) return 'attention'
-  if (RUNNING_STATES.has(state)) return 'running'
+  if (isAttentionState(state)) return 'attention'
+  if (isRunningState(state)) return 'running'
   return 'other'
 }
 

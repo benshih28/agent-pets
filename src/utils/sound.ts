@@ -7,7 +7,7 @@ import {
   SOUND_VOLUME,
   type SoundCue,
   type SoundTone,
-} from '../types/sound.ts'
+} from '#shared/types/sound.ts'
 
 type AudioContextConstructor = typeof AudioContext
 

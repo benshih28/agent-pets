@@ -1,7 +1,8 @@
+import { createFixedWindow } from './fixed-window.ts'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { PresentationController } from './presentation-controller.ts'
 import { hasJsonContentType, readBoundedJson, sendJson, tokenMatches } from './loopback-http.ts'
-import { LOCAL_WIRE_HEADERS, LOCAL_WIRE_PATHS } from '../src/types/local-wire.ts'
+import { LOCAL_WIRE_HEADERS, LOCAL_WIRE_PATHS } from '#shared/types/local-wire.ts'
 
 export const PRESENTATION_TOKEN_HEADER = LOCAL_WIRE_HEADERS.presentationToken
 export const PRESENTATION_CLIENT_HEADER = LOCAL_WIRE_HEADERS.presentationClient
@@ -29,8 +30,7 @@ function isAllowedPath(request: IncomingMessage): boolean {
 
 export function createPresentationMcpServer(options: PresentationMcpServerOptions): Server {
   const expectedToken = Buffer.from(options.token)
-  let rateWindowStartedAt = Date.now()
-  let requestsInWindow = 0
+  const requests = createFixedWindow(MAX_REQUESTS_PER_WINDOW, RATE_WINDOW_MS)
 
   const server = createServer(async (request, response) => {
     if (!isAllowedPath(request)) {
@@ -47,13 +47,7 @@ export function createPresentationMcpServer(options: PresentationMcpServerOption
       return
     }
 
-    const now = Date.now()
-    if (now - rateWindowStartedAt >= RATE_WINDOW_MS) {
-      rateWindowStartedAt = now
-      requestsInWindow = 0
-    }
-    requestsInWindow += 1
-    if (requestsInWindow > MAX_REQUESTS_PER_WINDOW) {
+    if (!requests.admit(Date.now())) {
       sendJson(response, 429, { error: 'too_many_requests' }, { 'retry-after': '10' })
       request.resume()
       return

@@ -1,8 +1,8 @@
-import type { TranslationKey } from '@/i18n'
-import type { SoundCue } from '@/types/sound'
+import type { TranslationKey } from '#shared/i18n.ts'
+import type { SoundCue } from '#shared/types/sound.ts'
 // 測試直接用 Node 執行本檔，執行期 import 必須是相對路徑。
-import { isAgentState, type AgentState } from '../types/agent.ts'
-import { deepFreeze } from '../types/freeze.ts'
+import { isAgentState, type AgentState } from '#shared/types/agent.ts'
+import { deepFreeze } from '#shared/types/freeze.ts'
 
 // 不能在執行期依賴 i18n 或 Vue：表裡只放翻譯 key，由呼叫端翻譯。
 export interface AgentStatePresentation {

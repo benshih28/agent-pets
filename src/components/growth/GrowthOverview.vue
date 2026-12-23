@@ -1,18 +1,19 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { locale, t } from '@/i18n'
-import { useProgressionLabels } from '@/composables/useProgressionLabels'
-import { useAgentStore } from '@/stores/agentStore'
-import { nextEvolution, type ProgressionInsights } from '@/types/progression'
-import GrowthEmptyState from '@/components/growth/GrowthEmptyState.vue'
-import Button from '@/components/ui/Button.vue'
-import Card from '@/components/ui/Card.vue'
-import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
-import { XP_RULES } from '@/types/progression'
-import { displayPercent, etaDaysToLevel, isAlmostLevelUp, streakAtRisk, xpRemaining } from '@/utils/growth-math'
-import ProgressTrack from '@/components/ui/ProgressTrack.vue'
-import ToggleRow from '@/components/ui/ToggleRow.vue'
-import { formatDateParts, formatTime } from '@/utils/intl-format'
+import { backend } from '#src/backend.ts'
+import { locale, t } from '#src/i18n.ts'
+import { useProgressionLabels } from '#src/composables/useProgressionLabels.ts'
+import { useAgentStore } from '#src/stores/agentStore.ts'
+import { nextEvolution, type ProgressionInsights } from '#shared/types/progression.ts'
+import GrowthEmptyState from '#src/components/growth/GrowthEmptyState.vue'
+import Button from '#src/components/ui/Button.vue'
+import Card from '#src/components/ui/Card.vue'
+import ConfirmDialog from '#src/components/ui/ConfirmDialog.vue'
+import { XP_RULES } from '#shared/types/progression.ts'
+import { displayPercent, etaDaysToLevel, isAlmostLevelUp, streakAtRisk, xpRemaining } from '#src/utils/growth-math.ts'
+import ProgressTrack from '#src/components/ui/ProgressTrack.vue'
+import ToggleRow from '#src/components/ui/ToggleRow.vue'
+import { formatDateParts, formatTime } from '#src/utils/intl-format.ts'
 
 const store = useAgentStore()
 const { evolutionLabel, moodStage, ruleLabel, xpSources } = useProgressionLabels()
@@ -43,7 +44,7 @@ const evolutionEta = computed(() => {
 
 async function loadInsights(): Promise<void> {
   try {
-    insights.value = (await window.electronAPI?.getProgressionInsights()) ?? null
+    insights.value = (await backend()?.getProgressionInsights()) ?? null
   } catch {
     insights.value = null
   }

@@ -22,12 +22,12 @@ import {
   QUOTA_FAMILY_KEYS,
   SOURCE_FAMILIES,
   SOURCE_LABELS,
-} from '../src/types/agent.ts'
-import { AGENT_ADAPTER_REGISTRY } from '../src/types/agent-adapter.ts'
+} from '#shared/types/agent.ts'
+import { AGENT_ADAPTER_REGISTRY } from '#shared/types/agent-adapter.ts'
 import { classifyNotification } from '../electron/notification-policy.ts'
-import { localUsageKeySource } from '../electron/history-sessions.ts'
+import { localUsageKeySource } from '../electron/history/values.ts'
 import { PLUGIN_EVENT_SOURCE_RESERVED_FAMILIES } from '../electron/plugin-event-source.ts'
-import { PERMISSION_ADAPTER_SOURCES } from '../electron/permission-adapter-server.ts'
+import { PERMISSION_ADAPTER_SOURCES } from '../electron/permission/wire.ts'
 import { normalizeAgentStatusEvent } from '../electron/event-normalizer.ts'
 import { isIntegrationTarget } from '../electron/ipc/integrations.ts'
 
@@ -173,7 +173,7 @@ test('the hook script accepts exactly the registry sources of the families it se
   assert.ok(match, 'validSources literal not found in agent-hook.mjs')
   const sources = [...match[1].matchAll(/'([^']+)'/g)].map(m => m[1])
   for (const source of sources) assert.ok(isAgentSource(source), source)
-  // OpenCode 走 in-process plugin（setup.ts 的模板），只有 Codex 與 Claude 家族經過這支 hook。
+  // OpenCode 走 in-process plugin（opencode-plugin.ts 的模板），只有 Codex 與 Claude 家族經過這支 hook。
   assert.deepEqual(sources, [...FAMILY_SOURCES.codex, ...FAMILY_SOURCES.claude])
 })
 

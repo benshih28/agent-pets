@@ -17,6 +17,8 @@ function walk(dir, pattern = /\.(css|vue|ts)$/, out = []) {
 }
 
 const PALETTE_SOURCE = /^--builtin-organic-/
+// 內建與自訂主題的色值就定義在這裡，和 --builtin-organic-* 一樣是調色盤本身。
+const PALETTE_DIR = 'shared/panel-theme/'
 const COLOR_FUNCTION = /\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/i
 const HEX = /#[0-9a-f]{3,8}\b/i
 const NAMED_COLORS = new Set(('aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown '
@@ -204,9 +206,8 @@ const DECLARED_STRING = /['"`](--[a-z0-9-]+)['"`]/gi
 const TOKEN_DECLARATION = /^\s*(--[a-z0-9-]+)\s*:/gim
 
 export function analyze(root = defaultRoot) {
-  const srcDir = join(root, 'src')
-  const tokensPath = join(srcDir, 'styles', 'tokens.css')
-  const sources = walk(srcDir).map(loadSource)
+  const tokensPath = join(root, 'shared', 'styles', 'tokens.css')
+  const sources = ['shared', 'src'].flatMap(dir => walk(join(root, dir))).map(loadSource)
   const declared = new Set()
   const used = new Map()
   const findings = []
@@ -228,7 +229,7 @@ export function analyze(root = defaultRoot) {
 
     // TS 與 Vue script／template 裡的 var(--x) 字串（例如 :style 綁定）也算使用，否則會誤報為未使用。
     for (const m of script.matchAll(VAR_USE)) if (!used.has(m[1])) used.set(m[1], [])
-    for (const hit of scriptColorLines(script)) {
+    if (!where.startsWith(PALETTE_DIR)) for (const hit of scriptColorLines(script)) {
       const entry = { file: where, line: hit.line, token: null, selector: '', value: hit.value }
       info.rawColors.push({ ...entry, group: rawColorGroup(entry) })
     }

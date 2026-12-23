@@ -1,11 +1,12 @@
 import { computed } from 'vue'
-import { t, type TranslationKey } from '@/i18n'
-import { useAgentStore } from '@/stores/agentStore'
+import { t } from '#src/i18n.ts'
+import type { TranslationKey } from '#shared/i18n.ts'
+import { useAgentStore } from '#src/stores/agentStore.ts'
 import {
   ACTIVE_CODING_MAX_POINTS_PER_SESSION,
   XP_RULES,
   type EvolutionStage,
-} from '@/types/progression'
+} from '#shared/types/progression.ts'
 
 const EVOLUTION_KEYS: Record<EvolutionStage, TranslationKey> = {
   egg: 'evolutionEgg',

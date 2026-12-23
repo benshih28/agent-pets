@@ -1,5 +1,5 @@
-import type { PluginManifest, PluginNotificationRecord, PluginPanelPlugin, PluginPanelSnapshot } from '../types/plugin'
-import { isPluginId } from '../types/id-patterns.ts'
+import type { PluginManifest, PluginNotificationRecord, PluginPanelPlugin, PluginPanelSnapshot } from '#shared/types/plugin.ts'
+import { isPluginId } from '#shared/types/id-patterns.ts'
 
 export const BUILT_IN_DASHBOARD_TABS = ['sessions', 'usage', 'history'] as const
 export type BuiltInDashboardTab = typeof BUILT_IN_DASHBOARD_TABS[number]

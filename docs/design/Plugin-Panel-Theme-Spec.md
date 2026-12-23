@@ -20,14 +20,14 @@ Decided during implementation on `feat/panel-themes`. The manifest shape, field 
 | R9 | §5.2 | Diagnostics travel on the failed result (`{ ok: false, error: 'invalid_panel_theme', diagnostic }`) of developer-folder installs and are shown in the error toast; there is no plan for an invalid manifest. |
 | R10 | §15 | Verified: `check-contrast.mjs` resolves `--organic-*` → `--builtin-organic-*` aliases including the dark block (no change needed). `ConfirmDialog`/`Dialog` mount inline inside `.status-panel` (no Teleport), so `.host-protected` matters. The packaged-app CSP is the `index.html` meta tag. |
 | R12 | §6.1 | State colours keep their meaning (validated per mode, rejects with the measured value): OKLCH hue of `dangerText` in 0–50° or 340–360°, `successText` 105–170°, `warnText` 55–105°, each chroma ≥ 0.05; OKLab ΔE ≥ 0.08 between the three state colours and ≥ 0.06 from the `accent` fill. The built-in palettes and the §2.1 example pass. |
-| R13 | §16.4 | Implemented in 1.12.0 (step 1 of §16): the `--ap-*` read API. 24 tokens (`src/types/plugin-theme.ts`, table in `docs/plugins/panel-themes.md`) built in main from the active slot for the panel's effective mode (`panel-theme-appearance-set`, panel main frame only, `{ mode, forcedColors }`), built-in under `forced-colors` or without an active slot. Host font aliases are dropped from the family lists (they are registered only in the settings panel and are salt-derived identifiers). `theme.get()` / `theme.onDidChange` in the Worker and panel bridge, no permission; pushes are coalesced (100 ms) and de-duplicated at send time; panel pages also get the tokens on `<html>`. `--ap-focus` = accent, `--ap-info` = accentText until the manifest gains an info colour (changed by R14: `--ap-focus` = accentText like the app's focus ring, `--ap-info` = the host info colour). |
+| R13 | §16.4 | Implemented in 1.12.0 (step 1 of §16): the `--ap-*` read API. 24 tokens (`shared/types/plugin-theme.ts`, table in `docs/plugins/panel-themes.md`) built in main from the active slot for the panel's effective mode (`panel-theme-appearance-set`, panel main frame only, `{ mode, forcedColors }`), built-in under `forced-colors` or without an active slot. Host font aliases are dropped from the family lists (they are registered only in the settings panel and are salt-derived identifiers). `theme.get()` / `theme.onDidChange` in the Worker and panel bridge, no permission; pushes are coalesced (100 ms) and de-duplicated at send time; panel pages also get the tokens on `<html>`. `--ap-focus` = accent, `--ap-info` = accentText until the manifest gains an info colour (changed by R14: `--ap-focus` = accentText like the app's focus ring, `--ap-info` = the host info colour). |
 | R14 | §3.6, §6.1, §8, §9, §16.3 | Implemented in 1.12.0 (step 2 of §16): one semantic layer for every surface and **host-enforced invariants instead of protected regions**. `.host-protected` is removed; the theme is applied on the panel window's `<html>` and `tokens.css` derives `--color-*` and the legacy `--surface/--text/--accent/--border/--state-*` names from `--organic-*` on `:root`. Invariants (`panelThemeInvariantFailure`, per mode, after the R12 hue rules): every text token (`text`, `textSecondary`, `textMuted`, `accentText`, `dangerText`, `successText`, `warnText`, host `info`) ≥ 4.5 on `surface`, `surface2`, `bg` and on the pet bubble (`surface` α 0.93), pill (`surface` α 0.92) and pet overlay (menus and dialogs, `surface` α 0.98) composited over black and white; `dangerText` on its own colour at 0.12 over `surface`, `surface2`, `bg` and the pet overlay (state chips and the danger button hover); `text`/`accentText` on `surfaceWarm`; `text` on `surfaceSage`/`surfaceSageSoft`; focus ring = `accentText` ≥ 3 on all of them; pill quota fills (`sageDeep`, `accentText`, `warnText`, `dangerText`) ≥ 3 on the pill and its track (`text` α 0.14); `accent` ≥ 3 on `surface`; `onAccent` ≥ 4.5 on `accentHover` and on `mix(accentHover, text, 0.12)` (hovered primary button), ≥ 3 on `accent`; `bg` ≥ 4.5 on danger/success/warn fills (badges); host `info` at OKLab ΔE ≥ 0.08 from the state colours and ≥ 0.06 from `accent`. A host-colour failure names the surface key. Layout, labels, risk badge text and hold-to-allow stay host code. |
 | R15 | §3.7, §16.1, §16.5 | Implemented in 1.12.0 (step 2 of §16): the pet window is themed. Bubbles (`surface` α 0.93), the pill (`surface` α 0.92, track `text` α 0.14), the glass layer, badges (`bg` label on state fills), state dots (the `AGENT_STATE_PRESENTATION` colours are `var(--state-*)`: success/danger/warn text, thinking/tool `accentText`, idle `textMuted`, offline `textFaint`) and quota bars (normal `sageDeep`, Claude `accentText`, low `warnText`, critical `dangerText`) derive from the palette of the pet appearance's mode; the R14 invariants cover them over black and white desktops. Agent brand: Claude uses the `sage` family (identity, always labelled), not a theme-proof constant. The sprite aura falls back to `--organic-highlight`. Only colours reach the pet window (`PET_THEME_COLOR_PROPERTIES` + `petStatus`). |
 | R16 | §2.3, §2.4, §3.2, §3.5, §6.1, §16.2 | Implemented in 1.12.0 (step 3 of §16): extended manifest keys `infoText`, `shadow`, `highlight` (optional, opaque, "B": the mode's built-in value when omitted; the host palette entries `info-text`, `shadow`, `highlight` are now themable, 31 colour properties). `infoText` joins the R12 rules (OKLCH hue 200–290°, chroma ≥ 0.05, ΔE ≥ 0.08 from danger/success/warn, ≥ 0.06 from `accent`) and the R14 text matrix; `shadow` relative luminance ≤ 0.05, `highlight` ≥ 0.7. `borderOnAccent` is deprecated: accepted, grammar- and alpha-checked, never emitted (`PANEL_THEME_DEPRECATED_COLOR_KEYS`). `accentOnHover` stays: it is the hover wash `--color-hover` of the setup wizard and Project MCP panel. The R14 matrix gains every pair the components actually render (audited from `background`/`color` rules): `sageDeep`/`sageDark` text on `surface`, `surface2`, `bg`, `surfaceSage` (+ `sageDark` on `surfaceSageSoft`); the `accentOnHover` wash over `surface`/`surface2`/`surfaceWarm`/`surfaceSage` with the text of those rows; danger/success/warn chips (own colour at 0.12, `PANEL_THEME_STATE_TINT_ALPHA`) over `surface`/`surface2`/`bg`; `textFaint` ≥ 3 on `bg`. Components that drew text on unvalidated pairs now use validated ones (badge on an active segment = `accentHover` on `onAccent`; "new" achievement badge = `onAccent` on `accentHover`; wizard/MCP pending chips = `accentText` on `surface`). `--ap-info` = the theme's `infoText`; `--ap-shadow` and `--ap-highlight` are added (26 tokens). |
 | R17 | §7.1, §16.5 | "Validation cached by theme hash" was not met: the runtime cached resolved themes by `id@version`, so a developer-folder reload that changed colours without a version bump kept the stale theme. `PanelThemeResolveCache` (`electron/main/panel-theme-cache.ts`) keys by the SHA-256 of the key-sorted declared `panelThemes` (memoised per manifest object), is LRU-bounded at 32 entries, and `sync` drops every key no installed plugin uses (removal, update to different content). A plugin without a loaded manifest keeps its last result for that `id@version`. Invalid declarations cache as `null`. |
 | R18 | §3.4, §3.7, §8 | Shadow and sheen strengths are per mode and equal to 1.11.5 (light: soft shadows, bright glass; dark: deeper shadows, faint glass and a dark `text-shadow` under pet text): `--elevation-*` and `--pet-*-strength` on `:root` / `:root[data-theme='dark']` and on `.panel-theme-preview[data-mode]`, so a preview uses the previewed mode instead of the panel's. The composite elevation tokens moved to the semantic block that is re-resolved on the preview. The pill, tooltip and edge-handle gloss is `--pet-gloss` (highlight colour, 60 % light / 8 % dark) instead of a text-coloured wash. |
 | R19 | §8 | A plugin that contributes `panelThemes` shows its theme list as the main content of its dashboard tab (`PluginThemeTab`, which hosts the shared `PluginPanelThemes` as its first section; a later host theme editor is meant to mount as the next section). Plugin tabs only render the sections a plugin can use (`pluginTabSections`: panel view, panel themes, notifications only with `contributes.feed`, commands, settings only with a non-empty schema); a plugin with none of them (skins only) gets no tab. With a `panelView` the view fills the tab and the header links to the detail page's Panel themes. The detail page section stays. *Open plugin settings* on the Appearance card and the settings search hit open the tab when it exists, otherwise the detail page section. |
-| R20 | §1, §8 (new) | Implemented in 1.12.0 (step 4): **My themes**, user-made themes that need no plugin. A My theme is a closed definition (`src/types/panel-theme-user.ts`): all 31 colour keys per mode (no derivation; the editor always declares every key), optional full pet pill set, background `solid` or linear/radial gradient (2–5 opaque stops), optional user image settings `{ fit, overlayColor, dim }`, typography as ids of fixed system font stacks (`builtin`, `system`, `rounded`, `humanist`, `serif`, `mono`; no font files), scale 0.92–1.15, radii. Both modes are required. It is converted into a `panelThemes` entry (`userPanelThemeContribution`) and parsed by `parsePanelThemes`, so it can never bypass a rule. In the catalog it is one more source with the reserved owner `_user` (`USER_PANEL_THEME_OWNER`; no plugin id can contain `_`), always available (plugins off does not affect it), labelled "My theme: <name>". |
+| R20 | §1, §8 (new) | Implemented in 1.12.0 (step 4): **My themes**, user-made themes that need no plugin. A My theme is a closed definition (`shared/types/panel-theme-user.ts`): all 31 colour keys per mode (no derivation; the editor always declares every key), optional full pet pill set, background `solid` or linear/radial gradient (2–5 opaque stops), optional user image settings `{ fit, overlayColor, dim }`, typography as ids of fixed system font stacks (`builtin`, `system`, `rounded`, `humanist`, `serif`, `mono`; no font files), scale 0.92–1.15, radii. Both modes are required. It is converted into a `panelThemes` entry (`userPanelThemeContribution`) and parsed by `parsePanelThemes`, so it can never bypass a rule. In the catalog it is one more source with the reserved owner `_user` (`USER_PANEL_THEME_OWNER`; no plugin id can contain `_`), always available (plugins off does not affect it), labelled "My theme: <name>". |
 | R21 | §5.2 | `panel-theme-validate` (panel main frame only, one payload ≤ 16 KiB serialised, no extra arguments) validates a draft without installing: a strict schema error (the bounded structural parse runs first, so a schema error is returned without hashing or caching anything), or every semantic issue as `{ mode, path, kind, problem, foreground?, background?, measured?, required?, suggested? }` (≤ 64 issues) plus `minDim` per mode with an image. The validator's checks are one ordered table (`panelThemeModeIssues`), each check listing the keys it reads (an issue's `path` is always one of them), with a key → checks index per input shape; `parsePanelThemes` reports its first item with unchanged text, the editor walks all of them, so both always agree. `suggested` is per key: the nearest OKLCH lightness (0.01 steps, both directions, chroma reduced into sRGB) that removes every issue of that key without adding any new issue; state colours with a hue/chroma issue are first moved to a typical hue of their band (27°/140°/75°/250°, chroma ≥ 0.09); overlay issues suggest the computed minimum. A candidate replaces one key, so only the checks reading that key are re-run (`panelThemeModeIssuesReading`); for contrast, luminance and direction issues each lightness direction is binary-searched for the step where the key's original issues disappear, then scanned outwards for the first fully accepted step, which returns the same nearest step as a linear scan. Each mode is capped at 1,600 candidate evaluations; the worst case (every key mid-grey) takes about 6 ms. Only parsed definitions are cached by content hash in a `ContentHashCache` (the R17 LRU generalised). |
 | R22 | §7.1 | Storage `userData/panel-themes-user/<id>.json` (`id` = `u-` + 12 hex), one schema-versioned record per theme (`{ schemaVersion: 1, id, name, createdAt, updatedAt, definition }`), directory 0o700, files 0o600, temporary file + rename, ≤ 16 KiB, ≤ 50 themes. Reads lstat, refuse symlinks and non-regular files, open with `O_NOFOLLOW` and compare dev/ino; corrupt, oversized or mismatched files are renamed to `<file>.corrupt-<ms>` and skipped, keeping the newest 5 backups; a record with a newer `schemaVersion` (after a downgrade) is left untouched, hidden, counted toward the limit and never given to a new id; stale temporary files are removed; the directory is read with `opendir`, at most 116 theme and temporary files and 4,096 raw entries (either cap marks the scan truncated). Every create/update/duplicate/import runs the validator first. IPC (panel main frame only): `panel-theme-user-list/create/update/rename/duplicate/delete/export/import`; names must be strings of ≤ 192 UTF-16 units before normalisation; `update(id, definition, name?)` writes the definition and an optional new name in one temporary-file + rename (`rename` stays for rename-only); applying uses `panel-theme-slot-set` with the `_user` owner. Deleting a theme prunes slots that use it (that mode returns to built-in) and its user images (`panel-theme-images/_user/`), through the same prune as plugin updates; prune removes a `_user` slot or image only when the store was fully scanned and the id is absent on disk (unsafe or truncated → keep everything; unreadable, newer-schema or over-limit files count as present), and an image only when the record's own definition turns that mode's image off — a record a stricter validator now rejects keeps both; the startup orphan sweep keeps the `_user` directory. Export writes `{ format: "agent-pets-panel-theme", schemaVersion: 1, name, definition }` through a native save dialog (temporary file + rename; the default file name keeps letters and numbers in any script, drops separators, control/format and Windows-reserved characters and device names, ≤ 40 code points; dialog filter names are localised); import reads one regular file ≤ 16 KiB through a native open dialog and accepts exactly those four keys. New error codes `theme_limit_reached`, `theme_not_found`, `theme_import_invalid`. |
 | R23 | §7.2 | Palette generators (`src/utils/panel-theme-palette.ts`, deterministic): seed → both modes on fixed OKLCH lightness steps (neutrals tinted with ≤ 0.03 chroma, accent chroma 0.02–0.16, state colours pinned to their bands), then at most 4 rounds of the validator's own suggestions (covers every tested seed: greys, black/white, every 10° of hue, chroma to the gamut edge). Image → canvas sample ≤ 128 px per side → k-means in OKLab (deterministic farthest-point seeding from the median-lightness sample, 8 iterations, k = 6, O(n·k), transparent pixels ignored) → seed = largest weight × (0.25 + chroma), neutral hue = largest cluster. To read the pixels the editor loads the image with `crossOrigin`; the `panel-theme` route therefore also sends `Access-Control-Allow-Origin` for user images, only for the trusted panel origin (fonts already did, R8). Packaged images still get none. |
@@ -337,12 +337,12 @@ export interface PluginPanelThemeContribution {
 
 Add `panelThemes?: PluginPanelThemeContribution[]` to `export interface PluginContributions`. `tests/plugin-extension-registry.test.mts` checks this key against the registry.
 
-Internal (`src/types/plugin.ts`): add `panelThemes: { implementationFile: 'electron/plugin-panel-themes.ts', hostApi: null, allowsWorkerlessPlugin: true }` to `PLUGIN_CONTRIBUTION_REGISTRY`, and `panelThemes: PluginPanelThemeContribution[]` to `PluginContributionValueMap`. The type-level coverage assertion enforces both.
+Internal (`shared/types/plugin.ts`): add `panelThemes: { implementationFile: 'shared/panel-theme/panel-themes.ts', hostApi: null, allowsWorkerlessPlugin: true }` to `PLUGIN_CONTRIBUTION_REGISTRY`, and `panelThemes: PluginPanelThemeContribution[]` to `PluginContributionValueMap`. The type-level coverage assertion enforces both.
 
 ## 3. Token allowlist
 
 ### 3.1 How themes attach (verified in code)
-- `src/styles/tokens.css` defines the panel **palette layer** `--organic-*` on `:root`, re-pointed by `:root[data-theme='dark']`.
+- `shared/styles/tokens.css` defines the panel **palette layer** `--organic-*` on `:root`, re-pointed by `:root[data-theme='dark']`.
 - `src/components/StatusPanel.css` (`.status-panel { … }`) maps the palette to semantic aliases (`--surface-panel: var(--organic-bg)`, `--accent: var(--organic-accent)`, `--font-ui: var(--organic-font-body)`, …). Panel components also read `--organic-*` directly (for example `--organic-accent-text` 16×, `--organic-space-*`).
 - So a theme sets **only `--organic-*` custom properties, inline on the `.status-panel` element**. Custom properties resolve per element, so `.status-panel`'s own alias declarations pick up the inline values, and every descendant inherits them. Nothing is set on `:root`, so the pet window and the overlays outside `.status-panel` (`SetupWizard`, `ProjectMcpPanel`, siblings in `App.vue`) are untouched.
 
@@ -387,7 +387,7 @@ Internal (`src/types/plugin.ts`): add `panelThemes: { implementationFile: 'elect
 
 Translucent tokens have alpha 0.02–0.95, except `border` 0.08–1 and `scrim` 0.3–0.9.
 
-### 3.3 Colour grammar (runtime, `electron/panel-theme-color.ts`)
+### 3.3 Colour grammar (runtime, `shared/panel-theme/color.ts`)
 - The input must be a string ≤ 64 chars with no leading/trailing whitespace and no control characters. Function names are lowercase.
 - `NUM = (?:\d{1,3}(?:\.\d{1,4})?|\.\d{1,4})`. No sign, no exponent, no `none`, no `calc()`, `var()`, `url()`, `from`, `currentcolor` or named colours. A `;`, `}`, `\`, quote or `(` beyond the single function call is impossible under these regexes.
 - Accepted forms:
@@ -431,7 +431,7 @@ Not themable: `--organic-space-*`, weights, shadows (`--organic-*-shadow` keep b
 - `sageTrack = withAlpha(sageDark, 0.16)`
 - `borderSoft = withAlpha(border, round3(alpha(border) × 0.625))` (`borderOnAccent` is no longer derived, R16)
 
-The resolved set always contains all 31 colour properties (R16), plus 2 family, 9 size and 3 radius properties. The renderer sets exactly this allowlisted set (`PANEL_THEME_CSS_PROPERTIES` in `src/types/panel-theme.ts`).
+The resolved set always contains all 31 colour properties (R16), plus 2 family, 9 size and 3 radius properties. The renderer sets exactly this allowlisted set (`PANEL_THEME_CSS_PROPERTIES` in `shared/types/panel-theme.ts`).
 
 ### 3.6 Required `tokens.css` refactor (protected scopes)
 
@@ -508,7 +508,7 @@ Payload validation:
 - Options: `fit` / `position` enums; `dim` is a number with ≤ 2 decimals in [minOverlay, 0.95]; `blur` ∈ {0, 8, 16, 24}.
 - Unknown keys reject.
 
-Preload (`electron/preload.ts`, typed in `src/types/electron-api.ts`): `getPanelThemeState()`, `setPanelThemeSlot(mode, ref)`, `importPanelThemeUserImage(ref, mode)`, `clearPanelThemeUserImage(ref, mode)`, `setPanelThemeUserImageOptions(ref, mode, options)`, `onPanelThemeChanged(cb) → unsubscribe`. Regenerate `docs/security/ipc-inventory.md` (`node scripts/generate-ipc-inventory.mjs --write`).
+Preload (`electron/preload.ts`, derived from `shared/ipc/contract.ts`): `getPanelThemeState()`, `setPanelThemeSlot(mode, ref)`, `importPanelThemeUserImage(ref, mode)`, `clearPanelThemeUserImage(ref, mode)`, `setPanelThemeUserImageOptions(ref, mode, options)`, `onPanelThemeChanged(cb) → unsubscribe`. Regenerate `docs/security/ipc-inventory.md` (`node scripts/generate-ipc-inventory.mjs --write`).
 
 Import flow (main):
 1. Check the sender, validate the payload, confirm the mode allows user images.
@@ -534,7 +534,7 @@ Cleanup:
 ## 5. Validation and limits
 
 ### 5.1 Where validation runs
-- `parsePluginManifest` → `parsePanelThemes()` (`electron/plugin-panel-themes.ts`): grammar, derivation, contrast. This runs at install/plan time (`plugin-registry.ts` prepare), in developer-folder loading, and on every `refreshPluginRuntimeContexts()`. A manifest that fails now fails everywhere.
+- `parsePluginManifest` → `parsePanelThemes()` (`shared/panel-theme/panel-themes.ts`): grammar, derivation, contrast. This runs at install/plan time (`plugin-registry.ts` prepare), in developer-folder loading, and on every `contexts.refresh()`. A manifest that fails now fails everywhere.
 - Install-time asset checks in `plugin-registry.ts`:
   - every referenced `src` exists in the archive;
   - images are PNG/WebP by magic, ≤ 8 MiB, 64–4096 px per side, ≤ 8,388,608 px, orientation 1, not animated;
@@ -543,7 +543,7 @@ Cleanup:
 - Serve-time: the protocol re-reads through `readRegularFileWithin` (realpath containment, `O_NOFOLLOW`, size cap), re-runs the header checks on the bytes it just read, and serves exactly those bytes.
 
 ### 5.2 Error reporting
-- New manifest error code `invalid_panel_theme` (add to `PluginManifestError`) and new registry error `invalid_panel_theme` (add to `PLUGIN_REGISTRY_ERROR_CODES` in `src/types/ipc.ts`, and to both tables in `docs/security/ipc-error-codes(.zh-TW).md`, which the test enforces).
+- New manifest error code `invalid_panel_theme` (add to `PluginManifestError`) and new registry error `invalid_panel_theme` (add to `PLUGIN_REGISTRY_ERROR_CODES` in `shared/types/ipc.ts`, and to both tables in `docs/security/ipc-error-codes(.zh-TW).md`, which the test enforces).
 - In developer mode the install sheet also shows a sanitised diagnostic of at most 200 chars, for example `sakura.light.colors.textMuted: 3.92:1 < 4.5:1 on surface2`. This needs a new optional `diagnostic` field on the plan result. **Assumption:** the install-plan type has no detail field today, so it must be added and shown only in developer mode.
 
 ### 5.3 Limits
@@ -598,7 +598,7 @@ Rejecting is deterministic and visible to the author (developer-mode diagnostics
 ## 7. Data flow, persistence and lifecycle
 
 ### 7.1 Main
-- New `electron/plugin-panel-themes.ts`, pure with no Electron import. Responsibilities: parse, derive, validate, and build the catalog: `buildPanelThemeState(contexts, store, tokens)`.
+- New `shared/panel-theme/panel-themes.ts`, pure with no Electron import. Responsibilities: parse, derive, validate, and build the catalog: `buildPanelThemeState(contexts, store, tokens)`.
 - New `electron/panel-theme-store.ts`, modelled on `PluginPreferencesStore`: lstat/symlink refusal, `O_NOFOLLOW` read, size cap, corrupt-file backup, `writeJsonAtomic`. It writes `userData/panel-theme.json`:
 
 ```json
@@ -635,14 +635,14 @@ Why a dedicated file:
 - `plugin-preferences.json` deletes per-plugin records on removal and has a plugin-scoped patch allowlist. The selection is an appearance preference across plugins.
 
 Sync and broadcast:
-- `syncPluginHost()` (`electron/main/runtime.ts`) already runs after install, enable, disable, remove, update, developer-folder reload and global-switch changes. After `refreshPluginRuntimeContexts()` it:
+- `sync()` (`electron/main/plugin-service.ts`) already runs after install, enable, disable, remove, update, developer-folder reload and global-switch changes. After `contexts.refresh()` it:
   - rebuilds the panel-theme state,
   - rebuilds the token→asset map,
   - prunes the store (§4.3),
-  - and if the state's stable hash changed, sends `panel-theme-changed` to `mainState.panelWindow` only (coalesce with `ipc/broadcast-coalescer.ts`).
+  - and if the state's stable hash changed, sends `panel-theme-changed` to the panel window only (coalesce with `ipc/broadcast-coalescer.ts`).
 - Resolved themes are cached per `pluginId@version`.
 
-`PanelThemeState` (new `src/types/panel-theme.ts`):
+`PanelThemeState` (new `shared/types/panel-theme.ts`):
 
 ```ts
 type Mode = 'light' | 'dark'
@@ -686,7 +686,7 @@ interface PanelThemeCatalogEntry {
 The catalog is bounded: ≤ 50 enabled plugins × 8 themes, typically ≤ 10 × 8.
 
 ### 7.2 Protocol host
-In `configureSecureProtocol()` (`electron/main/runtime.ts`), add a hostname `panel-theme`:
+In `createAppProtocolHandler()` (`electron/main/app-protocol.ts`), add a hostname `panel-theme`:
 - Path must be exactly `/^\/([0-9a-f]{32})$/`, with no search, hash, userinfo or port.
 - Look the token up in the in-memory map `{ kind: 'image'|'font'|'user', root, relativePath, maxBytes }`, rebuilt on every sync. Unknown, disabled or removed tokens get 404 immediately.
 - Read through `readRegularFileWithin`, re-run the magic/header checks on those bytes, and respond with `content-type` from the magic, `x-content-type-options: nosniff` and `cache-control: private, max-age=31536000, immutable`. GET only.
@@ -754,12 +754,12 @@ Historical; 1.12.0 ships no protected regions. These used to get `class="host-pr
 The pet window (permission bubbles) is not themed at all.
 
 ### i18n keys (EN + zh-TW, same files as their siblings)
-- `src/locales/design/*.json`:
+- `shared/locales/design/*.json`:
   - `design.panelTheme.title`, `.help`, `.entry`, `.lightSlot`, `.darkSlot`, `.builtIn`, `.fromPlugin` (`{plugin}`), `.optionLabel` (`{theme}`, `{plugin}`), `.useForBoth`, `.apply`, `.restoreBuiltIn`, `.preview` (`{theme}`, `{mode}`), `.modeLight`, `.modeDark`, `.unavailablePluginDisabled`, `.unavailablePluginsOff`, `.unavailableRemoved`, `.suspendedForcedColors`, `.applied`
   - `design.panelTheme.image.title`, `.choose`, `.remove`, `.dialogTitle`, `.fit`, `.fitCover`, `.fitContain`, `.fitTile`, `.position`, `.positionCenter`, `.positionTop`, `.positionBottom`, `.positionLeft`, `.positionRight`, `.positionTopLeft`, `.positionTopRight`, `.positionBottomLeft`, `.positionBottomRight`, `.dim`, `.dimValue` (`{percent}`), `.blur`, `.blurNone`, `.imported`, `.removed`
   - errors: `design.panelTheme.error.imageInvalid`, `.imageTooLarge`, `.imageAnimated`, `.imageNotAllowed`, `.themeUnavailable`, `.writeFailed`
-- `src/locales/en-US.json` / `zh-TW.json`: `pluginPermissionPanelThemes` ("Provide {count} panel themes"), `pluginPermissionPanelThemeFonts` ("Include custom fonts for the panel")
-- `src/locales/plugins/*.json`: `plugins.hintPanelThemes`, `plugins.presencePanelThemes` ("Provides {count} panel themes you can pick in Appearance settings"), and the capability label in the same pattern as `skins`
+- `shared/locales/en-US.json` / `zh-TW.json`: `pluginPermissionPanelThemes` ("Provide {count} panel themes"), `pluginPermissionPanelThemeFonts` ("Include custom fonts for the panel")
+- `shared/locales/plugins/*.json`: `plugins.hintPanelThemes`, `plugins.presencePanelThemes` ("Provides {count} panel themes you can pick in Appearance settings"), and the capability label in the same pattern as `skins`
 - Error-code copy for `invalid_panel_theme`, `theme_unavailable`, `image_invalid`, `image_too_large`, `image_not_allowed` wherever `IPC_ERROR_CODES` messages are mapped.
 
 ## 9. Security analysis
@@ -800,7 +800,7 @@ App (`electron/plugin-registry.ts`):
 Catalog (`agent-pets-plugins/scripts/validate-catalog.mjs`), merged **before** the theme package PR:
 1. `ARCHIVE_EXTENSIONS` adds `.woff2`. No `.jpg/.jpeg/.ttf`.
 2. Keep 64 files and 25 MB total. Add per-type caps mirroring the app: woff2 ≤ 1 MiB with `wOF2` magic and referenced by `panelThemes[].fonts[].src`; theme images png/webp ≤ 8 MiB, header dimensions 64–4096, ≤ 8,388,608 px, not animated, orientation 1; packages without skins/panelThemes ≤ 5 MB.
-3. Validate `contributes.panelThemes` with the same grammar, derivation and contrast. Vendor the app's pure module (`electron/plugin-panel-themes.ts` + `electron/panel-theme-color.ts`, plus the image header readers they import: `electron/pet-sprite-validation.ts`, `electron/raster-image.ts` and `src/types/pet-atlas.ts`; none has Electron or Node imports) as `scripts/vendor/panel-theme-rules.mjs`, with a header comment naming the source commit.
+3. Validate `contributes.panelThemes` with the same grammar, derivation and contrast. Vendor the app's pure module (`shared/panel-theme/panel-themes.ts` + `shared/panel-theme/color.ts`, plus the image header readers they import: `shared/utils/pet-sprite-validation.ts`, `shared/utils/raster-image.ts` and `shared/types/pet-atlas.ts`; none has Electron or Node imports) as `scripts/vendor/panel-theme-rules.mjs`, with a header comment naming the source commit.
 4. Version entries gain optional `minAppVersion`. **Required** (≥ `1.12.0`) when the package manifest has `panelThemes`.
 
 ### 10.3 Minimum app version (`minAppVersion`)
@@ -828,12 +828,12 @@ App 1.12.0 changes:
 ## 12. Files, tests, docs, version
 
 ### Create (agent-pets)
-- `electron/plugin-panel-themes.ts`: parse, derive, contrast, asset rules, catalog builder (pure)
-- `electron/panel-theme-color.ts`: grammar, conversion, normalisation, luminance (pure)
+- `shared/panel-theme/panel-themes.ts`: parse, derive, contrast, asset rules, catalog builder (pure)
+- `shared/panel-theme/color.ts`: grammar, conversion, normalisation, luminance (pure)
 - `electron/panel-theme-store.ts`: `panel-theme.json`
 - `electron/panel-theme-images.ts`: user-image validate, store, prune, sweep
 - `electron/ipc/panel-theme.ts`: registrar
-- `src/types/panel-theme.ts`: state types, `PANEL_THEME_CSS_PROPERTIES`, value regexes
+- `shared/types/panel-theme.ts`: state types, `PANEL_THEME_CSS_PROPERTIES`, value regexes
 - `src/utils/panel-theme-css.ts`: pure diff and validate, gradient builder
 - `src/composables/usePanelTheme.ts`
 - `src/components/PanelThemeBackdrop.vue`
@@ -846,17 +846,17 @@ App 1.12.0 changes:
 - phase report under `docs/phase-reports/`
 
 ### Modify (agent-pets)
-- `src/types/plugin.ts`: registry, value map
-- `src/types/ipc.ts`: error codes `invalid_panel_theme`, `theme_unavailable`, `image_invalid`, `image_too_large`, `image_not_allowed`
-- `src/types/electron-api.ts`, `electron/preload.ts`, `electron/ipc/channels.ts`
-- `electron/main/runtime.ts`: protocol host, sync hook, broadcast, startup sweep; registrar wiring now lives in `electron/main/plugin-runtime.ts`
+- `shared/types/plugin.ts`: registry, value map
+- `shared/types/ipc.ts`: error codes `invalid_panel_theme`, `theme_unavailable`, `image_invalid`, `image_too_large`, `image_not_allowed`
+- `shared/ipc/contract.ts`
+- `electron/main/app-protocol.ts`: protocol host; `electron/main/plugin-service.ts`: sync hook and startup sweep; `electron/main/plugin-suite.ts`: controllers
 - `electron/plugin-manifest.ts`: parse, workerless rule, error code
 - `electron/plugin-registry.ts`: extensions, asset limits, units, checks, diagnostic
 - `electron/ipc/plugin-install.ts`: remove cleanup
-- `electron/pet-sprite-validation.ts`: export `readImageAnimated`
-- `electron/plugin-catalog.ts`, `src/types/plugin-catalog.ts`: `minAppVersion`
+- `shared/utils/pet-sprite-validation.ts`: export `readImageAnimated`
+- `electron/plugin-catalog.ts`, `shared/types/plugin-catalog.ts`: `minAppVersion`
 - `src/utils/plugin-permissions.ts`, `src/utils/plugin-capabilities.ts`, `src/utils/settingsRegistry.ts`
-- `src/components/StatusPanel.vue`, `StatusPanel.css`, `src/styles/tokens.css`
+- `src/components/StatusPanel.vue`, `StatusPanel.css`, `shared/styles/tokens.css`
 - `src/components/status-panel/SettingsAppearance.vue`
 - protected-class additions: `ui/InlinePermissionCard.vue`, `permission/PermissionOutcomeNotice.vue`, `plugin-panel/PluginInstallSheet.vue`, `plugin-panel/PluginPanelFrame.vue`, `ui/ConfirmDialog.vue`, `status-panel/ServerHealthBanner.vue`
 - `plugin-panel/PluginDetail.vue` / `PluginCard.vue` / `PluginCatalog.vue`

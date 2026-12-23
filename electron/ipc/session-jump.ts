@@ -1,15 +1,11 @@
-import type { IpcMain, IpcMainInvokeEvent } from 'electron'
-import { isAgentSource } from '../../src/types/agent.ts'
-import { isSessionJumpAction, type SessionJumpAction, type SessionJumpResult } from '../../src/types/session-jump.ts'
-import { sessionJumpKey } from '../session-jump.ts'
-import { IPC_CHANNELS } from './channels.ts'
+import { isAgentSource } from '#shared/types/agent.ts'
+import { isSessionJumpAction, type SessionJumpAction, type SessionJumpResult } from '#shared/types/session-jump.ts'
+import { agentSessionKey } from '#shared/utils/session-key.ts'
+import type { IpcGroupHandlers } from './register.ts'
 import { MAX_SESSION_ID_LENGTH } from '../event-normalizer.ts'
-import { asRecord } from '../value-guards.ts'
-
+import { asRecord } from '#shared/utils/value-guards.ts'
 
 export interface SessionJumpIpcDependencies {
-  ipcMain: Pick<IpcMain, 'handle'>
-  assertTrustedIpcSender(event: IpcMainInvokeEvent): void
   runSessionJump(action: SessionJumpAction, key: string): Promise<SessionJumpResult>
 }
 
@@ -22,10 +18,11 @@ function isValidSessionJumpRequest(value: unknown): value is { action: SessionJu
     && typeof raw.sessionId === 'string' && raw.sessionId.length > 0 && raw.sessionId.length <= MAX_SESSION_ID_LENGTH
 }
 
-export function registerSessionJumpIpc(deps: SessionJumpIpcDependencies): void {
-  deps.ipcMain.handle(IPC_CHANNELS.sessionJump, async (event, payload: unknown): Promise<SessionJumpResult> => {
-    deps.assertTrustedIpcSender(event)
-    if (!isValidSessionJumpRequest(payload)) return { ok: false, error: 'invalid_request' }
-    return deps.runSessionJump(payload.action, sessionJumpKey(payload.source, payload.sessionId))
-  })
+export function createSessionJumpIpc(deps: SessionJumpIpcDependencies): IpcGroupHandlers<'sessionJump'> {
+  return {
+    runSessionJump: async (_context, payload) => {
+      if (!isValidSessionJumpRequest(payload)) return { ok: false, error: 'invalid_request' }
+      return deps.runSessionJump(payload.action, agentSessionKey(payload))
+    },
+  }
 }

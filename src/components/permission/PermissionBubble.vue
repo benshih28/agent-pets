@@ -1,33 +1,26 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { useAgentStore } from '@/stores/agentStore'
-import { t, tPlural, type TranslationKey } from '@/i18n'
-import { alsoAnswerableKey, permissionSourceName } from '@/utils/permission-source'
-import type { PermissionOutcomeKind } from '@/types/permission'
-import Button from '@/components/ui/Button.vue'
-import PermissionRiskBadge from '@/components/permission/PermissionRiskBadge.vue'
-import PermissionDetails from '@/components/permission/PermissionDetails.vue'
-import PermissionCountdown from '@/components/permission/PermissionCountdown.vue'
-import PermissionQueueOverview from '@/components/permission/PermissionQueueOverview.vue'
-import { usePermissionClickGuard } from '@/components/permission/usePermissionClickGuard'
-import { usePermissionClock } from '@/components/permission/usePermissionClock'
-import { usePermissionKeyboard } from '@/components/permission/usePermissionKeyboard'
+import { useAgentStore } from '#src/stores/agentStore.ts'
+import { t, tPlural } from '#src/i18n.ts'
+import { alsoAnswerableKey, permissionSourceName } from '#src/utils/permission-source.ts'
+import type { PermissionOutcomeKind } from '#shared/types/permission.ts'
+import { PERMISSION_OUTCOME_LABEL_KEYS, PERMISSION_RISK_LABEL_KEYS } from '#src/utils/permission-view.ts'
+import Button from '#src/components/ui/Button.vue'
+import PermissionRiskBadge from '#src/components/permission/PermissionRiskBadge.vue'
+import PermissionDetails from '#src/components/permission/PermissionDetails.vue'
+import PermissionCountdown from '#src/components/permission/PermissionCountdown.vue'
+import PermissionQueueOverview from '#src/components/permission/PermissionQueueOverview.vue'
+import { usePermissionClickGuard } from '#src/components/permission/usePermissionClickGuard.ts'
+import { useNow } from '#src/composables/useNow.ts'
+import { usePermissionKeyboard } from '#src/components/permission/usePermissionKeyboard.ts'
 
 const store = useAgentStore()
-const now = usePermissionClock()
+const now = useNow()
 const request = computed(() => store.permissionRequest)
 const outcome = computed(() => store.permissionOutcome)
 
-const OUTCOME_KEYS: Record<PermissionOutcomeKind, TranslationKey> = {
-  expired: 'permission.outcomeExpired',
-  cancelled: 'permission.outcomeCancelled',
-  delivery_failed: 'permission.outcomeDeliveryFailed',
-  conflict: 'permission.outcomeConflict',
-  error: 'permission.outcomeError',
-}
-
 function outcomeText(kind: PermissionOutcomeKind, agentId: string): string {
-  return t(OUTCOME_KEYS[kind], { source: permissionSourceName(agentId) })
+  return t(PERMISSION_OUTCOME_LABEL_KEYS[kind], { source: permissionSourceName(agentId) })
 }
 
 const inlineError = computed(() => {
@@ -59,19 +52,13 @@ function toggleQueue(): void {
   queueOpen.value = !queueOpen.value
 }
 
-const RISK_LABEL_KEYS: Record<string, TranslationKey> = {
-  high: 'permissionRiskHigh',
-  medium: 'permissionRiskMedium',
-  low: 'permissionRiskLow',
-}
-
 const announcement = computed(() => {
   const current = request.value
   if (!current) return ''
   return t('permission.announce', {
     source: permissionSourceName(current.agentId),
     action: current.action,
-    risk: t(RISK_LABEL_KEYS[current.risk] ?? 'permissionRiskUnknown'),
+    risk: t(PERMISSION_RISK_LABEL_KEYS[current.risk] ?? 'permissionRiskUnknown'),
   })
 })
 
@@ -196,4 +183,4 @@ watch(() => request.value?.requestId, (id) => {
   </section>
 </template>
 
-<style scoped src="@/components/permission/PermissionBubble.css"></style>
+<style scoped src="#src/components/permission/PermissionBubble.css"></style>

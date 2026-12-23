@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { oklchToRgb, relativeLuminance, parsePanelThemeColor, rgbToOklch } from '../electron/panel-theme-color.ts'
-import { validateUserPanelTheme } from '../electron/panel-theme-diagnostics.ts'
-import { PANEL_THEME_STATE_HUES } from '../electron/plugin-panel-themes.ts'
+import { oklchToRgb, relativeLuminance, parsePanelThemeColor, rgbToOklch } from '#shared/panel-theme/color.ts'
+import { validateUserPanelTheme } from '#shared/panel-theme/diagnostics.ts'
+import { PANEL_THEME_STATE_HUES } from '#shared/panel-theme/panel-themes.ts'
 import {
   IMAGE_CLUSTER_COUNT,
   IMAGE_MAX_SAMPLES,

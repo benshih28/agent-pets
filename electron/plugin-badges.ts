@@ -1,8 +1,11 @@
-import type { PluginBadgeTone, PluginBadgeView, PluginErrorCode } from '../src/types/plugin.ts'
+import { enabledContext } from './plugin-active-context.ts'
+import { readClock } from './read-clock.ts'
+import type { PluginBadgeTone, PluginBadgeView } from '#shared/types/plugin.ts'
+import type { PluginErrorCode } from '#shared/types/plugin-errors.ts'
 import { normalizePresentationMessage } from './presentation-controller.ts'
-import { PLUGIN_BADGE_MAX_CODE_POINTS } from '../src/utils/plugin-badges.ts'
-import { isPluginId } from '../src/types/id-patterns.ts'
-import { asRecord } from './value-guards.ts'
+import { PLUGIN_BADGE_MAX_CODE_POINTS } from '#shared/utils/plugin-badges.ts'
+import { isPluginId } from '#shared/types/id-patterns.ts'
+import { asRecord } from '#shared/utils/value-guards.ts'
 
 export const PLUGIN_BADGE_RATE_LIMIT_MS = 1_000
 export const PLUGIN_BADGE_MAX_PER_PET = 2
@@ -55,15 +58,13 @@ export class PluginBadgeController {
 
   set(pluginId: string, rawBadge: unknown): PluginBadgeSetResult {
     if (!isPluginId(pluginId)) return { ok: false, error: 'invalid_request' }
-    let context: PluginBadgeContext | null = null
-    try { context = this.getContext(pluginId) } catch {}
-    if (!context || !context.pluginsEnabled || !context.enabled) return { ok: false, error: 'disabled' }
+    const context = enabledContext(this.getContext, pluginId)
+    if (!context) return { ok: false, error: 'disabled' }
     if (!context.contributesBadge) return { ok: false, error: 'not_permitted' }
     const badge = rawBadge === null ? null : normalizeBadge(rawBadge)
     if (rawBadge !== null && !badge) return { ok: false, error: 'invalid_request' }
-    let now: number
-    try { now = this.now() } catch { return { ok: false, error: 'disabled' } }
-    if (!Number.isSafeInteger(now) || now < 0) return { ok: false, error: 'disabled' }
+    const now = readClock(this.now)
+    if (now === null) return { ok: false, error: 'disabled' }
     const previous = this.lastUpdateAt.get(pluginId)
     if (previous !== undefined && now - previous < PLUGIN_BADGE_RATE_LIMIT_MS) {
       return { ok: false, error: 'rate_limited' }
@@ -88,9 +89,8 @@ export class PluginBadgeController {
     let changed = false
     const trackedPluginIds = new Set([...this.badges.keys(), ...this.lastUpdateAt.keys()])
     for (const pluginId of trackedPluginIds) {
-      let context: PluginBadgeContext | null = null
-      try { context = this.getContext(pluginId) } catch {}
-      if (!context?.enabled || !context.pluginsEnabled || !context.contributesBadge) {
+      const context = enabledContext(this.getContext, pluginId)
+      if (!context?.contributesBadge) {
         changed = this.badges.delete(pluginId) || changed
         this.lastUpdateAt.delete(pluginId)
         continue

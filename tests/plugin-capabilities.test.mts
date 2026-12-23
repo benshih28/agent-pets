@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { pluginCapabilities } from '../src/utils/plugin-capabilities.ts'
-import type { PluginLocalizedText } from '../src/types/plugin.ts'
+import type { PluginLocalizedText } from '#shared/types/plugin.ts'
 
 const text: PluginLocalizedText = { 'zh-TW': 't', 'en-US': 't' }
 

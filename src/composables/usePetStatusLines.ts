@@ -1,16 +1,16 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch, type ComputedRef } from 'vue'
-import { useAgentStore } from '@/stores/agentStore'
-import { isQuotaFamilyKey, type AgentState, type QuotaFamilyKey } from '@/types/agent'
-import { t, tPlural } from '@/i18n'
-import type { PluginBadgeView } from '@/types/plugin'
-import { quotaWindowLabel, roundQuotaPercent } from '@/utils/format'
-import { stateAriaLabel } from '@/utils/state-aria'
-import { stateLineLabel } from '@/utils/agent-state-presentation'
-import { statusLineText, type StatusLineSource } from '@/utils/session-attention'
-import { fitStatusLine, statusLineContentWidth, STATUS_TEXT_FONTS, type MeasureText, type StatusLineFit, type StatusLinePart } from '@/utils/status-line-fit'
-import { formatDateParts } from '@/utils/intl-format'
-import { resolvedPetTheme } from '@/composables/useTheme'
-import type { PluginBadgeSummary } from '@/composables/usePetPluginBadges'
+import { useAgentStore } from '#src/stores/agentStore.ts'
+import { isQuotaFamilyKey, type AgentState, type QuotaFamilyKey } from '#shared/types/agent.ts'
+import { t, tPlural } from '#src/i18n.ts'
+import type { PluginBadgeView } from '#shared/types/plugin.ts'
+import { quotaWindowKind, quotaWindowLabel, roundQuotaPercent } from '#src/utils/format.ts'
+import { stateAriaLabel } from '#src/utils/state-aria.ts'
+import { stateLineLabel } from '#src/utils/agent-state-presentation.ts'
+import { statusLineText, type StatusLineSource } from '#src/utils/session-attention.ts'
+import { fitStatusLine, statusLineContentWidth, STATUS_TEXT_FONTS, type MeasureText, type StatusLineFit, type StatusLinePart } from '#src/utils/status-line-fit.ts'
+import { formatDateParts } from '#src/utils/intl-format.ts'
+import { resolvedPetTheme } from '#src/composables/useTheme.ts'
+import type { PluginBadgeSummary } from '#src/composables/usePetPluginBadges.ts'
 
 // 顏色由 CSS 依 data-quota-tier 選 token；插件主題可用 --pet-status-* 重新上色一般與低額度填色（危急 < 20% 維持內建）。
 export type QuotaTier = 'low' | 'warning' | 'claude' | 'normal'
@@ -188,13 +188,7 @@ export function usePetStatusLines(options: {
   function quotaRows(familyKey: string): QuotaWindowRowView[] {
     const provider = providersById.value.get(familyKey)
     if (!provider) return []
-    const primaryWindows = provider.windows.filter((window) => {
-      const identity = `${window.id} ${window.label}`.toLowerCase()
-      return identity.includes('session')
-        || identity.includes('weekly')
-        || identity.includes('five_hour')
-        || identity.includes('seven_day')
-    })
+    const primaryWindows = provider.windows.filter(window => quotaWindowKind(window.id, window.label) !== 'other')
     return (primaryWindows.length > 0 ? primaryWindows : provider.windows).slice(0, 4).map(window => ({
       id: window.id,
       label: quotaWindowLabel(window.id, window.label),

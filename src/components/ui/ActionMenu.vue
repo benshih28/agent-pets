@@ -1,7 +1,7 @@
 <script setup lang="ts" generic="Id extends string = string">
 import { nextTick, onUnmounted, ref, useId } from 'vue'
-import Button from '@/components/ui/Button.vue'
-import Icon from '@/components/ui/Icon.vue'
+import Button from '#src/components/ui/Button.vue'
+import Icon from '#src/components/ui/Icon.vue'
 
 // Not a native menu: a native menu blurs the window, which the main process reads as "hide the panel".
 export interface ActionMenuItem<Id extends string = string> {

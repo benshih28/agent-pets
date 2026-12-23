@@ -1,6 +1,6 @@
-import { locale, t } from '@/i18n'
-import { durationParts, HISTORY_DURATION } from '@/utils/intl-format'
-import { formatTokens, type TokenFormatMode } from '@/utils/token-format'
+import { locale, t } from '#src/i18n.ts'
+import { durationParts, HISTORY_DURATION } from '#src/utils/intl-format.ts'
+import { formatTokens, type TokenFormatMode } from '#src/utils/token-format.ts'
 
 export function useHistoryFormat() {
   function tokens(value: number, mode: TokenFormatMode = 'compact'): string {

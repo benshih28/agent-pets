@@ -1,17 +1,17 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { locale, t } from '@/i18n'
-import Button from '@/components/ui/Button.vue'
-import Chip from '@/components/ui/Chip.vue'
-import Icon from '@/components/ui/Icon.vue'
-import Spinner from '@/components/ui/Spinner.vue'
-import { usePluginController } from '@/composables/plugin/context'
+import { locale, t } from '#src/i18n.ts'
+import Button from '#src/components/ui/Button.vue'
+import Chip from '#src/components/ui/Chip.vue'
+import Icon from '#src/components/ui/Icon.vue'
+import Spinner from '#src/components/ui/Spinner.vue'
+import { usePluginController } from '#src/composables/plugin/context.ts'
 
-const {
-  panelViewPlugin, panelViewMaximized, panelViewError, panelViewOpenToken, pluginName, pluginIconUrl, hidePluginIcon,
-  localizedError, togglePluginPanelViewMaximized, closePluginPanelView, reloadPluginPanelView,
-  openPluginDetailFromPanel, requestReport,
-} = usePluginController()
+const controller = usePluginController()
+const { localizedError } = controller.shell
+const { pluginName, pluginIconUrl, hidePluginIcon } = controller.list
+const { requestReport } = controller.detail
+const { panelViewPlugin, panelViewMaximized, panelViewError, panelViewOpenToken, togglePluginPanelViewMaximized, closePluginPanelView, reloadPluginPanelView, openPluginDetailFromPanel } = controller.panelView
 const emit = defineEmits<{ frame: [el: HTMLElement | null]; content: [el: HTMLElement | null] }>()
 
 const SLOW_LOAD_MS = 5000
@@ -120,4 +120,4 @@ onBeforeUnmount(() => { if (slowTimer) clearTimeout(slowTimer) })
   </section>
 </template>
 
-<style scoped src="@/components/plugin-panel/PluginPanelFrame.css"></style>
+<style scoped src="#src/components/plugin-panel/PluginPanelFrame.css"></style>

@@ -1,6 +1,6 @@
-import type { BrowserWindow, Display, Rectangle } from 'electron'
+import type { Display, Rectangle } from 'electron'
 import type { PanelSizeStore } from '../panel-size-store.ts'
-import { PROGRAMMATIC_PANEL_RESIZE_WINDOW_MS } from '../plugin-panel-window.ts'
+import { PROGRAMMATIC_PANEL_RESIZE_WINDOW_MS, shouldRecordUserPanelSize } from '../plugin-panel-window.ts'
 import {
   PANEL_WIDTH,
   clampPanelSize,
@@ -10,16 +10,11 @@ import {
   panelMaxSize,
   panelMinSize,
   type PanelSize,
-} from '../../src/utils/panel-layout.ts'
-import { QUOTA_TOOLTIP_HEADROOM_H } from '../../src/utils/pet-window-size.ts'
-import type { MainState } from './state.ts'
+} from '#shared/utils/panel-layout.ts'
+import { QUOTA_TOOLTIP_HEADROOM_H } from '#shared/utils/pet-window-size.ts'
+import { liveWindow, type WindowPair } from './window-pair.ts'
 
 const PANEL_SETTLE_DELAY_MS = 250
-
-export type PanelGeometryState = Pick<MainState,
-  | 'petWindow' | 'panelWindow' | 'petContentHeight'
-  | 'panelUserSize' | 'panelMinimumSize' | 'panelSizeStore'
-  | 'panelSettleTimer' | 'programmaticPluginPanelUntil'>
 
 export interface PanelGeometryScreen {
   getDisplayMatching(rect: Rectangle): Display
@@ -27,9 +22,11 @@ export interface PanelGeometryScreen {
 }
 
 export interface PanelGeometryDeps {
-  state: PanelGeometryState
+  windows: WindowPair
   screen: PanelGeometryScreen
   createSizeStore(): PanelSizeStore
+  /** Linux 沒有 `will-resize`，只能用程式設定尺寸後的時間窗來排除自己造成的 resize。 */
+  supportsWillResize: boolean
   now?: () => number
 }
 
@@ -41,39 +38,46 @@ export interface PanelGeometry {
   applyPanelWindowLimits(workArea?: Rectangle): void
   setPluginPanelWindowBounds(bounds: PanelBounds): void
   applyCurrentPanelSize(): void
-  recordUserPanelSize(size: PanelSize): void
+  setPetContentHeight(height: number): void
+  onWillResize(): void
+  /** 使用者拖曳出來的尺寸才會被記住。 */
+  onResized(): void
   requestPanelMinimum(size: PanelSize | null): void
   resetPanelSize(): void
   repositionVisiblePanel(): void
-}
-
-function liveWindow(window: BrowserWindow | null): window is BrowserWindow {
-  return window !== null && !window.isDestroyed()
+  dispose(): void
 }
 
 export function createPanelGeometry(deps: PanelGeometryDeps): PanelGeometry {
-  const { state, screen } = deps
+  const { windows, screen } = deps
   const now = deps.now ?? (() => Date.now())
+  let store: PanelSizeStore | null = null
+  let userSize: PanelSize | null = null
+  let minimumSize: PanelSize | null = null
+  let petContentHeight: number | null = null
+  let settleTimer: ReturnType<typeof setTimeout> | null = null
+  let programmaticUntil = 0
+  let lastUserResizeAt = 0
 
   function sizeStore(): PanelSizeStore {
-    if (!state.panelSizeStore) {
-      const store = deps.createSizeStore()
-      state.panelUserSize = store.load()
-      state.panelSizeStore = store
+    if (!store) {
+      store = deps.createSizeStore()
+      userSize = store.load()
     }
-    return state.panelSizeStore
+    return store
   }
 
   function computePanelBounds(height: number, width = PANEL_WIDTH): PanelBounds {
-    if (!state.petWindow) {
+    const pet = liveWindow(windows.pet())
+    if (!pet) {
       const { workArea } = screen.getPrimaryDisplay()
       return { x: workArea.x, y: workArea.y, ...clampPanelSize({ width, height }, workArea) }
     }
-    const petBounds = state.petWindow.getBounds()
+    const petBounds = pet.getBounds()
     // 優先採 renderer 量到的內容高度（同時取決於寵物尺寸與狀態列數量，常數只是後備）；面板必須錨定可見的寵物而不是視窗外框，否則小尺寸時上方會懸著空隙。
     return computePanelPlacement({
       petBounds,
-      petContentHeight: state.petContentHeight,
+      petContentHeight,
       petHeadroom: QUOTA_TOOLTIP_HEADROOM_H,
       workArea: screen.getDisplayMatching(petBounds).workArea,
       width,
@@ -83,18 +87,19 @@ export function createPanelGeometry(deps: PanelGeometryDeps): PanelGeometry {
 
   function currentPanelSize(): PanelSize {
     sizeStore()
-    return effectivePanelSize(state.panelUserSize, state.panelMinimumSize)
+    return effectivePanelSize(userSize, minimumSize)
   }
 
   function panelWorkArea(bounds?: Rectangle): Rectangle {
     if (bounds) return screen.getDisplayMatching(bounds).workArea
-    if (state.petWindow && !state.petWindow.isDestroyed()) return screen.getDisplayMatching(state.petWindow.getBounds()).workArea
+    const pet = liveWindow(windows.pet())
+    if (pet) return screen.getDisplayMatching(pet.getBounds()).workArea
     return screen.getPrimaryDisplay().workArea
   }
 
   function applyPanelWindowLimits(workArea = panelWorkArea()): void {
-    const panel = state.panelWindow
-    if (!liveWindow(panel)) return
+    const panel = liveWindow(windows.panel())
+    if (!panel) return
     const min = panelMinSize(workArea)
     const max = panelMaxSize(workArea)
     panel.setResizable(true)
@@ -103,10 +108,11 @@ export function createPanelGeometry(deps: PanelGeometryDeps): PanelGeometry {
   }
 
   function setPluginPanelWindowBounds(bounds: PanelBounds): void {
-    if (!liveWindow(state.panelWindow)) return
+    const panel = liveWindow(windows.panel())
+    if (!panel) return
     applyPanelWindowLimits(panelWorkArea(bounds))
-    state.programmaticPluginPanelUntil = now() + PROGRAMMATIC_PANEL_RESIZE_WINDOW_MS
-    state.panelWindow.setBounds(bounds)
+    programmaticUntil = now() + PROGRAMMATIC_PANEL_RESIZE_WINDOW_MS
+    panel.setBounds(bounds)
   }
 
   function applyCurrentPanelSize(): void {
@@ -115,17 +121,17 @@ export function createPanelGeometry(deps: PanelGeometryDeps): PanelGeometry {
   }
 
   function recordUserPanelSize(size: PanelSize): void {
-    const panel = state.panelWindow
-    if (!liveWindow(panel)) return
+    const panel = liveWindow(windows.panel())
+    if (!panel) return
     const clamped = clampPanelSize(size, panelWorkArea(panel.getBounds()))
-    state.panelUserSize = clamped
-    state.panelMinimumSize = null
     sizeStore().save(clamped)
-    if (state.panelSettleTimer) clearTimeout(state.panelSettleTimer)
-    state.panelSettleTimer = setTimeout(() => {
-      state.panelSettleTimer = null
-      const window = state.panelWindow
-      if (!liveWindow(window) || !window.isVisible()) return
+    userSize = clamped
+    minimumSize = null
+    if (settleTimer) clearTimeout(settleTimer)
+    settleTimer = setTimeout(() => {
+      settleTimer = null
+      const window = liveWindow(windows.panel())
+      if (!window?.isVisible()) return
       const bounds = window.getBounds()
       const inside = clampRectToWorkArea(bounds, screen.getDisplayMatching(bounds).workArea)
       if (inside.x !== bounds.x || inside.y !== bounds.y || inside.width !== bounds.width || inside.height !== bounds.height) {
@@ -137,20 +143,44 @@ export function createPanelGeometry(deps: PanelGeometryDeps): PanelGeometry {
   // 精靈／MCP 頁只能暫時提高最小值（null 釋放），不改動也不持久化使用者自己的尺寸。
   function requestPanelMinimum(size: PanelSize | null): void {
     sizeStore()
-    state.panelMinimumSize = size && size.height > 0 ? { width: size.width, height: size.height } : null
-    if (state.panelWindow?.isVisible()) applyCurrentPanelSize()
+    minimumSize = size && size.height > 0 ? { width: size.width, height: size.height } : null
+    repositionVisiblePanel()
   }
 
   function resetPanelSize(): void {
     sizeStore().save(null)
-    state.panelUserSize = null
-    state.panelMinimumSize = null
-    if (state.panelWindow?.isVisible()) applyCurrentPanelSize()
+    userSize = null
+    minimumSize = null
+    repositionVisiblePanel()
   }
 
   function repositionVisiblePanel(): void {
-    if (!state.panelWindow?.isVisible()) return
-    applyCurrentPanelSize()
+    if (liveWindow(windows.panel())?.isVisible()) applyCurrentPanelSize()
+  }
+
+  function setPetContentHeight(height: number): void {
+    if (height === petContentHeight) return
+    petContentHeight = height
+    repositionVisiblePanel()
+  }
+
+  function onResized(): void {
+    const panel = liveWindow(windows.panel())
+    if (!panel || !shouldRecordUserPanelSize({
+      visible: panel.isVisible(),
+      now: now(),
+      supportsWillResize: deps.supportsWillResize,
+      lastUserResizeAt,
+      programmaticUntil,
+    })) return
+    const [width, height] = panel.getSize()
+    recordUserPanelSize({ width, height })
+  }
+
+  function dispose(): void {
+    if (settleTimer) clearTimeout(settleTimer)
+    settleTimer = null
+    store?.flush()
   }
 
   return {
@@ -159,9 +189,12 @@ export function createPanelGeometry(deps: PanelGeometryDeps): PanelGeometry {
     applyPanelWindowLimits,
     setPluginPanelWindowBounds,
     applyCurrentPanelSize,
-    recordUserPanelSize,
+    setPetContentHeight,
+    onWillResize: () => { lastUserResizeAt = now() },
+    onResized,
     requestPanelMinimum,
     resetPanelSize,
     repositionVisiblePanel,
+    dispose,
   }
 }

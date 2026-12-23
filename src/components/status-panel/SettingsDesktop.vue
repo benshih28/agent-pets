@@ -1,22 +1,23 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { locale, t } from '@/i18n'
-import { useAgentStore } from '@/stores/agentStore'
+import { computed } from 'vue'
+import { locale, t } from '#src/i18n.ts'
+import { useAgentStore } from '#src/stores/agentStore.ts'
 import {
   CLAUDE_PERMISSION_WAIT_MAX_SECONDS,
   CLAUDE_PERMISSION_WAIT_MIN_SECONDS,
   PERMISSION_DEFAULT_TTL_SECONDS,
   type PermissionAuditEntry,
-} from '@/types/permission'
-import { SOUND_CUE_PREVIEWS, SOUND_CUE_TOGGLES, SOUND_VOLUME, type SoundCue, type SoundCueSwitch } from '@/types/sound'
-import Card from '@/components/ui/Card.vue'
-import ToggleRow from '@/components/ui/ToggleRow.vue'
-import Button from '@/components/ui/Button.vue'
-import NumberField from '@/components/ui/NumberField.vue'
-import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
-import { alsoAnswerableKey, permissionSourceName } from '@/utils/permission-source'
-import { playCue } from '@/utils/sound'
-import { formatDateParts } from '@/utils/intl-format'
+} from '#shared/types/permission.ts'
+import { SOUND_CUE_PREVIEWS, SOUND_CUE_TOGGLES, SOUND_VOLUME, type SoundCue, type SoundCueSwitch } from '#shared/types/sound.ts'
+import Card from '#src/components/ui/Card.vue'
+import ToggleRow from '#src/components/ui/ToggleRow.vue'
+import Button from '#src/components/ui/Button.vue'
+import NumberField from '#src/components/ui/NumberField.vue'
+import ConfirmDialog from '#src/components/ui/ConfirmDialog.vue'
+import { usePermissionAudit } from '#src/composables/usePermissionAudit.ts'
+import { alsoAnswerableKey, permissionSourceName } from '#src/utils/permission-source.ts'
+import { playCue } from '#src/utils/sound.ts'
+import { formatDateParts } from '#src/utils/intl-format.ts'
 
 const store = useAgentStore()
 // 「切換到 App」只在 macOS（LaunchServices）與 Windows（白名單視窗活化）實作；Linux 不提供。
@@ -43,22 +44,7 @@ const launchHelp = computed(() => {
 const showOpenLoginItems = computed(() =>
   store.launchAtStartupSupported && store.launchAtStartup && store.launchAtStartupStatus === 'requires-approval')
 
-const auditEntries = ref<PermissionAuditEntry[]>([])
-const confirmClearAudit = ref(false)
-
-async function loadAudit(): Promise<void> {
-  try {
-    auditEntries.value = (await window.electronAPI?.listPermissionAudit?.() ?? []).slice().reverse()
-  } catch {
-    auditEntries.value = []
-  }
-}
-
-async function clearAudit(): Promise<void> {
-  confirmClearAudit.value = false
-  try { await window.electronAPI?.clearPermissionAudit?.() } catch { /* nothing to clear */ }
-  await loadAudit()
-}
+const { auditEntries, confirmClearAudit, clearAudit } = usePermissionAudit()
 
 function auditResult(entry: PermissionAuditEntry): string {
   // Claude Code keeps its terminal prompt open, so the user may have already answered there.
@@ -75,8 +61,6 @@ function auditResult(entry: PermissionAuditEntry): string {
 function auditTime(timestamp: number): string {
   return formatDateParts(timestamp, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }, locale.value)
 }
-
-onMounted(() => { void loadAudit() })
 
 function setVolume(event: Event): void {
   store.setSoundOption({ soundVolume: Number((event.target as HTMLInputElement).value) })

@@ -1,4 +1,4 @@
-import type { LocalPortBind } from '../src/types/local-ports.ts'
+import type { LocalPortBind } from '#shared/types/local-ports.ts'
 
 export type SocketFamily = 'ipv4' | 'ipv6'
 

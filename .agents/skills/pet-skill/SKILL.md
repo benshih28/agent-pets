@@ -28,7 +28,7 @@ A small fix usually needs none of these beyond the code itself. Where a referenc
 - Mood is short-term and XP is long-term. Durable rewards go through idempotent ledgers, so a replayed event cannot pay twice.
 - Per-state, per-source, per-family and per-cue data live in the existing registries (see [project-map.md](references/project-map.md)), frozen with `deepFreeze`. A parallel switch, table or source list drifts from them.
 - Fix behaviour for every state and agent that shares the cause, with the differences as registry data rather than branches for one agent.
-- Extract focused services from `electron/main/runtime.ts` incrementally; do not combine a feature with a broad rewrite.
+- Main-process state belongs to exactly one service in `electron/main/`; other code asks its owner. New behaviour goes into the owning service or a new one assembled in `services.ts`, not into `main.ts` or `services.ts` itself.
 - New user-visible text goes through the locale files with Traditional Chinese and English wording. Agent states, product names, MCP and token terms stay as they are: they are external contract terms.
 
 ## Keep comments rare

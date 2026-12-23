@@ -13,7 +13,7 @@ import {
   initialPetWindowSize,
   petWindowHeight,
   petWindowWidth,
-} from '../src/utils/pet-window-size.ts'
+} from '#shared/utils/pet-window-size.ts'
 
 const legacy = {
   coldStartWidth: (scale: number) => Math.max(Math.round(250 * scale), 260),
@@ -72,12 +72,12 @@ test('saved sizes and pet-resize requests are clamped to 80-1600 and rounded', (
 })
 
 test('main and renderer read the pet window size from the shared module only', () => {
-  const runtime = readFileSync('electron/main/runtime.ts', 'utf8')
-  const create = runtime.slice(runtime.indexOf('export function createPetWindow()'), runtime.indexOf('mainState.petWindow = new BrowserWindow('))
-  assert.match(create, /initialPetWindowSize\(scale\)/)
-  assert.doesNotMatch(create, /\b(?:250|260|232|190|1_600)\b/)
-  assert.doesNotMatch(runtime, /PET_WINDOW_TOP_HEADROOM/)
-  assert.doesNotMatch(readFileSync('electron/ipc/window-controls.ts', 'utf8'), /clamp\(raw(?:Width|Height), 80, 1_600\)/)
+  assert.match(readFileSync('electron/main/services.ts', 'utf8'), /initialPetWindowSize\(petScale\(\)\)/)
+  for (const file of ['main/services.ts', 'main/desktop-windows.ts', 'main/pet-placement.ts', 'main/pet-motion.ts', 'ipc/window-controls.ts']) {
+    const source = readFileSync(`electron/${file}`, 'utf8')
+    assert.doesNotMatch(source, /\b(?:250|260|232|190)\b|PET_WINDOW_TOP_HEADROOM/, file)
+  }
+  assert.match(readFileSync('electron/ipc/window-controls.ts', 'utf8'), /clampPetWindowDimension\(width\).*clampPetWindowDimension\(height\)/)
   const store = ['src/stores/agentStore.ts', 'src/stores/agent/session-views.ts'].map(path => readFileSync(path, 'utf8')).join('\n')
   assert.doesNotMatch(store, /PET_BASE_W|QUOTA_TOOLTIP_MIN_W|MULTI_PET_CELL_W/)
   assert.match(store, /petWindowWidth\(familyLines\.value\.length, isMultiPet\.value, petScale\.value\)/)

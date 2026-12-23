@@ -1,4 +1,4 @@
-import type { ProgressionSnapshot } from '../../src/types/progression.ts'
+import type { ProgressionSnapshot } from '#shared/types/progression.ts'
 
 export function progressionSnapshotKey(s: ProgressionSnapshot): string {
   return `${s.petId}|${s.totalXp}|${s.level}|${s.xpIntoLevel}|${s.xpToNext}|${s.evolutionStage}|${s.currentStreak}|${s.longestStreak}|${s.lastActiveLocalDate ?? ''}|${s.updatedAt}`

@@ -1,7 +1,8 @@
+import { errorMessage } from './error-message.ts'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import * as os from 'node:os'
-import { pidTimestampTemporaryPath, writeFileAtomicSync } from './atomic-file-write.ts'
+import { pidTimestampTemporaryPath, writeFileAtomicSync } from './storage/atomic-file-write.ts'
 import {
   addLocalExcludes,
   findGitLocation,
@@ -13,43 +14,38 @@ import type {
   ProjectMcpInstallResult,
   ProjectMcpPlan,
   ProjectMcpPlanClient,
-  ProjectMcpResultCode,
   ProjectMcpRemovalResult,
   ProjectMcpRemovalSummary,
   ProjectMcpSetupSummary,
-} from '../src/types/project-mcp.ts'
-import { PROJECT_MCP_CLIENTS } from '../src/types/project-mcp.ts'
+} from '#shared/types/project-mcp.ts'
+import { PROJECT_MCP_CLIENTS } from '#shared/types/project-mcp.ts'
 import { currentAgentConfigDirs } from './agent-config-dirs.ts'
-import { isRecord } from './value-guards.ts'
+import { claudeMcpClient } from './integrations/project-mcp/claude.ts'
+import {
+  ProjectMcpConfigError,
+  type Plan,
+  type ProjectConfigInput,
+  type ProjectMcpClient,
+  type ProjectMcpInstallOptions,
+} from './integrations/project-mcp/client.ts'
+import { codexMcpClient } from './integrations/project-mcp/codex.ts'
+import { openCodeMcpClient } from './integrations/project-mcp/opencode.ts'
+
+export type { ProjectMcpInstallOptions }
 
 const MAX_CONFIG_BYTES = 1024 * 1024
-const SERVER_NAME = 'agent-pets'
 
-export interface ProjectMcpInstallOptions {
-  nodeExecutable: string
-  bridgePath: string
-}
+const CLIENTS = {
+  codex: codexMcpClient,
+  claude: claudeMcpClient,
+  opencode: openCodeMcpClient,
+} as const satisfies Record<ProjectMcpClientId, ProjectMcpClient>
 
 export interface ProjectMcpSelection {
   updateStale?: boolean
   clients?: ProjectMcpClientId[]
   /** Adds the written files to .git/info/exclude so the local paths they contain are never committed. */
   localOnly?: boolean
-}
-
-class ProjectMcpConfigError extends Error {
-  readonly code: ProjectMcpResultCode
-  readonly manualSnippet?: string
-
-  constructor(code: ProjectMcpResultCode, message: string, manualSnippet?: string) {
-    super(message)
-    this.code = code
-    this.manualSnippet = manualSnippet
-  }
-}
-
-interface JsonRecord {
-  [key: string]: unknown
 }
 
 function isAbsoluteFile(value: string): boolean {
@@ -118,377 +114,18 @@ function writeTextAtomic(filePath: string, content: string): void {
 }
 
 function configPath(projectPath: string, client: ProjectMcpClientId): string {
-  switch (client) {
-    case 'codex': return path.join(projectPath, '.codex', 'config.toml')
-    case 'claude': return path.join(projectPath, '.mcp.json')
-    case 'opencode': return path.join(projectPath, 'opencode.json')
-  }
+  return path.join(projectPath, ...CLIENTS[client].configFile)
 }
 
-export function projectMcpConfigPath(projectPath: string, client: ProjectMcpClientId): string {
-  return configPath(projectPath, client)
-}
-
-function tomlString(value: string): string {
-  return JSON.stringify(value)
-}
-
-function codexBlock(nodeExecutable: string, bridgePath: string): string {
-  return [
-    '# Agent Pets Presentation MCP',
-    `[mcp_servers.${SERVER_NAME}]`,
-    `command = ${tomlString(nodeExecutable)}`,
-    `args = [${tomlString(bridgePath)}]`,
-    '',
-  ].join('\n')
-}
-
-function readTomlSection(content: string, sectionName: string): string | null {
-  const lines = content.split(/\r?\n/)
-  const header = `[${sectionName}]`
-  const start = lines.findIndex(line => line.trim() === header)
-  if (start < 0) return null
-  const section: string[] = []
-  for (let index = start + 1; index < lines.length; index += 1) {
-    if (/^\s*\[[^\]]+\]\s*$/.test(lines[index])) break
-    section.push(lines[index])
-  }
-  return section.join('\n')
-}
-
-function tomlValue(section: string, key: string): unknown {
-  const line = section.split(/\r?\n/).find(candidate => (
-    new RegExp(`^\\s*${key}\\s*=\\s*(.+?)\\s*$`).test(candidate)
-  ))
-  if (!line) return undefined
-  const match = line.match(new RegExp(`^\\s*${key}\\s*=\\s*(.+?)\\s*$`))
-  if (!match) return undefined
-  try { return JSON.parse(match[1]) } catch { return undefined }
-}
-
-function isCodexConfigured(content: string, nodeExecutable: string, bridgePath: string): boolean {
-  const section = readTomlSection(content, `mcp_servers.${SERVER_NAME}`)
-  if (section === null) return false
-  return tomlValue(section, 'command') === nodeExecutable
-    && JSON.stringify(tomlValue(section, 'args')) === JSON.stringify([bridgePath])
-}
-
-function stripJsonc(text: string): string {
-  let out = ''
-  let inString = false
-  for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i]!
-    if (inString) {
-      out += ch
-      if (ch === '\\') { out += text[i + 1] ?? ''; i += 1 } else if (ch === '"') inString = false
-      continue
-    }
-    if (ch === '"') { inString = true; out += ch; continue }
-    if (ch === '/' && text[i + 1] === '/') { while (i < text.length && text[i] !== '\n') i += 1; out += '\n'; continue }
-    if (ch === '/' && text[i + 1] === '*') { i += 2; while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) i += 1; i += 1; continue }
-    out += ch
-  }
-  return out.replace(/,(\s*[}\]])/g, '$1')
-}
-
-function readJsonRoot(filePath: string, snippet?: string): JsonRecord {
-  const content = readBoundedText(filePath)
-  if (content === null || content.trim() === '') return {}
-  const text = content.replace(/^\uFEFF/, '')
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(text)
-  } catch {
-    let isJsonc = false
-    try { JSON.parse(stripJsonc(text)); isJsonc = true } catch { /* genuinely invalid */ }
-    throw new ProjectMcpConfigError(
-      isJsonc ? 'jsonc' : 'invalid_json',
-      isJsonc
-        ? `Configuration contains comments or trailing commas (JSONC) and was not changed: ${filePath}`
-        : `Configuration is not valid JSON: ${filePath}`,
-      snippet,
-    )
-  }
-  if (!isRecord(parsed)) {
-    throw new ProjectMcpConfigError('root_not_object', `Configuration root must be an object: ${filePath}`, snippet)
-  }
-  return parsed
-}
-
-// Keeps the file's own indentation and line endings so an edit only adds our entry.
-function serializeLike(root: JsonRecord, original: string | null): string {
-  let indent: string | number = 2
-  let eol = '\n'
-  if (original) {
-    eol = original.includes('\r\n') ? '\r\n' : '\n'
-    const match = /^[ \t]+(?=")/m.exec(original)
-    if (match) indent = match[0].startsWith('\t') ? '\t' : match[0].length
-  }
-  const body = JSON.stringify(root, null, indent)
-  return `${eol === '\r\n' ? body.replace(/\n/g, '\r\n') : body}${eol}`
-}
-
-function installedResult(
-  client: ProjectMcpClientId,
-  status: ProjectMcpInstallResult['status'],
-  filePath: string,
-  code: ProjectMcpResultCode,
-  message: string,
-  manualSnippet?: string,
-): ProjectMcpInstallResult {
-  return { client, status, configPath: filePath, code, message, ...(manualSnippet ? { manualSnippet } : {}) }
-}
-
-function expectedForClient(
-  client: ProjectMcpClientId,
-  options: ProjectMcpInstallOptions,
-): JsonRecord | null {
-  if (client === 'claude') {
-    return {
-      type: 'stdio',
-      command: options.nodeExecutable,
-      args: [options.bridgePath],
-    }
-  }
-  if (client === 'opencode') {
-    return {
-      type: 'local',
-      command: [options.nodeExecutable, options.bridgePath],
-      enabled: true,
-    }
-  }
-  return null
-}
-
-export function manualSnippetFor(client: ProjectMcpClientId, options: ProjectMcpInstallOptions): string {
-  if (client === 'codex') return codexBlock(options.nodeExecutable, options.bridgePath)
-  const expected = expectedForClient(client, options)!
-  const wrapped = client === 'claude'
-    ? { mcpServers: { [SERVER_NAME]: expected } }
-    : { mcp: { [SERVER_NAME]: expected } }
-  return `${JSON.stringify(wrapped, null, 2)}\n`
-}
-
-const CLIENT_NAME: Record<ProjectMcpClientId, string> = {
-  codex: 'Codex',
-  claude: 'Claude Code',
-  opencode: 'OpenCode',
-}
-
-function codexResult(
-  projectPath: string,
-  options: ProjectMcpInstallOptions,
-): ProjectMcpInstallResult {
-  const filePath = configPath(projectPath, 'codex')
-  const content = readBoundedText(filePath) ?? ''
-  const existingSection = readTomlSection(content, `mcp_servers.${SERVER_NAME}`)
-  if (existingSection === null) {
-    return installedResult('codex', 'not_configured', filePath, 'not_configured', 'Codex project MCP is not configured.')
-  }
-  const configured = isCodexConfigured(content, options.nodeExecutable, options.bridgePath)
-  return configured
-    ? installedResult('codex', 'already_configured', filePath, 'already_configured', 'Codex project MCP is configured.')
-    : mismatchResult('codex', filePath, codexLooksLikeOurs(existingSection), manualSnippetFor('codex', options))
-}
-
-function withoutCodexSection(content: string): string {
-  const eol = content.includes('\r\n') ? '\r\n' : '\n'
-  const lines = content.split(/\r?\n/)
-  const start = lines.findIndex(line => line.trim() === `[mcp_servers.${SERVER_NAME}]`)
-  if (start < 0) return content
-  let end = start + 1
-  while (end < lines.length && !/^\s*\[[^\]]+\]\s*$/.test(lines[end]!)) end += 1
-  let removeStart = start
-  if (removeStart > 0 && lines[removeStart - 1]!.trim() === '# Agent Pets Presentation MCP') removeStart -= 1
-  return lines.slice(0, removeStart).concat(lines.slice(end)).join(eol)
-}
-
-function installCodex(
-  projectPath: string,
-  options: ProjectMcpInstallOptions,
-  updateStale = false,
-): ProjectMcpInstallResult {
-  const filePath = configPath(projectPath, 'codex')
-  let content = readBoundedText(filePath) ?? ''
-  const existingSection = readTomlSection(content, `mcp_servers.${SERVER_NAME}`)
-  let updated = false
-  if (existingSection !== null) {
-    const current = codexResult(projectPath, options)
-    if (!(updateStale && current.status === 'stale')) return current
-    content = withoutCodexSection(content).replace(/(\r?\n)+$/, '\n')
-    updated = true
-  }
-
-  const eol = content.includes('\r\n') ? '\r\n' : '\n'
-  const block = codexBlock(options.nodeExecutable, options.bridgePath).replace(/\n/g, eol)
-  const separator = content.length > 0 && !content.endsWith('\n') ? eol : ''
-  writeTextAtomic(filePath, `${content}${separator}${content.length > 0 ? eol : ''}${block}`)
-  return installedResult('codex', 'installed', filePath, updated ? 'updated' : 'installed', updated ? 'Codex project MCP paths updated.' : 'Codex project MCP installed.')
-}
-
-function nodeCommand(value: unknown): boolean {
-  if (typeof value !== 'string') return false
-  if (!path.posix.isAbsolute(value) && !path.win32.isAbsolute(value)) return false
-  return /^node(\.exe)?$/i.test(path.win32.basename(value))
-}
-
-function bridgeName(value: unknown): boolean {
-  return typeof value === 'string' && /(^|[\\/])presentation-mcp\.mjs$/.test(value)
-}
-
-// The shape Agent Pets writes but with other paths: our own entry gone stale, not something the user wrote.
-function looksLikeOurs(client: ProjectMcpClientId, entry: unknown): boolean {
-  if (!isRecord(entry)) return false
-  // Extra keys (env, headers, ...) mean the user customized the entry: never treat it as ours.
-  const onlyKeys = (allowed: string[]) => Object.keys(entry).every(key => allowed.includes(key))
-  if (client === 'claude') {
-    return onlyKeys(['type', 'command', 'args']) && entry.type === 'stdio'
-      && nodeCommand(entry.command) && Array.isArray(entry.args) && entry.args.length === 1 && bridgeName(entry.args[0])
-  }
-  if (client === 'opencode') {
-    return onlyKeys(['type', 'command', 'enabled']) && entry.type === 'local'
-      && Array.isArray(entry.command) && entry.command.length === 2 && nodeCommand(entry.command[0]) && bridgeName(entry.command[1])
-  }
-  return false
-}
-
-function codexLooksLikeOurs(section: string): boolean {
-  const keys = section.split(/\r?\n/)
-    .map(line => /^\s*([A-Za-z0-9_-]+)\s*=/.exec(line)?.[1])
-    .filter((key): key is string => Boolean(key))
-  if (keys.some(key => key !== 'command' && key !== 'args')) return false
-  const args = tomlValue(section, 'args')
-  return nodeCommand(tomlValue(section, 'command')) && Array.isArray(args) && args.length === 1 && bridgeName(args[0])
-}
-
-function mismatchResult(
-  client: ProjectMcpClientId,
-  filePath: string,
-  stale: boolean,
-  snippet: string,
-): ProjectMcpInstallResult {
-  return stale
-    ? installedResult(client, 'stale', filePath, 'stale_paths', 'The Agent Pets entry points at outdated paths; update it to the current ones.', snippet)
-    : installedResult(client, 'conflict', filePath, 'server_mismatch', 'A different agent-pets server exists and was left unchanged.', snippet)
-}
-
-function sameStdioServer(existing: unknown, expected: JsonRecord): boolean {
-  if (!isRecord(existing)) return false
-  const existingKeys = Object.keys(existing).sort()
-  const expectedKeys = Object.keys(expected).sort()
-  if (existingKeys.length !== expectedKeys.length || existingKeys.some((key, index) => key !== expectedKeys[index])) {
-    return false
-  }
-  const commandsMatch = Array.isArray(existing.command) || Array.isArray(expected.command)
-    ? JSON.stringify(existing.command) === JSON.stringify(expected.command)
-    : existing.command === expected.command
-  if (!commandsMatch) return false
-  if (JSON.stringify(existing.args) !== JSON.stringify(expected.args)) return false
-  return existing.type === expected.type
-}
-
-function legacyOpenCodeServer(expected: JsonRecord): JsonRecord {
-  const legacy = { ...expected }
-  delete legacy.enabled
-  return legacy
-}
-
-function installJsonServer(
-  projectPath: string,
-  client: 'claude' | 'opencode',
-  expected: JsonRecord,
-  options: ProjectMcpInstallOptions,
-  updateStale = false,
-): ProjectMcpInstallResult {
+function readInput(projectPath: string, client: ProjectMcpClientId, options: ProjectMcpInstallOptions): ProjectConfigInput {
   const filePath = configPath(projectPath, client)
-  const snippet = manualSnippetFor(client, options)
-  const original = readBoundedText(filePath)
-  let updated = false
-  const root = readJsonRoot(filePath, snippet)
-  const name = CLIENT_NAME[client]
-
-  if (client === 'claude') {
-    if (root.mcpServers === undefined) root.mcpServers = {}
-    if (!isRecord(root.mcpServers)) {
-      return installedResult(client, 'conflict', filePath, 'servers_not_object', 'The mcpServers value is not an object; the file was left unchanged.', snippet)
-    }
-    const servers = root.mcpServers
-    if (servers[SERVER_NAME] !== undefined) {
-      if (sameStdioServer(servers[SERVER_NAME], expected)) {
-        return installedResult(client, 'already_configured', filePath, 'already_configured', `${name} project MCP is configured.`)
-      }
-      const stale = looksLikeOurs(client, servers[SERVER_NAME])
-      if (!(stale && updateStale)) return mismatchResult(client, filePath, stale, snippet)
-      updated = true
-    }
-    servers[SERVER_NAME] = expected
-  } else {
-    if (root.mcp === undefined) root.mcp = {}
-    if (!isRecord(root.mcp)) {
-      return installedResult(client, 'conflict', filePath, 'servers_not_object', 'The mcp value is not an object; the file was left unchanged.', snippet)
-    }
-    const mcp = root.mcp
-    if (mcp[SERVER_NAME] !== undefined) {
-      if (sameStdioServer(mcp[SERVER_NAME], expected)) {
-        return installedResult(client, 'already_configured', filePath, 'already_configured', `${name} project MCP is configured.`)
-      }
-      const stale = looksLikeOurs(client, mcp[SERVER_NAME])
-      if (!(stale && updateStale)) return mismatchResult(client, filePath, stale, snippet)
-      updated = true
-    }
-    if (mcp.servers !== undefined) {
-      if (!isRecord(mcp.servers)) {
-        return installedResult(client, 'conflict', filePath, 'servers_not_object', 'The mcp.servers value is not an object; the file was left unchanged.', snippet)
-      }
-      const legacyServers = mcp.servers
-      if (legacyServers[SERVER_NAME] !== undefined) {
-        if (!sameStdioServer(legacyServers[SERVER_NAME], legacyOpenCodeServer(expected))) {
-          return installedResult(client, 'conflict', filePath, 'server_mismatch', 'A different agent-pets server exists and was left unchanged.', snippet)
-        }
-        delete legacyServers[SERVER_NAME]
-        if (Object.keys(legacyServers).length === 0) delete mcp.servers
-      }
-    }
-    mcp[SERVER_NAME] = expected
-  }
-
-  writeTextAtomic(filePath, serializeLike(root, original))
-  return installedResult(client, 'installed', filePath, updated ? 'updated' : 'installed', updated ? `${name} project MCP paths updated.` : `${name} project MCP installed.`)
+  return { filePath, content: readBoundedText(filePath), options }
 }
 
-function jsonServerResult(
-  projectPath: string,
-  client: 'claude' | 'opencode',
-  expected: JsonRecord,
-  options: ProjectMcpInstallOptions,
-): ProjectMcpInstallResult {
-  const filePath = configPath(projectPath, client)
-  const snippet = manualSnippetFor(client, options)
-  const root = readJsonRoot(filePath, snippet)
-  const name = CLIENT_NAME[client]
-  const parent = client === 'claude' ? root.mcpServers : root.mcp
-  if (!isRecord(parent) || parent[SERVER_NAME] === undefined) {
-    if (client === 'opencode' && isRecord(root.mcp) && isRecord(root.mcp.servers)) {
-      const legacyServer = root.mcp.servers[SERVER_NAME]
-      if (legacyServer !== undefined) {
-        return sameStdioServer(legacyServer, legacyOpenCodeServer(expected))
-          ? installedResult(client, 'conflict', filePath, 'legacy_format', 'OpenCode project MCP uses the legacy format; set it up again to migrate.', snippet)
-          : installedResult(client, 'conflict', filePath, 'server_mismatch', 'A different agent-pets server exists and was left unchanged.', snippet)
-      }
-    }
-    return installedResult(client, 'not_configured', filePath, 'not_configured', `${name} project MCP is not configured.`)
-  }
-  return sameStdioServer(parent[SERVER_NAME], expected)
-    ? installedResult(client, 'already_configured', filePath, 'already_configured', `${name} project MCP is configured.`)
-    : mismatchResult(client, filePath, looksLikeOurs(client, parent[SERVER_NAME]), snippet)
-}
-
-function installClaude(projectPath: string, options: ProjectMcpInstallOptions, updateStale = false): ProjectMcpInstallResult {
-  return installJsonServer(projectPath, 'claude', expectedForClient('claude', options)!, options, updateStale)
-}
-
-function installOpenCode(projectPath: string, options: ProjectMcpInstallOptions, updateStale = false): ProjectMcpInstallResult {
-  return installJsonServer(projectPath, 'opencode', expectedForClient('opencode', options)!, options, updateStale)
+// 唯一的寫入點：純函式決定新內容，有給內容才寫。
+function apply<Status>(filePath: string, { content, ...result }: Plan<Status>) {
+  if (content !== undefined) writeTextAtomic(filePath, content)
+  return result
 }
 
 function inspectClient(
@@ -496,10 +133,8 @@ function inspectClient(
   client: ProjectMcpClientId,
   options: ProjectMcpInstallOptions,
 ): ProjectMcpInstallResult {
-  if (client === 'codex') return codexResult(projectPath, options)
-  const expected = expectedForClient(client, options)
-  if (!expected) throw new Error(`Unsupported MCP client: ${client}`)
-  return jsonServerResult(projectPath, client, expected, options)
+  const input = readInput(projectPath, client, options)
+  return { client, configPath: input.filePath, ...CLIENTS[client].inspect(input) }
 }
 
 function errorResult(
@@ -511,14 +146,14 @@ function errorResult(
   if (error instanceof ProjectMcpConfigError) {
     return { client, status: 'error', configPath: filePath, code: error.code, message: error.message, ...(error.manualSnippet ? { manualSnippet: error.manualSnippet } : {}) }
   }
-  const message = error instanceof Error ? error.message : String(error)
+  const message = errorMessage(error)
   return {
     client,
     status: 'error',
     configPath: filePath,
     code: 'write_failed',
     message,
-    manualSnippet: manualSnippetFor(client, options),
+    manualSnippet: CLIENTS[client].manualSnippet(options),
   }
 }
 
@@ -552,81 +187,6 @@ export function inspectProjectMcp(
   }
 }
 
-function removalResult(
-  client: ProjectMcpClientId,
-  status: ProjectMcpRemovalResult['status'],
-  configPathValue: string,
-  code: ProjectMcpResultCode,
-  message: string,
-): ProjectMcpRemovalResult {
-  return { client, status, configPath: configPathValue, code, message }
-}
-
-function removeCodex(projectPath: string, options: ProjectMcpInstallOptions): ProjectMcpRemovalResult {
-  const filePath = configPath(projectPath, 'codex')
-  const content = readBoundedText(filePath)
-  if (content === null || readTomlSection(content, `mcp_servers.${SERVER_NAME}`) === null) {
-    return removalResult('codex', 'already_absent', filePath, 'already_absent', 'Codex project MCP is not present.')
-  }
-  const codexSection = readTomlSection(content, `mcp_servers.${SERVER_NAME}`) ?? ''
-  if (!isCodexConfigured(content, options.nodeExecutable, options.bridgePath) && !codexLooksLikeOurs(codexSection)) {
-    return removalResult('codex', 'conflict', filePath, 'entry_changed', 'The Codex entry was changed, so it was not removed.')
-  }
-
-  const eol = content.includes('\r\n') ? '\r\n' : '\n'
-  const lines = content.split(/\r?\n/)
-  const start = lines.findIndex(line => line.trim() === `[mcp_servers.${SERVER_NAME}]`)
-  if (start < 0) {
-    return removalResult('codex', 'already_absent', filePath, 'already_absent', 'Codex project MCP is not present.')
-  }
-  let end = start + 1
-  while (end < lines.length && !/^\s*\[[^\]]+\]\s*$/.test(lines[end])) end += 1
-  let removeStart = start
-  if (removeStart > 0 && lines[removeStart - 1].trim() === '# Agent Pets Presentation MCP') {
-    removeStart -= 1
-  }
-  const next = lines.slice(0, removeStart).concat(lines.slice(end)).join(eol)
-  writeTextAtomic(filePath, next)
-  return removalResult('codex', 'removed', filePath, 'removed', 'Agent Pets Codex MCP entry removed.')
-}
-
-function removeJsonServer(
-  projectPath: string,
-  client: 'claude' | 'opencode',
-  options: ProjectMcpInstallOptions,
-): ProjectMcpRemovalResult {
-  const filePath = configPath(projectPath, client)
-  const original = readBoundedText(filePath)
-  if (original === null) {
-    return removalResult(client, 'already_absent', filePath, 'already_absent', 'Project MCP is not present.')
-  }
-  const root = readJsonRoot(filePath, manualSnippetFor(client, options))
-  const parent = client === 'claude' ? root.mcpServers : root.mcp
-  if (!isRecord(parent) || parent[SERVER_NAME] === undefined) {
-    if (client === 'opencode' && isRecord(root.mcp) && isRecord(root.mcp.servers)) {
-      const legacyServers = root.mcp.servers
-      if (legacyServers[SERVER_NAME] !== undefined) {
-        const expected = expectedForClient(client, options)
-        if (!expected || !sameStdioServer(legacyServers[SERVER_NAME], legacyOpenCodeServer(expected))) {
-          return removalResult(client, 'conflict', filePath, 'entry_changed', 'The entry was changed, so it was not removed.')
-        }
-        delete legacyServers[SERVER_NAME]
-        if (Object.keys(legacyServers).length === 0) delete root.mcp.servers
-        writeTextAtomic(filePath, serializeLike(root, original))
-        return removalResult(client, 'removed', filePath, 'removed', 'Agent Pets project MCP entry removed.')
-      }
-    }
-    return removalResult(client, 'already_absent', filePath, 'already_absent', 'Project MCP is not present.')
-  }
-  const expected = expectedForClient(client, options)
-  if (!expected || (!sameStdioServer(parent[SERVER_NAME], expected) && !looksLikeOurs(client, parent[SERVER_NAME]))) {
-    return removalResult(client, 'conflict', filePath, 'entry_changed', 'The entry was changed, so it was not removed.')
-  }
-  delete parent[SERVER_NAME]
-  writeTextAtomic(filePath, serializeLike(root, original))
-  return removalResult(client, 'removed', filePath, 'removed', 'Agent Pets project MCP entry removed.')
-}
-
 export function removeProjectMcp(
   projectPath: string,
   options: ProjectMcpInstallOptions,
@@ -636,8 +196,8 @@ export function removeProjectMcp(
   const canonicalPath = canonicalProjectPath(projectPath)
   const results = PROJECT_MCP_CLIENTS.map((client): ProjectMcpRemovalResult => {
     try {
-      if (client === 'codex') return removeCodex(canonicalPath, options)
-      return removeJsonServer(canonicalPath, client, options)
+      const input = readInput(canonicalPath, client, options)
+      return { client, configPath: input.filePath, ...apply(input.filePath, CLIENTS[client].remove(input)) }
     } catch (error) {
       const failed = errorResult(client, configPath(canonicalPath, client), error, options)
       return { client, status: 'error', configPath: failed.configPath, code: failed.code, message: failed.message }
@@ -670,10 +230,9 @@ export function installProjectMcp(
 
   const results = clients.map((client): ProjectMcpInstallResult => {
     try {
-      const updateStale = selection?.updateStale === true
-      if (client === 'codex') return installCodex(canonicalPath, options, updateStale)
-      if (client === 'claude') return installClaude(canonicalPath, options, updateStale)
-      return installOpenCode(canonicalPath, options, updateStale)
+      const input = readInput(canonicalPath, client, options)
+      const plan = CLIENTS[client].install(input, selection?.updateStale === true)
+      return { client, configPath: input.filePath, ...apply(input.filePath, plan) }
     } catch (error) {
       return errorResult(client, configPath(canonicalPath, client), error, options)
     }
@@ -708,17 +267,6 @@ export function installProjectMcp(
 }
 
 // The user-level folders follow CLAUDE_CONFIG_DIR／CODEX_HOME／XDG_CONFIG_HOME; the project-level ones do not.
-function detectClients(projectPath: string, homeDirectory: string): Record<ProjectMcpClientId, boolean> {
-  const exists = (target: string) => fs.existsSync(target)
-  const userDirs = currentAgentConfigDirs({ homeDir: homeDirectory })
-  return {
-    codex: exists(path.join(projectPath, '.codex')) || exists(userDirs.codex.path),
-    claude: exists(path.join(projectPath, '.mcp.json')) || exists(path.join(projectPath, '.claude'))
-      || exists(userDirs.claude.path),
-    opencode: exists(path.join(projectPath, 'opencode.json')) || exists(userDirs.opencode.path),
-  }
-}
-
 export function planProjectMcp(
   projectPath: string,
   options: ProjectMcpInstallOptions,
@@ -728,7 +276,7 @@ export function planProjectMcp(
   const canonicalPath = canonicalProjectPath(projectPath)
   const location = findGitLocation(canonicalPath)
   const tracked = location ? readTrackedPaths(location) : null
-  const detected = detectClients(canonicalPath, homeDirectory)
+  const userDirs = currentAgentConfigDirs({ homeDir: homeDirectory })
 
   const clients = PROJECT_MCP_CLIENTS.map((client): ProjectMcpPlanClient => {
     const filePath = configPath(canonicalPath, client)
@@ -739,8 +287,8 @@ export function planProjectMcp(
       relativePath,
       exists: fs.existsSync(filePath),
       gitTracked: location && tracked ? tracked.has(relativePath) : null,
-      suggested: detected[client],
-      preview: manualSnippetFor(client, options),
+      suggested: CLIENTS[client].detect(canonicalPath, userDirs, target => fs.existsSync(target)),
+      preview: CLIENTS[client].manualSnippet(options),
     }
     try {
       const current = inspectClient(canonicalPath, client, options)

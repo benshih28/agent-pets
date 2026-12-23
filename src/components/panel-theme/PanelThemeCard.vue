@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { locale, t, type TranslationKey } from '@/i18n'
-import Button from '@/components/ui/Button.vue'
-import Chip from '@/components/ui/Chip.vue'
-import PanelThemePreview from '@/components/panel-theme/PanelThemePreview.vue'
-import PanelThemeImageControls from '@/components/panel-theme/PanelThemeImageControls.vue'
-import { panelThemeMedia, panelThemeState } from '@/composables/usePanelTheme'
-import { activePanelThemeModes } from '@/utils/panel-theme-css'
-import { PANEL_THEME_MODES, type PanelThemeCatalogEntry, type PanelThemeMode } from '@/types/panel-theme'
+import { locale, t } from '#src/i18n.ts'
+import Button from '#src/components/ui/Button.vue'
+import Chip from '#src/components/ui/Chip.vue'
+import PanelThemePreview from '#src/components/panel-theme/PanelThemePreview.vue'
+import PanelThemeImageControls from '#src/components/panel-theme/PanelThemeImageControls.vue'
+import { panelThemeMedia, panelThemeState } from '#src/composables/usePanelTheme.ts'
+import { activePanelThemeModes } from '#src/utils/panel-theme-css.ts'
+import { PANEL_THEME_MODES, type PanelThemeCatalogEntry, type PanelThemeMode } from '#shared/types/panel-theme.ts'
+import { PANEL_THEME_MODE_SHORT_KEYS, PANEL_THEME_MODE_NAME_KEYS } from '#src/utils/panel-theme-labels.ts'
 
 const props = defineProps<{
   entry: PanelThemeCatalogEntry
@@ -17,15 +18,12 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ apply: [modes: readonly PanelThemeMode[]] }>()
 
-const MODE_SHORT: Record<PanelThemeMode, TranslationKey> = { light: 'design.panelTheme.modeShortLight', dark: 'design.panelTheme.modeShortDark' }
-const MODE_NAME: Record<PanelThemeMode, TranslationKey> = { light: 'design.panelTheme.modeLight', dark: 'design.panelTheme.modeDark' }
-
 const modes = computed(() => PANEL_THEME_MODES.filter(mode => props.entry.modes[mode]))
 const activeModes = computed(() => activePanelThemeModes(panelThemeState.value, props.entry.ref))
 const testId = computed(() => props.entry.ref.themeId)
 
 function previewLabel(mode: PanelThemeMode): string {
-  return t('design.panelTheme.preview', { theme: props.title, mode: t(MODE_NAME[mode]) })
+  return t('design.panelTheme.preview', { theme: props.title, mode: t(PANEL_THEME_MODE_NAME_KEYS[mode]) })
 }
 </script>
 
@@ -38,7 +36,7 @@ function previewLabel(mode: PanelThemeMode): string {
       </div>
       <ul class="theme-badges">
         <li v-for="mode in activeModes" :key="mode">
-          <Chip tone="success" icon="check">{{ t('design.panelTheme.activeBadge', { mode: t(MODE_SHORT[mode]) }) }}</Chip>
+          <Chip tone="success" icon="check">{{ t('design.panelTheme.activeBadge', { mode: t(PANEL_THEME_MODE_SHORT_KEYS[mode]) }) }}</Chip>
         </li>
         <li v-if="modes.length === 1">
           <Chip tone="neutral">{{ t(modes[0] === 'light' ? 'design.panelTheme.lightOnly' : 'design.panelTheme.darkOnly') }}</Chip>

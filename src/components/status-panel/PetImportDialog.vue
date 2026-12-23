@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
-import { t, type TranslationKey } from '@/i18n'
-import type { PetImportDecision, PetImportPreview, PetImportWarning } from '@/types/pet-import'
-import Button from '@/components/ui/Button.vue'
-import Dialog from '@/components/ui/Dialog.vue'
-import { useReducedMotion } from '@/composables/useReducedMotion'
+import { t } from '#src/i18n.ts'
+import type { TranslationKey } from '#shared/i18n.ts'
+import type { PetImportDecision, PetImportPreview, PetImportWarning } from '#shared/types/pet-import.ts'
+import Button from '#src/components/ui/Button.vue'
+import Dialog from '#src/components/ui/Dialog.vue'
+import { useReducedMotion } from '#src/composables/useReducedMotion.ts'
 import {
   PREVIEW_IDLE_FRAMES,
   PREVIEW_IDLE_FRAME_MS,
@@ -12,7 +13,7 @@ import {
   atlasCellStyle,
   atlasRowName,
   isImportPreviewUrl,
-} from '@/utils/pet-atlas-preview'
+} from '#src/utils/pet-atlas-preview.ts'
 
 const props = defineProps<{
   preview: PetImportPreview | null

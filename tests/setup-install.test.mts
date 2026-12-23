@@ -7,42 +7,46 @@ import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
+import { createAgentAdapterOperations } from '../electron/agent-adapter-operations.ts'
 import { configureSetupEnvironment } from '../electron/setup-environment.ts'
-import { AgentConfigDirError, type AgentConfigEnv } from '../electron/agent-config-dirs.ts'
+import { AgentConfigDirError } from '../electron/agent-config-dirs.ts'
+import type { AgentConfigEnv } from '../electron/setup-environment.ts'
+import { claudeCodeSettingsPath, CLAUDE_CODE_HOOK_EVENTS, CLAUDE_CODE_UPGRADE_EVENTS } from '../electron/integrations/claude.ts'
+import { codexConfigPath, codexHooksPath, CODEX_HOOK_EVENTS } from '../electron/integrations/codex.ts'
+import { codexHookCommand, isCodexHooksFeatureEnabled } from '../electron/integrations/codex-config.ts'
+import { syncClaudePermissionRespondOptIn } from '../electron/integrations/hook-script.ts'
+import { openCodeCliPluginPath } from '../electron/integrations/opencode.ts'
+import {
+  claudeHooksUpgradeMarkerPath,
+  claudePermissionRespondPath,
+  eventTokenPath,
+  hookScriptDeployPath,
+  hookScriptPath,
+} from '../electron/integrations/paths.ts'
 import {
   agentConfigDirStatus,
   agentPresence,
-  claudeCodeSettingsPath,
-  claudePermissionRespondPath,
-  syncClaudePermissionRespondOptIn,
-  upgradeClaudeCodeHooks,
-  upgradeClaudeCodeHooksOnce,
-  claudeHooksUpgradeMarkerPath,
-  codexConfigPath,
-  codexHooksPath,
-  ensureEventToken,
-  eventTokenPath,
-  serializeInstaller,
-  CLAUDE_CODE_HOOK_EVENTS,
-  CLAUDE_CODE_UPGRADE_EVENTS,
-  CODEX_HOOK_EVENTS,
-  hookScriptDeployPath,
-  hookScriptPath,
   installIntegration,
-  openCodeCliPluginPath,
   refreshInstalledIntegrationScriptsAsync,
+  serializeInstaller,
   uninstallIntegration,
-} from '../electron/setup.ts'
-import { codexHookCommand, fileHasAgentPetsHooksAsync, isCodexHooksFeatureEnabled } from '../electron/hook-config.ts'
-import { DEPLOY_FILES } from '../src/types/local-wire.ts'
+} from '../electron/integrations/registry.ts'
+import {
+  upgradeClaudeCodeHooksOnceUnlocked as upgradeClaudeCodeHooksOnce,
+  upgradeClaudeCodeHooksUnlocked as upgradeClaudeCodeHooks,
+} from '../electron/integrations/claude.ts'
+import { ensureEventToken } from '../electron/integrations/tokens.ts'
+import { fileHasAgentPetsHooksAsync } from '../electron/hook-config.ts'
+import { DEPLOY_FILES } from '#shared/types/local-wire.ts'
 import { ConfigRefusedError } from '../electron/safe-config-write.ts'
-import { removeTempTree } from './support/temp-dir.mts'
+import { tempDirectory } from './support/temp-dir.mts'
+import type { TestContext } from 'node:test'
 
 const integrations = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'integrations')
 
 // The machine's own CLAUDE_CONFIG_DIR／CODEX_HOME／XDG_CONFIG_HOME must never leak in, or a developer's real config folder gets written.
-async function withHome<T>(work: (home: string) => T | Promise<T>, env: (home: string) => AgentConfigEnv = () => ({})): Promise<T> {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-setup-home-'))
+async function withHome<T>(t: TestContext, work: (home: string) => T | Promise<T>, env: (home: string) => AgentConfigEnv = () => ({})): Promise<T> {
+  const home = tempDirectory(t, 'agent-pets-setup-home-')
   const agentEnv = env(home)
   configureSetupEnvironment({
     agentConfigEnv: () => agentEnv,
@@ -53,15 +57,11 @@ async function withHome<T>(work: (home: string) => T | Promise<T>, env: (home: s
     integrationsDir: () => integrations,
     nodePath: () => process.execPath,
   })
-  try {
-    return await work(home)
-  } finally {
-    removeTempTree(home)
-  }
+  return await work(home)
 }
 
-test('fresh install writes hooks, the hook script and the Codex feature flag', async () => {
-  await withHome(async () => {
+test('fresh install writes hooks, the hook script and the Codex feature flag', async (t) => {
+  await withHome(t, async () => {
     const results = await installIntegration('claudeCode')
     assert.ok(results.some(result => result.status === 'written'))
     assert.ok(fs.existsSync(hookScriptPath()))
@@ -74,8 +74,8 @@ test('fresh install writes hooks, the hook script and the Codex feature flag', a
 })
 
 // 寫進使用者 dotfile 的 JSON 是外部契約：逐位元組鎖住輸出，型別重構不得改變任何字元。
-test('a fresh Claude Code install writes exactly the expected settings.json bytes', async () => {
-  await withHome(async () => {
+test('a fresh Claude Code install writes exactly the expected settings.json bytes', async (t) => {
+  await withHome(t, async () => {
     await installIntegration('claudeCode')
     const args = [hookScriptPath(), 'claude']
     const plain = { hooks: [{ type: 'command', command: process.execPath, args }] }
@@ -101,8 +101,8 @@ test('a fresh Claude Code install writes exactly the expected settings.json byte
   })
 })
 
-test('a fresh Codex install writes exactly the expected hooks.json bytes', async () => {
-  await withHome(async () => {
+test('a fresh Codex install writes exactly the expected hooks.json bytes', async (t) => {
+  await withHome(t, async () => {
     await installIntegration('codex')
     const isWindows = process.platform === 'win32'
     const command = codexHookCommand({
@@ -128,16 +128,16 @@ test('a fresh Codex install writes exactly the expected hooks.json bytes', async
   })
 })
 
-test('installing twice is idempotent and reports unchanged', async () => {
-  await withHome(async () => {
+test('installing twice is idempotent and reports unchanged', async (t) => {
+  await withHome(t, async () => {
     await installIntegration('claudeCode')
     const second = await installIntegration('claudeCode')
     assert.deepEqual(second.map(result => result.status), second.map(() => 'unchanged'))
   })
 })
 
-test('existing user hooks and settings survive install and uninstall', async () => {
-  await withHome(async (home) => {
+test('existing user hooks and settings survive install and uninstall', async (t) => {
+  await withHome(t, async (home) => {
     fs.mkdirSync(path.join(home, '.claude'), { recursive: true })
     const mine = { model: 'opus', hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo mine' }] }] } }
     fs.writeFileSync(claudeCodeSettingsPath(), JSON.stringify(mine))
@@ -147,8 +147,8 @@ test('existing user hooks and settings survive install and uninstall', async () 
   })
 })
 
-test('a broken settings.json is refused and left exactly as it was', async () => {
-  await withHome(async (home) => {
+test('a broken settings.json is refused and left exactly as it was', async (t) => {
+  await withHome(t, async (home) => {
     fs.mkdirSync(path.join(home, '.claude'), { recursive: true })
     fs.writeFileSync(claudeCodeSettingsPath(), '{ "model": // oops\n')
     await assert.rejects(() => installIntegration('claudeCode'), ConfigRefusedError)
@@ -157,8 +157,8 @@ test('a broken settings.json is refused and left exactly as it was', async () =>
   })
 })
 
-test('removing Codex keeps Claude Code working (shared hook script survives)', async () => {
-  await withHome(async () => {
+test('removing Codex keeps Claude Code working (shared hook script survives)', async (t) => {
+  await withHome(t, async () => {
     await installIntegration('codex')
     await installIntegration('claudeCode')
     await uninstallIntegration('codex')
@@ -173,8 +173,8 @@ test('removing Codex keeps Claude Code working (shared hook script survives)', a
   })
 })
 
-test('Codex uninstall keeps a hooks = true the user had before Agent Pets', async () => {
-  await withHome(async (home) => {
+test('Codex uninstall keeps a hooks = true the user had before Agent Pets', async (t) => {
+  await withHome(t, async (home) => {
     fs.mkdirSync(path.join(home, '.codex'), { recursive: true })
     fs.writeFileSync(codexConfigPath(), '[features]\nhooks = true\n')
     await installIntegration('codex')
@@ -183,8 +183,8 @@ test('Codex uninstall keeps a hooks = true the user had before Agent Pets', asyn
   })
 })
 
-test('full cleanup removes tokens and the deploy folder but never the user config', async () => {
-  await withHome(async (home) => {
+test('full cleanup removes tokens and the deploy folder but never the user config', async (t) => {
+  await withHome(t, async (home) => {
     fs.mkdirSync(path.join(home, '.claude'), { recursive: true })
     fs.writeFileSync(claudeCodeSettingsPath(), JSON.stringify({ model: 'opus' }))
     await installIntegration()
@@ -195,30 +195,31 @@ test('full cleanup removes tokens and the deploy folder but never the user confi
   })
 })
 
-test('install.mjs is a thin wrapper around the same installer', { skip: process.platform === 'win32' }, async () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-cli-home-'))
-  try {
-    // The login-shell lookup would find the runner's system Node, which may be older than engines.node; resolve to the Node running this test.
-    const shell = path.join(home, 'shell')
-    fs.writeFileSync(shell, `#!/bin/sh\necho '${process.execPath}'\n`, { mode: 0o755 })
-    const env = { ...process.env, HOME: home, USERPROFILE: home, SHELL: shell }
-    const run = (...args: string[]) => execFileSync(process.execPath, [
-      '--disable-warning=MODULE_TYPELESS_PACKAGE_JSON',
-      path.join(integrations, 'install.mjs'), ...args,
-    ], { env, encoding: 'utf8' })
-    fs.mkdirSync(path.join(home, '.claude'))
-    fs.writeFileSync(path.join(home, '.claude', 'settings.json'), '{ not json')
-    assert.throws(() => run('--claude-code'), /not valid JSON/)
-    assert.equal(fs.readFileSync(path.join(home, '.claude', 'settings.json'), 'utf8'), '{ not json')
-    fs.writeFileSync(path.join(home, '.claude', 'settings.json'), '{}')
-    run('--list')
-  } finally {
-    removeTempTree(home)
+test('install.mjs is a thin wrapper around the same installer', { skip: process.platform === 'win32' }, async (t) => {
+  const home = tempDirectory(t, 'agent-pets-cli-home-')
+  // The login-shell lookup would find the runner's system Node, which may be older than engines.node; resolve to the Node running this test.
+  const shell = path.join(home, 'shell')
+  fs.writeFileSync(shell, `#!/bin/sh\necho '${process.execPath}'\n`, { mode: 0o755 })
+  const env = { ...process.env, HOME: home, USERPROFILE: home, SHELL: shell }
+  const run = (...args: string[]) => execFileSync(process.execPath, [
+    '--disable-warning=MODULE_TYPELESS_PACKAGE_JSON',
+    path.join(integrations, 'install.mjs'), ...args,
+  ], { env, encoding: 'utf8' })
+  fs.mkdirSync(path.join(home, '.claude'))
+  fs.writeFileSync(path.join(home, '.claude', 'settings.json'), '{ not json')
+  assert.throws(() => run('--claude-code'), /not valid JSON/)
+  assert.equal(fs.readFileSync(path.join(home, '.claude', 'settings.json'), 'utf8'), '{ not json')
+  fs.writeFileSync(path.join(home, '.claude', 'settings.json'), '{}')
+  run('--list')
+  for (const args of [['codex'], ['constructor'], ['--codex', '--opencode'], ['--codex', '--codex', '--claude-code']]) {
+    assert.throws(() => run(...args), (error: { status?: number }) => error.status === 2, args.join(' '))
   }
+  assert.equal(fs.existsSync(path.join(home, '.codex')), false)
+  assert.equal(fs.readFileSync(path.join(home, '.claude', 'settings.json'), 'utf8'), '{}')
 })
 
-test('Claude Code install registers PermissionRequest with a timeout above the longest wait', async () => {
-  await withHome(async () => {
+test('Claude Code install registers PermissionRequest with a timeout above the longest wait', async (t) => {
+  await withHome(t, async () => {
     await installIntegration('claudeCode')
     const hooks = JSON.parse(fs.readFileSync(claudeCodeSettingsPath(), 'utf8')).hooks
     assert.deepEqual(Object.keys(hooks), [
@@ -238,8 +239,8 @@ test('Claude Code install registers PermissionRequest with a timeout above the l
   })
 })
 
-test('startup upgrade adds the new Claude handlers to an older install and keeps user hooks', async () => {
-  await withHome(async (home) => {
+test('startup upgrade adds the new Claude handlers to an older install and keeps user hooks', async (t) => {
+  await withHome(t, async (home) => {
     fs.mkdirSync(path.join(home, '.claude'), { recursive: true })
     const hook = hookScriptPath()
     const ours = (matcher?: string) => ({ ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command: '/old/node', args: [hook, 'claude'] }] })
@@ -285,8 +286,8 @@ test('Codex keeps its fixed event list (new Claude events are not mirrored: Code
   assert.deepEqual(CODEX_HOOK_EVENTS, ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PermissionRequest', 'PostToolUse', 'Stop', 'SessionEnd'])
 })
 
-test('the startup upgrade gives an old install StopFailure, PreCompact and PostCompact exactly once', async () => {
-  await withHome(async (home) => {
+test('the startup upgrade gives an old install StopFailure, PreCompact and PostCompact exactly once', async (t) => {
+  await withHome(t, async (home) => {
     fs.mkdirSync(path.join(home, '.claude'), { recursive: true })
     const hook = hookScriptPath()
     const ours = (matcher?: string) => ({ ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command: '/old/node', args: [hook, 'claude'] }] })
@@ -318,8 +319,8 @@ test('the startup upgrade gives an old install StopFailure, PreCompact and PostC
   })
 })
 
-test('overlapping install and uninstall requests are serialized and never interleave writes', async () => {
-  await withHome(async () => {
+test('overlapping install and uninstall requests are serialized and never interleave writes', async (t) => {
+  await withHome(t, async () => {
     const order: string[] = []
     // rename 到 settings.json 前後各讓出事件迴圈：若兩個請求並行，start/end 就會交錯。
     const settings = claudeCodeSettingsPath()
@@ -356,8 +357,8 @@ test('overlapping install and uninstall requests are serialized and never interl
   })
 })
 
-test('a failed request does not block the ones queued behind it', async () => {
-  await withHome(async (home) => {
+test('a failed request does not block the ones queued behind it', async (t) => {
+  await withHome(t, async (home) => {
     fs.mkdirSync(path.join(home, '.claude'), { recursive: true })
     fs.writeFileSync(claudeCodeSettingsPath(), '{ broken')
     const [bad, good] = await Promise.allSettled([installIntegration('claudeCode'), installIntegration('opencode')])
@@ -367,8 +368,8 @@ test('a failed request does not block the ones queued behind it', async () => {
   })
 })
 
-test('the startup refresh repairs deployed scripts and upgrades Claude hooks without blocking, in queue order', async () => {
-  await withHome(async () => {
+test('the startup refresh repairs deployed scripts and upgrades Claude hooks without blocking, in queue order', async (t) => {
+  await withHome(t, async () => {
     await installIntegration('claudeCode')
     fs.writeFileSync(hookScriptPath(), '// stale\n')
     await refreshInstalledIntegrationScriptsAsync('9.9.9')
@@ -377,8 +378,8 @@ test('the startup refresh repairs deployed scripts and upgrades Claude hooks wit
   })
 })
 
-test('the Claude respond opt-in file is private, clamped, removable and cleared by full cleanup', async () => {
-  await withHome(async () => {
+test('the Claude respond opt-in file is private, clamped, removable and cleared by full cleanup', async (t) => {
+  await withHome(t, async () => {
     syncClaudePermissionRespondOptIn(90)
     const file = claudePermissionRespondPath()
     assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { enabled: true, waitSeconds: 90 })
@@ -396,8 +397,8 @@ test('the Claude respond opt-in file is private, clamped, removable and cleared 
   })
 })
 
-test('the startup upgrade runs once per app version and never re-adds an entry the user removed', async () => {
-  await withHome(async () => {
+test('the startup upgrade runs once per app version and never re-adds an entry the user removed', async (t) => {
+  await withHome(t, async () => {
     await installIntegration('claudeCode')
     const settings = () => JSON.parse(fs.readFileSync(claudeCodeSettingsPath(), 'utf8'))
     const edited = settings()
@@ -418,8 +419,8 @@ test('the startup upgrade runs once per app version and never re-adds an entry t
   })
 })
 
-test('the startup upgrade leaves settings without Agent Pets hooks untouched', async () => {
-  await withHome(async (home) => {
+test('the startup upgrade leaves settings without Agent Pets hooks untouched', async (t) => {
+  await withHome(t, async (home) => {
     fs.mkdirSync(path.join(home, '.claude'), { recursive: true })
     const mine = '{"hooks":{"PermissionRequest":[{"hooks":[{"type":"command","command":"echo mine"}]}]}}'
     fs.writeFileSync(claudeCodeSettingsPath(), mine)
@@ -433,8 +434,8 @@ function made(dir: string): string {
   return dir
 }
 
-test('without the variables every path and status is the 1.12.5 default', async () => {
-  await withHome(async (home) => {
+test('without the variables every path and status is the 1.12.5 default', async (t) => {
+  await withHome(t, async (home) => {
     assert.equal(claudeCodeSettingsPath(), path.join(home, '.claude', 'settings.json'))
     assert.equal(codexHooksPath(), path.join(home, '.codex', 'hooks.json'))
     assert.equal(codexConfigPath(), path.join(home, '.codex', 'config.toml'))
@@ -449,8 +450,8 @@ test('without the variables every path and status is the 1.12.5 default', async 
   })
 })
 
-test('CLAUDE_CONFIG_DIR and CODEX_HOME receive the hooks; the default folders stay untouched', async () => {
-  await withHome(async (home) => {
+test('CLAUDE_CONFIG_DIR and CODEX_HOME receive the hooks; the default folders stay untouched', async (t) => {
+  await withHome(t, async (home) => {
     await installIntegration('claudeCode')
     await installIntegration('codex')
     const claudeDir = path.join(home, 'work', 'claude')
@@ -469,15 +470,15 @@ test('CLAUDE_CONFIG_DIR and CODEX_HOME receive the hooks; the default folders st
   }))
 })
 
-test('XDG_CONFIG_HOME moves the OpenCode CLI plugin', async () => {
-  await withHome(async (home) => {
+test('XDG_CONFIG_HOME moves the OpenCode CLI plugin', async (t) => {
+  await withHome(t, async (home) => {
     await installIntegration('opencode')
     assert.ok(fs.existsSync(path.join(home, 'xdg', 'opencode', 'plugin', 'desktop-pet.js')))
     assert.equal(fs.existsSync(path.join(home, '.config', 'opencode')), false)
   }, home => ({ XDG_CONFIG_HOME: path.join(home, 'xdg') }))
 })
 
-test('an unusable variable refuses the install and writes nothing anywhere', async () => {
+test('an unusable variable refuses the install and writes nothing anywhere', async (t) => {
   const cases: Array<[Parameters<typeof installIntegration>[0], (home: string) => AgentConfigEnv]> = [
     ['claudeCode', () => ({ CLAUDE_CONFIG_DIR: 'relative/claude' })],
     ['claudeCode', home => ({ CLAUDE_CONFIG_DIR: path.join(home, 'not-created') })],
@@ -486,62 +487,54 @@ test('an unusable variable refuses the install and writes nothing anywhere', asy
     ['opencode', () => ({ XDG_CONFIG_HOME: 'relative' })],
   ]
   for (const [target, env] of cases) {
-    await withHome(async (home) => {
+    await withHome(t, async (home) => {
       await assert.rejects(() => installIntegration(target), AgentConfigDirError, JSON.stringify(env(home)))
       assert.deepEqual(fs.readdirSync(home), [], 'not even the hook script or tokens are written')
     }, env)
   }
 })
 
-test('an ignored variable is reported without its value, and reads fall back to the default', async () => {
-  await withHome(async (home) => {
+test('an ignored variable is reported without its value, and reads fall back to the default', async (t) => {
+  await withHome(t, async (home) => {
     const status = await agentConfigDirStatus('codex')
     assert.deepEqual(status, { variable: 'CODEX_HOME', path: path.join(home, '.codex'), source: 'default', ignored: 'missing' })
   }, () => ({ CODEX_HOME: path.join(os.tmpdir(), 'agent-pets-missing-codex-home-x9') }))
 })
 
-test('setting the variables after installing reports the old location and uninstall clears both', async () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-setup-move-'))
-  try {
-    await withHomeAt(home, {}, async () => {
-      await installIntegration()
-    })
-    const moved = {
-      CLAUDE_CONFIG_DIR: made(path.join(home, 'moved', 'claude')),
-      CODEX_HOME: made(path.join(home, 'moved', 'codex')),
-      XDG_CONFIG_HOME: path.join(home, 'moved', 'xdg'),
-    }
-    await withHomeAt(home, moved, async () => {
-      assert.equal((await agentConfigDirStatus('claude')).staleLocation, path.join(home, '.claude', 'settings.json'))
-      assert.equal((await agentConfigDirStatus('codex')).staleLocation, path.join(home, '.codex', 'hooks.json'))
-      assert.equal((await agentConfigDirStatus('opencode')).staleLocation, path.join(home, '.config', 'opencode', 'plugin', 'desktop-pet.js'))
-      await installIntegration()
-      await uninstallIntegration()
-      for (const file of [
-        path.join(home, '.claude', 'settings.json'), path.join(moved.CLAUDE_CONFIG_DIR, 'settings.json'),
-        path.join(home, '.codex', 'hooks.json'), path.join(moved.CODEX_HOME, 'hooks.json'),
-      ]) assert.equal(await fileHasAgentPetsHooksAsync(file), false, file)
-      assert.equal(fs.existsSync(path.join(home, '.config', 'opencode', 'plugin', 'desktop-pet.js')), false)
-      assert.equal(fs.existsSync(path.join(moved.XDG_CONFIG_HOME, 'opencode', 'plugin', 'desktop-pet.js')), false)
-      assert.equal(fs.existsSync(hookScriptPath()), false, 'no remaining config refers to the shared script')
-      for (const kind of ['claude', 'codex', 'opencode'] as const) assert.equal((await agentConfigDirStatus(kind)).staleLocation, undefined)
-    })
-  } finally {
-    removeTempTree(home)
+test('setting the variables after installing reports the old location and uninstall clears both', async (t) => {
+  const home = tempDirectory(t, 'agent-pets-setup-move-')
+  await withHomeAt(home, {}, async () => {
+    await installIntegration()
+  })
+  const moved = {
+    CLAUDE_CONFIG_DIR: made(path.join(home, 'moved', 'claude')),
+    CODEX_HOME: made(path.join(home, 'moved', 'codex')),
+    XDG_CONFIG_HOME: path.join(home, 'moved', 'xdg'),
   }
+  await withHomeAt(home, moved, async () => {
+    assert.equal((await agentConfigDirStatus('claude')).staleLocation, path.join(home, '.claude', 'settings.json'))
+    assert.equal((await agentConfigDirStatus('codex')).staleLocation, path.join(home, '.codex', 'hooks.json'))
+    assert.equal((await agentConfigDirStatus('opencode')).staleLocation, path.join(home, '.config', 'opencode', 'plugin', 'desktop-pet.js'))
+    await installIntegration()
+    await uninstallIntegration()
+    for (const file of [
+      path.join(home, '.claude', 'settings.json'), path.join(moved.CLAUDE_CONFIG_DIR, 'settings.json'),
+      path.join(home, '.codex', 'hooks.json'), path.join(moved.CODEX_HOME, 'hooks.json'),
+    ]) assert.equal(await fileHasAgentPetsHooksAsync(file), false, file)
+    assert.equal(fs.existsSync(path.join(home, '.config', 'opencode', 'plugin', 'desktop-pet.js')), false)
+    assert.equal(fs.existsSync(path.join(moved.XDG_CONFIG_HOME, 'opencode', 'plugin', 'desktop-pet.js')), false)
+    assert.equal(fs.existsSync(hookScriptPath()), false, 'no remaining config refers to the shared script')
+    for (const kind of ['claude', 'codex', 'opencode'] as const) assert.equal((await agentConfigDirStatus(kind)).staleLocation, undefined)
+  })
 })
 
-test('the shared hook script stays while only the old location still uses it', async () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-setup-stale-'))
-  try {
-    await withHomeAt(home, {}, async () => { await installIntegration('claudeCode') })
-    await withHomeAt(home, { CLAUDE_CONFIG_DIR: made(path.join(home, 'moved')) }, async () => {
-      await uninstallIntegration('codex')
-      assert.ok(fs.existsSync(hookScriptPath()), 'the default settings.json still runs the script')
-    })
-  } finally {
-    removeTempTree(home)
-  }
+test('the shared hook script stays while only the old location still uses it', async (t) => {
+  const home = tempDirectory(t, 'agent-pets-setup-stale-')
+  await withHomeAt(home, {}, async () => { await installIntegration('claudeCode') })
+  await withHomeAt(home, { CLAUDE_CONFIG_DIR: made(path.join(home, 'moved')) }, async () => {
+    await uninstallIntegration('codex')
+    assert.ok(fs.existsSync(hookScriptPath()), 'the default settings.json still runs the script')
+  })
 })
 
 async function withHomeAt(home: string, env: AgentConfigEnv, work: () => void | Promise<void>): Promise<void> {
@@ -559,8 +552,8 @@ async function withHomeAt(home: string, env: AgentConfigEnv, work: () => void | 
 
 const VALID_TOKEN = /^[a-f0-9]{64}\n$/
 
-test('regenerating an invalid token replaces the file instead of truncating it in place (sync)', async () => {
-  await withHome(async () => {
+test('regenerating an invalid token replaces the file instead of truncating it in place (sync)', async (t) => {
+  await withHome(t, async () => {
     fs.mkdirSync(path.dirname(eventTokenPath()), { recursive: true })
     fs.writeFileSync(eventTokenPath(), 'garbage\n', { mode: 0o600 })
     const before = fs.statSync(eventTokenPath()).ino
@@ -574,8 +567,8 @@ test('regenerating an invalid token replaces the file instead of truncating it i
   })
 })
 
-test('a reader never sees an empty or partial token while the async install regenerates it', async () => {
-  await withHome(async () => {
+test('a reader never sees an empty or partial token while the async install regenerates it', async (t) => {
+  await withHome(t, async () => {
     fs.mkdirSync(path.dirname(eventTokenPath()), { recursive: true })
     fs.writeFileSync(eventTokenPath(), 'garbage\n', { mode: 0o600 })
     const before = fs.statSync(eventTokenPath()).ino
@@ -596,8 +589,8 @@ test('a reader never sees an empty or partial token while the async install rege
   })
 })
 
-test('a symlinked token path is refused and its target is not written', async () => {
-  await withHome(async (home) => {
+test('a symlinked token path is refused and its target is not written', async (t) => {
+  await withHome(t, async (home) => {
     const victim = path.join(home, 'victim')
     fs.writeFileSync(victim, 'keep')
     fs.mkdirSync(path.dirname(eventTokenPath()), { recursive: true })
@@ -632,4 +625,18 @@ test('the installer queue runs tasks one at a time without handing them the prev
   assert.equal(await after, 'after')
   assert.deepEqual(order, ['fail-start', 'fail-end', 'next'])
   assert.deepEqual(received, [[], [], []])
+})
+
+test('every adapter reports ready right after its own install and not before', async (t) => {
+  await withHome(t, async () => {
+    const operations = createAgentAdapterOperations()
+    for (const [id, target] of [['claude-code', 'claudeCode'], ['codex', 'codex'], ['opencode', 'opencode']] as const) {
+      assert.equal((await operations.inspect(id)).installed, false, id)
+      await operations.install(target)
+      const { installed, health, checks } = await operations.inspect(id)
+      assert.deepEqual({ installed, health }, { installed: true, health: 'ready' }, `${id} ${JSON.stringify(checks)}`)
+      await operations.uninstall(target)
+      assert.equal((await operations.inspect(id)).installed, false, id)
+    }
+  })
 })

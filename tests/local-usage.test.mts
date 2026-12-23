@@ -1,18 +1,15 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { HistoryStore } from '../electron/history.ts'
-import {
-  createIncrementalLocalUsageParserState,
-  isExpiredDateDirectory,
-  LocalUsageReader,
-  parseIncrementalLocalUsageChunk,
-  parseUsageFile,
-  type UsageProvider,
-} from '../electron/local-usage.ts'
-import { removeTempTree } from './support/temp-dir.mts'
+import { LocalUsageReader } from '../electron/local-usage.ts'
+import type { ParsedUsage, UsageProvider } from '../electron/local-usage/format.ts'
+import { createUsageParserState, parseUsageChunk } from '../electron/local-usage/incremental.ts'
+import { isExpiredDateDirectory } from '../electron/local-usage/walk.ts'
+import { parseWholeUsage, USAGE_FORMATS } from './support/usage-parse.mts'
+import { tempDirectory } from './support/temp-dir.mts'
+import type { TestContext } from 'node:test'
 
 function seededRandom(seed: number): () => number {
   let state = seed >>> 0
@@ -22,12 +19,11 @@ function seededRandom(seed: number): () => number {
   }
 }
 
-function setup(): { home: string; database: string; cleanup: () => void } {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-local-usage-'))
+function setup(t: TestContext): { home: string; database: string } {
+  const root = tempDirectory(t, 'agent-pets-local-usage-')
   return {
     home: path.join(root, 'home'),
     database: path.join(root, 'history.sqlite'),
-    cleanup: () => removeTempTree(root),
   }
 }
 
@@ -37,13 +33,13 @@ function writeJsonl(filePath: string, records: unknown[]): void {
 }
 
 test('imports exact Codex and Claude local log usage and deduplicates Claude streaming chunks', async t => {
-  const fixture = setup()
+  const fixture = setup(t)
   const now = Date.UTC(2026, 7, 13, 1, 0, 0)
   const store = new HistoryStore(fixture.database, {
     now: () => now,
     localDate: () => '2026-08-13',
   })
-  t.after(() => { store.close(); fixture.cleanup() })
+  t.after(() => store.close())
 
   const codexUsageRecord = (input: number, output: number) => ({
     type: 'event_msg',
@@ -116,13 +112,13 @@ test('imports exact Codex and Claude local log usage and deduplicates Claude str
 })
 
 test('attributes local Codex and Claude usage to the routed project via cwd', async t => {
-  const fixture = setup()
+  const fixture = setup(t)
   const now = Date.UTC(2026, 7, 13, 1, 0, 0)
   const store = new HistoryStore(fixture.database, {
     now: () => now,
     localDate: () => '2026-08-13',
   })
-  t.after(() => { store.close(); fixture.cleanup() })
+  t.after(() => store.close())
 
   const projectA = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
   const codexCwd = 'C:\\Users\\dgh\\Desktop\\agent-pets'
@@ -171,13 +167,13 @@ test('attributes local Codex and Claude usage to the routed project via cwd', as
 })
 
 test('a Codex cumulative-counter reset rebases the baseline instead of overcounting', async t => {
-  const fixture = setup()
+  const fixture = setup(t)
   const now = Date.UTC(2026, 7, 13, 1, 0, 0)
   const store = new HistoryStore(fixture.database, {
     now: () => now,
     localDate: () => '2026-08-13',
   })
-  t.after(() => { store.close(); fixture.cleanup() })
+  t.after(() => store.close())
 
   const codexUsageRecord = (offsetMs: number, input: number, output: number) => ({
     type: 'event_msg',
@@ -206,13 +202,13 @@ test('a Codex cumulative-counter reset rebases the baseline instead of overcount
 })
 
 test('local usage scanning registers a project that has never sent a live event', async t => {
-  const fixture = setup()
+  const fixture = setup(t)
   const now = Date.UTC(2026, 7, 13, 1, 0, 0)
   const store = new HistoryStore(fixture.database, {
     now: () => now,
     localDate: () => '2026-08-13',
   })
-  t.after(() => { store.close(); fixture.cleanup() })
+  t.after(() => store.close())
 
   const codexCwd = 'C:\\Users\\dgh\\Desktop\\agent-pets'
   writeJsonl(path.join(fixture.home, '.codex', 'sessions', 'session.jsonl'), [
@@ -244,13 +240,13 @@ test('local usage scanning registers a project that has never sent a live event'
 })
 
 test('clear history establishes a local usage cutoff and later log entries can be imported', async t => {
-  const fixture = setup()
+  const fixture = setup(t)
   let now = Date.UTC(2026, 7, 13, 1, 0, 0)
   const store = new HistoryStore(fixture.database, {
     now: () => now,
     localDate: () => '2026-08-13',
   })
-  t.after(() => { store.close(); fixture.cleanup() })
+  t.after(() => store.close())
   const filePath = path.join(fixture.home, '.codex', 'sessions', 'session.jsonl')
   writeJsonl(filePath, [{
     type: 'event_msg',
@@ -267,6 +263,8 @@ test('clear history establishes a local usage cutoff and later log entries can b
   assert.equal((await reader.scan()).recordsImported, 1)
   store.clear()
   assert.equal((await reader.scan()).recordsImported, 0)
+  // 重開 app 後的 reader 沒有檔案快取，會整份重讀；清除底線要擋住舊紀錄。
+  assert.equal((await new LocalUsageReader({ homeDir: fixture.home, history: store, now: () => now }).scan()).recordsImported, 0)
   assert.equal(store.getSummary().totals.tokenInput, 0)
 
   now += 2_000
@@ -328,16 +326,16 @@ test('incremental local usage parsing matches full parsing across 1,000 seeded f
     }
     const bytes = Buffer.from(`${lines.join('\n')}\n`, 'utf8')
     const fileKey = `fixture-${caseIndex}`
-    const expected = parseUsageFile(provider, fileKey, bytes.toString('utf8'), 4_096)
-    const state = createIncrementalLocalUsageParserState()
-    const actualByKey = new Map<string, ReturnType<typeof parseUsageFile>[number]>()
+    const expected = parseWholeUsage(provider, fileKey, bytes.toString('utf8'), 4_096)
+    const state = createUsageParserState(USAGE_FORMATS[provider])
+    const actualByKey = new Map<string, ParsedUsage>()
     let availableEnd = 0
     while (availableEnd < bytes.length) {
       availableEnd = Math.min(bytes.length, availableEnd + 1 + Math.floor(random() * 31))
       const readStart = state.readOffset
       const chunk = bytes.subarray(readStart, availableEnd)
-      for (const record of parseIncrementalLocalUsageChunk(
-        provider,
+      for (const record of parseUsageChunk(
+        USAGE_FORMATS[provider],
         fileKey,
         chunk,
         readStart,
@@ -351,10 +349,10 @@ test('incremental local usage parsing matches full parsing across 1,000 seeded f
 })
 
 test('incremental usage scan waits for an incomplete line and resumes after append or file replacement', async t => {
-  const fixture = setup()
+  const fixture = setup(t)
   let now = Date.UTC(2026, 7, 13, 1, 0, 0)
   const store = new HistoryStore(fixture.database, { now: () => now, localDate: () => '2026-08-13' })
-  t.after(() => { store.close(); fixture.cleanup() })
+  t.after(() => store.close())
   const filePath = path.join(fixture.home, '.codex', 'sessions', 'session.jsonl')
   const codexRecord = (input: number) => JSON.stringify({
     type: 'event_msg',
@@ -385,10 +383,10 @@ test('incremental usage scan waits for an incomplete line and resumes after appe
 })
 
 test('incremental byte budgets charge only bytes read after the cached offset', async t => {
-  const fixture = setup()
+  const fixture = setup(t)
   const now = Date.UTC(2026, 7, 13, 1, 0, 0)
   const store = new HistoryStore(fixture.database, { now: () => now, localDate: () => '2026-08-13' })
-  t.after(() => { store.close(); fixture.cleanup() })
+  t.after(() => store.close())
 
   const directory = path.join(fixture.home, '.codex', 'sessions')
   const first = path.join(directory, 'first.jsonl')
@@ -421,10 +419,10 @@ test('incremental byte budgets charge only bytes read after the cached offset', 
 })
 
 test('a file larger than maxFileBytes is consumed in chunks instead of being skipped, and scans expose diagnostics', async t => {
-  const fixture = setup()
+  const fixture = setup(t)
   const now = Date.UTC(2026, 7, 13, 1, 0, 0)
   const store = new HistoryStore(fixture.database, { now: () => now, localDate: () => '2026-08-13' })
-  t.after(() => { store.close(); fixture.cleanup() })
+  t.after(() => store.close())
 
   const file = path.join(fixture.home, '.claude', 'projects', 'big', 'session.jsonl')
   const assistant = (id: string) => ({
@@ -461,10 +459,10 @@ test('a file larger than maxFileBytes is consumed in chunks instead of being ski
 })
 
 test('cache-heavy Claude and Codex logs keep cache tokens out of the headline input total', async t => {
-  const fixture = setup()
+  const fixture = setup(t)
   const now = Date.UTC(2026, 7, 13, 1, 0, 0)
   const store = new HistoryStore(fixture.database, { now: () => now, localDate: () => '2026-08-13' })
-  t.after(() => { store.close(); fixture.cleanup() })
+  t.after(() => store.close())
 
   writeJsonl(path.join(fixture.home, '.claude', 'projects', 'p', 's.jsonl'), [{
     type: 'assistant',
@@ -491,10 +489,10 @@ test('cache-heavy Claude and Codex logs keep cache tokens out of the headline in
 })
 
 test('large file is parsed in slices with the same totals, one project lookup per cwd, and event-loop yields', async t => {
-  const fixture = setup()
+  const fixture = setup(t)
   const now = Date.UTC(2026, 7, 13, 1, 0, 0)
   const store = new HistoryStore(fixture.database, { now: () => now, localDate: () => '2026-08-13' })
-  t.after(() => { store.close(); fixture.cleanup() })
+  t.after(() => store.close())
 
   const RECORDS = 6_000
   const records: unknown[] = []
@@ -541,12 +539,12 @@ test('large file is parsed in slices with the same totals, one project lookup pe
 
 test('recordTokenUsageBatch equals sequential recordTokenUsage for new, moved and repeated records', t => {
   const now = Date.UTC(2026, 7, 13, 1, 0, 0)
-  const sequentialDb = setup()
-  const batchedDb = setup()
+  const sequentialDb = setup(t)
+  const batchedDb = setup(t)
   const options = { now: () => now, localDate: (ts: number) => ts < now ? '2026-08-12' : '2026-08-13' }
   const sequential = new HistoryStore(sequentialDb.database, options)
   const batched = new HistoryStore(batchedDb.database, options)
-  t.after(() => { sequential.close(); batched.close(); sequentialDb.cleanup(); batchedDb.cleanup() })
+  t.after(() => { sequential.close(); batched.close(); })
   const record = (id: string, at: number, input: number, quality: 'exact' | 'estimated', projectId?: string) => ({
     adapterId: 'claude-code', agentId: 'claude', sourceEventId: id, occurredAt: at, input, output: 2, cacheRead: 1, quality, projectId,
   })
@@ -577,10 +575,10 @@ test('Codex date directories older than the cutoff are never entered', () => {
 })
 
 test('cached directory listings still see new files, appended data, and skip expired Codex days', async t => {
-  const fixture = setup()
+  const fixture = setup(t)
   const now = Date.UTC(2026, 7, 13, 1, 0, 0)
   const store = new HistoryStore(fixture.database, { now: () => now, localDate: () => '2026-08-13' })
-  t.after(() => { store.close(); fixture.cleanup() })
+  t.after(() => store.close())
   const codex = (id: string, input: number) => ({
     type: 'event_msg', timestamp: new Date(now).toISOString(), session_id: id,
     payload: { type: 'token_count', info: { last_token_usage: { input_tokens: input, output_tokens: 1 }, total_token_usage: { input_tokens: input, output_tokens: 1 } } },
@@ -599,10 +597,10 @@ test('cached directory listings still see new files, appended data, and skip exp
 })
 
 test('model ids are parsed from Claude messages and Codex turn_context lines and summed per model', async t => {
-  const fixture = setup()
+  const fixture = setup(t)
   const now = Date.UTC(2026, 7, 13, 1, 0, 0)
   const store = new HistoryStore(fixture.database, { now: () => now, localDate: () => '2026-08-13' })
-  t.after(() => { store.close(); fixture.cleanup() })
+  t.after(() => store.close())
   const at = new Date(now).toISOString()
   const tokenCount = (input: number, output: number) => ({
     type: 'event_msg', timestamp: at,
@@ -653,20 +651,20 @@ test('the Codex model survives a chunk boundary between turn_context and token_c
     } } }),
   ]
   const bytes = Buffer.from(`${lines.join('\n')}\n`)
-  const state = createIncrementalLocalUsageParserState()
+  const state = createUsageParserState(USAGE_FORMATS.codex)
   const split = lines[0]!.length + 1
-  assert.deepEqual(parseIncrementalLocalUsageChunk('codex', 'k', bytes.subarray(0, split), 0, 4_096, state), [])
-  const [record] = parseIncrementalLocalUsageChunk('codex', 'k', bytes.subarray(split), split, 4_096, state)
+  assert.deepEqual(parseUsageChunk(USAGE_FORMATS.codex, 'k', bytes.subarray(0, split), 0, 4_096, state), [])
+  const [record] = parseUsageChunk(USAGE_FORMATS.codex, 'k', bytes.subarray(split), split, 4_096, state)
   assert.equal(record?.model, 'gpt-5-codex')
   assert.equal(record?.occurredAt, Date.parse('2026-08-13T01:00:00.000Z'))
-  assert.equal(parseUsageFile('codex', 'k', bytes.toString('utf8'), 4_096)[0]?.model, 'gpt-5-codex')
+  assert.equal(parseWholeUsage('codex', 'k', bytes.toString('utf8'), 4_096)[0]?.model, 'gpt-5-codex')
 })
 
 test('a rescan backfills the model of a row imported before model tracking', async t => {
-  const fixture = setup()
+  const fixture = setup(t)
   const now = Date.UTC(2026, 7, 13, 1, 0, 0)
   const store = new HistoryStore(fixture.database, { now: () => now, localDate: () => '2026-08-13' })
-  t.after(() => { store.close(); fixture.cleanup() })
+  t.after(() => store.close())
   writeJsonl(path.join(fixture.home, '.claude', 'projects', 'p', 's.jsonl'), [{
     type: 'assistant', timestamp: new Date(now).toISOString(), session_id: 's',
     message: { id: 'm1', model: 'claude-haiku-4-5', usage: { input_tokens: 9, output_tokens: 1 } },
@@ -684,10 +682,10 @@ test('a rescan backfills the model of a row imported before model tracking', asy
 })
 
 test('the scan time budget defers remaining files to the next scan without losing records', async t => {
-  const fixture = setup()
+  const fixture = setup(t)
   const now = Date.UTC(2026, 7, 13, 1, 0, 0)
   const store = new HistoryStore(fixture.database, { now: () => now, localDate: () => '2026-08-13' })
-  t.after(() => { store.close(); fixture.cleanup() })
+  t.after(() => store.close())
   for (let index = 0; index < 4; index += 1) {
     writeJsonl(path.join(fixture.home, '.claude', 'projects', `p${index}`, 's.jsonl'), [{
       type: 'assistant', timestamp: new Date(now).toISOString(), session_id: `s${index}`,
@@ -709,10 +707,10 @@ test('the scan time budget defers remaining files to the next scan without losin
 })
 
 test('onRecordsImported receives every fresh record and a rescan presents the same ids', async t => {
-  const fixture = setup()
+  const fixture = setup(t)
   const now = Date.UTC(2026, 7, 13, 1, 0, 0)
   const store = new HistoryStore(fixture.database, { now: () => now, localDate: () => '2026-08-13' })
-  t.after(() => { store.close(); fixture.cleanup() })
+  t.after(() => store.close())
   writeJsonl(path.join(fixture.home, '.claude', 'projects', 'p', 's.jsonl'), [
     { type: 'assistant', timestamp: new Date(now).toISOString(), message: { id: 'a', usage: { input_tokens: 3, output_tokens: 1 } } },
     { type: 'assistant', timestamp: new Date(now).toISOString(), message: { id: 'b', usage: { input_tokens: 4, output_tokens: 1 } } },
@@ -727,10 +725,10 @@ test('onRecordsImported receives every fresh record and a rescan presents the sa
 })
 
 test('every scan makes progress even when the clock is past the deadline before any read', async t => {
-  const fixture = setup()
+  const fixture = setup(t)
   const now = Date.UTC(2026, 7, 13, 1, 0, 0)
   const store = new HistoryStore(fixture.database, { now: () => now, localDate: () => '2026-08-13' })
-  t.after(() => { store.close(); fixture.cleanup() })
+  t.after(() => store.close())
   for (let index = 0; index < 3; index += 1) {
     writeJsonl(path.join(fixture.home, '.claude', 'projects', `p${index}`, 's.jsonl'), [{
       type: 'assistant', timestamp: new Date(now).toISOString(), session_id: `s${index}`,
@@ -753,10 +751,10 @@ test('every scan makes progress even when the clock is past the deadline before 
 })
 
 test('files are interleaved across roots so the Claude root is not starved by Codex', async t => {
-  const fixture = setup()
+  const fixture = setup(t)
   const now = Date.UTC(2026, 7, 13, 1, 0, 0)
   const store = new HistoryStore(fixture.database, { now: () => now, localDate: () => '2026-08-13' })
-  t.after(() => { store.close(); fixture.cleanup() })
+  t.after(() => store.close())
   const filler = (index: number) => ({ type: 'user', message: { content: `f-${index}-` + 'x'.repeat(200) } })
   for (let index = 0; index < 4; index += 1) {
     writeJsonl(path.join(fixture.home, '.codex', 'sessions', `c${index}.jsonl`), Array.from({ length: 300 }, (_, i) => filler(i)))
@@ -774,10 +772,10 @@ test('files are interleaved across roots so the Claude root is not starved by Co
 })
 
 test('a file that ends before its walked size is not counted as deferred', async t => {
-  const fixture = setup()
+  const fixture = setup(t)
   const now = Date.UTC(2026, 7, 13, 1, 0, 0)
   const store = new HistoryStore(fixture.database, { now: () => now, localDate: () => '2026-08-13' })
-  t.after(() => { store.close(); fixture.cleanup() })
+  t.after(() => store.close())
   const files = ['a', 'b'].map(name => path.join(fixture.home, '.claude', 'projects', name, 's.jsonl'))
   files.forEach((file, index) => writeJsonl(file, [
     { type: 'assistant', timestamp: new Date(now).toISOString(), session_id: `s${index}`, message: { id: `m${index}`, usage: { input_tokens: 5, output_tokens: 1 } } },
@@ -800,10 +798,10 @@ test('a file that ends before its walked size is not counted as deferred', async
 })
 
 test('undated lines inherit the previous real timestamp, never the file mtime, so rescans are stable', async t => {
-  const fixture = setup()
+  const fixture = setup(t)
   const now = Date.UTC(2026, 7, 13, 1, 0, 0)
   const store = new HistoryStore(fixture.database, { now: () => now, localDate: () => '2026-08-13' })
-  t.after(() => { store.close(); fixture.cleanup() })
+  t.after(() => store.close())
   const file = path.join(fixture.home, '.claude', 'projects', 'p', 's.jsonl')
   const dated = now - 60_000
   writeJsonl(file, [
@@ -825,10 +823,10 @@ test('undated lines inherit the previous real timestamp, never the file mtime, s
 })
 
 test('scans the folders configDirs returns (CLAUDE_CONFIG_DIR／CODEX_HOME) instead of ~/.claude and ~/.codex', async t => {
-  const fixture = setup()
+  const fixture = setup(t)
   const now = Date.UTC(2026, 10, 10, 1, 0, 0)
   const store = new HistoryStore(fixture.database, { now: () => now, localDate: () => '2026-11-10' })
-  t.after(() => { store.close(); fixture.cleanup() })
+  t.after(() => store.close())
   const moved = { claude: path.join(fixture.home, 'moved-claude'), codex: path.join(fixture.home, 'moved-codex') }
   const claudeRecord = (id: string, input: number) => ({
     type: 'assistant',
@@ -860,10 +858,10 @@ test('scans the folders configDirs returns (CLAUDE_CONFIG_DIR／CODEX_HOME) inst
 })
 
 test('imports in small batches without changing the result and notifies the consumer per batch', async t => {
-  const fixture = setup()
+  const fixture = setup(t)
   const now = Date.UTC(2026, 7, 13, 1, 0, 0)
   const store = new HistoryStore(fixture.database, { now: () => now, localDate: () => '2026-08-13' })
-  t.after(() => { store.close(); fixture.cleanup() })
+  t.after(() => store.close())
   writeJsonl(path.join(fixture.home, '.claude', 'projects', 'p', 'session.jsonl'), Array.from({ length: 25 }, (_, index) => ({
     type: 'assistant',
     timestamp: new Date(now + index * 1_000).toISOString(),
@@ -885,10 +883,10 @@ test('imports in small batches without changing the result and notifies the cons
 })
 
 test('Codex usage joins the hook session through the session_meta thread id', async t => {
-  const fixture = setup()
+  const fixture = setup(t)
   const now = Date.UTC(2026, 7, 13, 1, 0, 0)
   const store = new HistoryStore(fixture.database, { now: () => now, localDate: () => '2026-08-13' })
-  t.after(() => { store.close(); fixture.cleanup() })
+  t.after(() => store.close())
   const thread = '01a1c920-5aab-7890-83c5-dc49d939c6d9'
   store.recordEvent({ adapterId: 'codex', source: 'codex', sessionId: thread, state: 'thinking', timestamp: now - 60_000 })
   const at = new Date(now - 30_000).toISOString()
@@ -918,10 +916,33 @@ test('the Codex thread id survives a chunk boundary and falls back to the older 
     } } }),
   ]
   const bytes = Buffer.from(`${lines.join('\n')}\n`)
-  const state = createIncrementalLocalUsageParserState()
+  const state = createUsageParserState(USAGE_FORMATS.codex)
   const split = lines[0]!.length + 1
-  assert.deepEqual(parseIncrementalLocalUsageChunk('codex', 'k', bytes.subarray(0, split), 0, 4_096, state), [])
-  const [record] = parseIncrementalLocalUsageChunk('codex', 'k', bytes.subarray(split), split, 4_096, state)
+  assert.deepEqual(parseUsageChunk(USAGE_FORMATS.codex, 'k', bytes.subarray(0, split), 0, 4_096, state), [])
+  const [record] = parseUsageChunk(USAGE_FORMATS.codex, 'k', bytes.subarray(split), split, 4_096, state)
   assert.equal(record?.sessionId, 'thread-1')
-  assert.equal(parseUsageFile('codex', 'k', bytes.toString('utf8'), 4_096)[0]?.sessionId, 'thread-1')
+  assert.equal(parseWholeUsage('codex', 'k', bytes.toString('utf8'), 4_096)[0]?.sessionId, 'thread-1')
+})
+
+test('a scan that fails after reading does not advance the cached parser state', async t => {
+  const fixture = setup(t)
+  const now = Date.UTC(2026, 7, 13, 1, 0, 0)
+  const store = new HistoryStore(fixture.database, { now: () => now, localDate: () => '2026-08-13' })
+  t.after(() => store.close())
+  const filePath = path.join(fixture.home, '.codex', 'sessions', 'session.jsonl')
+  const record = (total: number) => `${JSON.stringify({
+    type: 'event_msg',
+    timestamp: new Date(now).toISOString(),
+    payload: { type: 'token_count', info: { last_token_usage: { input_tokens: total }, total_token_usage: { input_tokens: total, output_tokens: 1 } } },
+  })}\n`
+  fs.mkdirSync(path.dirname(filePath), { recursive: true })
+  fs.writeFileSync(filePath, record(10), 'utf8')
+  const reader = new LocalUsageReader({ homeDir: fixture.home, history: store, now: () => now })
+  await reader.scan()
+
+  fs.appendFileSync(filePath, record(25), 'utf8')
+  t.mock.method(store, 'recordTokenUsageBatch', () => { throw new Error('database busy') }, { times: 1 })
+  await assert.rejects(reader.scan(), /database busy/)
+  await reader.scan()
+  assert.equal(store.getSummary().totals.tokenInput, 25)
 })

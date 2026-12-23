@@ -56,12 +56,10 @@ export function openWithCorruptionRecovery<T>(
 ): T | null {
   const log = options.log ?? (() => {})
   const name = databasePath.split(/[\\/]/).pop()
-  let corrupt = false
   try {
     const opened = open()
     if (!options.verify || options.verify(opened)) return opened
     try { options.dispose?.(opened) } catch {}
-    corrupt = true
     log(`Database ${name} failed its integrity check; moving it aside and recreating`)
   } catch (error) {
     if (!isCorruptDatabaseError(error)) {
@@ -69,10 +67,8 @@ export function openWithCorruptionRecovery<T>(
       options.onOpenFailed?.(error)
       return null
     }
-    corrupt = true
     log(`Database ${name} is corrupt; moving it aside and recreating`, error)
   }
-  if (!corrupt) return null
 
   const stamp = (options.now ?? Date.now)()
   const copyName = `${path.basename(databasePath)}.corrupt-${stamp}`

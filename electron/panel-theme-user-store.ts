@@ -1,10 +1,11 @@
+import { assertRealDirectory, ensurePrivateDirectory } from './storage/directory.ts'
 import { randomBytes, randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { writeFileAtomicSync } from './atomic-file-write.ts'
-import { renameSyncWithRetry } from './fs-rename.ts'
-import { isFutureUserPanelThemeRecord, parseUserPanelThemeDefinition, parseUserPanelThemeName, parseUserPanelThemeRecord } from './panel-theme-user.ts'
-import { userPanelThemeSchemaFailure, validateUserPanelTheme } from './panel-theme-diagnostics.ts'
+import { writeFileAtomicSync } from './storage/atomic-file-write.ts'
+import { isErrorCode, readRegularJson, setAsideCorruptFile } from './storage/json-file.ts'
+import { isFutureUserPanelThemeRecord, parseUserPanelThemeDefinition, parseUserPanelThemeName, parseUserPanelThemeRecord } from '#shared/panel-theme/user-theme.ts'
+import { userPanelThemeSchemaFailure, validateUserPanelTheme } from '#shared/panel-theme/diagnostics.ts'
 import {
   USER_PANEL_THEME_MAX_BYTES,
   USER_PANEL_THEME_MAX_COUNT,
@@ -13,8 +14,8 @@ import {
   type PanelThemeValidation,
   type UserPanelThemeDefinition,
   type UserPanelThemeRecord,
-} from '../src/types/panel-theme-user.ts'
-import type { PanelThemeMode } from '../src/types/panel-theme.ts'
+} from '#shared/types/panel-theme-user.ts'
+import type { PanelThemeMode } from '#shared/types/panel-theme.ts'
 
 // 修剪（插槽與背景圖）只能依「磁碟上確定不存在」來刪：目錄不安全、掃描被截斷時什麼都不刪；
 // 讀不到、版本較新（降級後）或超過數量上限的檔案仍算「存在」。
@@ -46,40 +47,6 @@ export interface UserPanelThemeStoreOptions {
   now?: () => number
   randomHex?: () => string
   validate?: (definition: unknown) => PanelThemeValidation
-}
-
-function isErrorCode(error: unknown, code: string): boolean {
-  return Boolean(error && typeof error === 'object' && 'code' in error && error.code === code)
-}
-
-function readRegularJson(filePath: string): { ok: true; value: unknown } | { ok: false; corrupt: boolean } {
-  let linkStat: fs.Stats
-  try {
-    linkStat = fs.lstatSync(filePath)
-  } catch {
-    return { ok: false, corrupt: false }
-  }
-  if (linkStat.isSymbolicLink() || !linkStat.isFile()) return { ok: false, corrupt: false }
-  if (linkStat.size > USER_PANEL_THEME_MAX_BYTES) return { ok: false, corrupt: true }
-  let descriptor: number | null = null
-  try {
-    const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0
-    descriptor = fs.openSync(filePath, fs.constants.O_RDONLY | noFollow)
-    const stat = fs.fstatSync(descriptor)
-    if (!stat.isFile() || stat.dev !== linkStat.dev || stat.ino !== linkStat.ino) return { ok: false, corrupt: false }
-    if (stat.size > USER_PANEL_THEME_MAX_BYTES) return { ok: false, corrupt: true }
-    try {
-      return { ok: true, value: JSON.parse(fs.readFileSync(descriptor, 'utf8')) as unknown }
-    } catch {
-      return { ok: false, corrupt: true }
-    }
-  } catch {
-    return { ok: false, corrupt: false }
-  } finally {
-    if (descriptor !== null) {
-      try { fs.closeSync(descriptor) } catch {}
-    }
-  }
 }
 
 function compareRecords(first: UserPanelThemeRecord, second: UserPanelThemeRecord): number {
@@ -227,15 +194,15 @@ export class UserPanelThemeStore {
     const backups = scan.backups
     for (const [id, name] of scan.themes) {
       const filePath = path.join(this.directory, name)
-      const read = readRegularJson(filePath)
-      if (read.ok && isFutureUserPanelThemeRecord(read.value)) {
+      const read = readRegularJson(filePath, USER_PANEL_THEME_MAX_BYTES)
+      if (read.status === 'ok' && isFutureUserPanelThemeRecord(read.value)) {
         this.retained.add(id)
         continue
       }
-      const record = read.ok ? parseUserPanelThemeRecord(read.value, id) : null
+      const record = read.status === 'ok' ? parseUserPanelThemeRecord(read.value, id) : null
       if (record) {
         loaded.push(record)
-      } else if (read.ok || read.corrupt) {
+      } else if (read.status === 'ok' || read.status === 'corrupt') {
         const backup = this.backupCorrupt(filePath)
         if (backup) backups.push(backup)
       } else {
@@ -294,21 +261,15 @@ export class UserPanelThemeStore {
   }
 
   private backupCorrupt(filePath: string): { name: string; timestamp: number } | null {
-    let timestamp = this.now()
-    let backup = `${filePath}.corrupt-${timestamp}`
-    while (fs.existsSync(backup)) {
-      timestamp += 1
-      backup = `${filePath}.corrupt-${timestamp}`
-    }
     try {
-      renameSyncWithRetry(filePath, backup)
+      const backup = setAsideCorruptFile(filePath, this.now())
+      return { name: path.basename(backup.path), timestamp: backup.timestamp }
     } catch {
       // 改名失敗：檔案還在原位，不能讓修剪把它當成已刪除。
       const match = FILE_NAME.exec(path.basename(filePath))
       if (match) this.retained.add(match[1]!)
       return null
     }
-    return { name: path.basename(backup), timestamp }
   }
 
   private rotateBackups(backups: Array<{ name: string; timestamp: number }>): void {
@@ -321,21 +282,12 @@ export class UserPanelThemeStore {
 
   private assertDirectory(): void {
     if (this.unsafe) throw new UserPanelThemeStoreError('unsafe_directory')
-    const stat = fs.lstatSync(this.directory)
-    if (stat.isSymbolicLink() || !stat.isDirectory()) throw new UserPanelThemeStoreError('unsafe_directory')
+    assertRealDirectory(this.directory, () => new UserPanelThemeStoreError('unsafe_directory'))
   }
 
   private ensureDirectory(): void {
     if (this.unsafe) throw new UserPanelThemeStoreError('unsafe_directory')
-    try {
-      fs.mkdirSync(this.directory, { mode: 0o700 })
-    } catch (error) {
-      if (!isErrorCode(error, 'EEXIST')) throw error
-    }
-    this.assertDirectory()
-    if (process.platform !== 'win32') {
-      try { fs.chmodSync(this.directory, 0o700) } catch {}
-    }
+    ensurePrivateDirectory(this.directory, () => new UserPanelThemeStoreError('unsafe_directory'))
   }
 
   private write(record: UserPanelThemeRecord): void {
@@ -358,8 +310,8 @@ export class UserPanelThemeStore {
 
 export function readUserPanelThemeImportFile(filePath: string): { ok: true; value: unknown } | { ok: false } {
   if (typeof filePath !== 'string' || !path.isAbsolute(filePath)) return { ok: false }
-  const read = readRegularJson(filePath)
-  return read.ok ? { ok: true, value: read.value } : { ok: false }
+  const read = readRegularJson(filePath, USER_PANEL_THEME_MAX_BYTES)
+  return read.status === 'ok' ? { ok: true, value: read.value } : { ok: false }
 }
 
 // 暫存檔 + rename：目標若是 symlink 會被取代，不會寫穿到連結指向的檔案。

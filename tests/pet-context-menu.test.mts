@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { IPC_CHANNELS } from '../electron/ipc/channels.ts'
-import { registerPetContextMenuIpc } from '../electron/ipc/pet-context-menu.ts'
+import { IPC } from '#shared/ipc/contract.ts'
+import { createPetContextMenuIpc } from '../electron/ipc/pet-context-menu.ts'
 import { buildPetContextMenuTemplate } from '../electron/pet-context-menu.ts'
-import { fakeBrowserWindow, fakeIpcMainEvent } from './support/fake-electron.mts'
+import { fakeBrowserWindow } from './support/fake-electron.mts'
 import { createFakeIpcMain } from './support/fake-ipc.mts'
+import { registerIpc } from '../electron/ipc/register.ts'
+import { ipcEvent, ipcWindows } from './support/ipc-harness.mts'
 
 const labels = { dnd: 'DND', miniMode: 'Mini', openPanel: 'Panel', openSettings: 'Settings', hidePet: 'Hide', quit: 'Quit' }
 
@@ -39,17 +41,14 @@ test('only the trusted pet window can open the menu', () => {
   const { ipcMain, listeners } = createFakeIpcMain()
   const popups: unknown[] = []
   const petWindow = fakeBrowserWindow()
-  const petEvent = fakeIpcMainEvent()
-  registerPetContextMenuIpc({
-    ipcMain,
+  registerIpc(ipcMain, ipcWindows, { petContextMenu: createPetContextMenuIpc({
     getPetWindow: () => petWindow,
-    isTrustedIpcSender: event => event === petEvent,
     actions,
     labels: () => labels,
     popup: (template, window) => popups.push({ size: template.length, window }),
-  })
-  listeners.get(IPC_CHANNELS.petContextMenu)?.(fakeIpcMainEvent())
+  }) })
+  listeners.get(IPC.petContextMenu.showPetContextMenu.channel)?.(ipcEvent('panel'))
   assert.equal(popups.length, 0)
-  listeners.get(IPC_CHANNELS.petContextMenu)?.(petEvent)
+  listeners.get(IPC.petContextMenu.showPetContextMenu.channel)?.(ipcEvent('pet'))
   assert.equal(popups.length, 1)
 })

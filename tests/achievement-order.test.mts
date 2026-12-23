@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { sectionAchievements } from '../src/utils/achievement-order.ts'
-import type { AchievementId, AchievementView } from '../src/types/achievement.ts'
+import type { AchievementId, AchievementView } from '#shared/types/achievement.ts'
 
 const view = (id: AchievementId, current: number, target: number, extra: Partial<AchievementView> = {}): AchievementView => ({
   id, version: 1, titleKey: 'achievementHelloWorld', descriptionKey: 'achievementHelloWorldHelp',

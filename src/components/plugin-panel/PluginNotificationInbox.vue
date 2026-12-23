@@ -1,19 +1,16 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { t } from '@/i18n'
-import Button from '@/components/ui/Button.vue'
-import EmptyState from '@/components/ui/EmptyState.vue'
-import Icon from '@/components/ui/Icon.vue'
-import RelativeTime from '@/components/ui/RelativeTime.vue'
-import Select from '@/components/ui/Select.vue'
-import { usePluginController } from '@/composables/plugin/context'
-import { linkHost } from '@/utils/link-host'
-import { FEED_RELATIVE_TIME } from '@/utils/intl-format'
+import { t } from '#src/i18n.ts'
+import Button from '#src/components/ui/Button.vue'
+import EmptyState from '#src/components/ui/EmptyState.vue'
+import Icon from '#src/components/ui/Icon.vue'
+import RelativeTime from '#src/components/ui/RelativeTime.vue'
+import Select from '#src/components/ui/Select.vue'
+import { usePluginController } from '#src/composables/plugin/context.ts'
+import { linkHost } from '#src/utils/link-host.ts'
+import { FEED_RELATIVE_TIME } from '#src/utils/intl-format.ts'
 
-const {
-  visibleNotifications, notificationSource, markNotificationRead, markAllNotificationsRead,
-  openNotificationLink, clearNotifications,
-} = usePluginController()
+const { visibleNotifications, notificationSource, markNotificationRead, markAllNotificationsRead, openNotificationLink, clearNotifications } = usePluginController().notifications
 
 const pluginFilter = ref('')
 const expanded = ref(new Set<string>())
@@ -23,7 +20,9 @@ const sources = computed(() => {
   for (const record of visibleNotifications.value) seen.set(record.item.pluginId, notificationSource(record))
   return [...seen.entries()].map(([id, name]) => ({ id, name }))
 })
-const shown = computed(() => visibleNotifications.value.filter(record => !pluginFilter.value || record.item.pluginId === pluginFilter.value))
+// 篩選中的插件清空後，選單會消失或少掉該項；這時退回全部。
+const activeFilter = computed(() => sources.value.some(source => source.id === pluginFilter.value) ? pluginFilter.value : '')
+const shown = computed(() => visibleNotifications.value.filter(record => !activeFilter.value || record.item.pluginId === activeFilter.value))
 const unreadShown = computed(() => shown.value.filter(record => !record.read).length)
 
 function toggle(id: string): void {
@@ -44,16 +43,16 @@ function toggle(id: string): void {
     />
     <template v-else>
       <div class="toolbar">
-        <Select v-if="sources.length > 1" v-model="pluginFilter" size="sm" :aria-label="t('plugins.inboxFilter')">
+        <Select v-if="sources.length > 1" :model-value="activeFilter" size="sm" :aria-label="t('plugins.inboxFilter')" @update:model-value="pluginFilter = $event">
           <option value="">{{ t('plugins.inboxAllPlugins') }}</option>
           <option v-for="source in sources" :key="source.id" :value="source.id">{{ source.name }}</option>
         </Select>
         <span class="toolbar-spacer" />
-        <Button variant="secondary" size="sm" :disabled="unreadShown === 0" @click="markAllNotificationsRead(pluginFilter || undefined)">
+        <Button variant="secondary" size="sm" :disabled="unreadShown === 0" @click="markAllNotificationsRead(activeFilter || undefined)">
           {{ t('plugins.markAllRead') }}
         </Button>
-        <Button variant="secondary" size="sm" @click="clearNotifications(pluginFilter || undefined)">
-          {{ pluginFilter ? t('plugins.clearThisPlugin') : t('pluginClearAll') }}
+        <Button variant="secondary" size="sm" @click="clearNotifications(activeFilter || undefined)">
+          {{ activeFilter ? t('plugins.clearThisPlugin') : t('pluginClearAll') }}
         </Button>
       </div>
       <ul class="list">

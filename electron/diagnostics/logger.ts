@@ -1,3 +1,4 @@
+import { evictOldest } from '#shared/utils/bounded-map.ts'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { redactText, redactValue, type RedactOptions } from './redact.ts'
@@ -66,7 +67,7 @@ export function createLogger(options: LoggerOptions): Logger {
       const dropped = entry?.dropped ?? 0
       entry = { windowStart: current, count: 0, dropped: 0 }
       usage.set(channel, entry)
-      if (usage.size > 200) usage.delete(usage.keys().next().value as string)
+      evictOldest(usage, 200)
       entry.count = 1
       return { ok: true, ...(dropped > 0 ? { summary: `${dropped} log lines dropped (quota ${quota.perMinute}/min)` } : {}) }
     }

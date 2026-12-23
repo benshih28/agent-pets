@@ -1,39 +1,20 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { pidTimestampTemporaryPath, writeFileAtomicSync } from './atomic-file-write.ts'
+import { readJsonOrNull, writeJsonAtomic } from './storage/json-file.ts'
 import { dndHasExpired, normalizeDndUntil } from './dnd-schedule.ts'
-import type { DesktopPreferences, DesktopPreferencesPatch, LaunchAtStartupStatus } from '../src/types/desktop'
-import { DEFAULT_LOCALE, isAppLocale } from '../src/types/locale.ts'
+import type { DesktopPreferences, DesktopPreferencesPatch, LaunchAtStartupStatus } from '#shared/types/desktop.ts'
+import { DEFAULT_LOCALE, isAppLocale } from '#shared/types/locale.ts'
 import {
   CLAUDE_PERMISSION_WAIT_DEFAULT_SECONDS,
   CLAUDE_PERMISSION_WAIT_MAX_SECONDS,
   CLAUDE_PERMISSION_WAIT_MIN_SECONDS,
-} from '../src/types/permission.ts'
-import { SOUND_DEFAULTS, SOUND_VOLUME } from '../src/types/sound.ts'
+} from '#shared/types/permission.ts'
+import { SOUND_DEFAULTS, SOUND_VOLUME } from '#shared/types/sound.ts'
 import {
   UNSUPPORTED_DESKTOP_VISIBILITY_CAPABILITIES,
   type DesktopVisibilityCapabilities,
-} from '../src/types/desktop-visibility.ts'
-import { isRecord } from './value-guards.ts'
-
-export function readBoundedJson(filePath: string, maxBytes = 64 * 1024): unknown | null {
-  try {
-    const stat = fs.lstatSync(filePath)
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > maxBytes) return null
-    return JSON.parse(fs.readFileSync(filePath, 'utf8'))
-  } catch {
-    return null
-  }
-}
-
-export function writeJsonAtomic(filePath: string, value: unknown): void {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true })
-  writeFileAtomicSync(filePath, JSON.stringify(value, null, 2), {
-    temporaryPath: pidTimestampTemporaryPath(filePath),
-    mode: 0o600,
-    enforceMode: true,
-  })
-}
+} from '#shared/types/desktop-visibility.ts'
+import { isRecord } from '#shared/utils/value-guards.ts'
 
 type StoredDesktopPreferences = Omit<DesktopPreferences, 'launchAtStartupSupported' | 'launchAtStartupStatus' | 'visibilityCapabilities'>
 
@@ -79,29 +60,7 @@ export function resolveLaunchIntent(status: LaunchAtStartupStatus, storedIntent:
   return storedIntent
 }
 
-const BOOLEAN_KEYS = [
-  'dndEnabled',
-  'notificationsEnabled',
-  'permissionBubbleEnabled',
-  'claudePermissionRespondEnabled',
-  'presentationMcpEnabled',
-  'achievementsEnabled',
-  'edgeModeEnabled',
-  'shimejiEnabled',
-  'captureExclusionEnabled',
-  'fullscreenAutoHideEnabled',
-  'rightClickHideEnabled',
-  'completionMarkersEnabled',
-  'sessionJumpEnabled',
-  'sessionJumpSwitchAppEnabled',
-  'soundEnabled',
-  'soundOnPermission',
-  'soundOnError',
-  'soundOnSuccess',
-  'launchAtStartup',
-] as const
-
-const DEFAULTS: StoredDesktopPreferences = {
+export const DESKTOP_PREFERENCE_DEFAULTS: Readonly<StoredDesktopPreferences> = {
   dndEnabled: false,
   dndUntil: null,
   notificationsEnabled: true,
@@ -123,63 +82,67 @@ const DEFAULTS: StoredDesktopPreferences = {
   locale: DEFAULT_LOCALE,
 }
 
-function isVolume(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value) && value >= SOUND_VOLUME.min && value <= SOUND_VOLUME.max
+interface PreferenceRule<Value> {
+  accepts(value: unknown): value is Value
+  /** 接在鍵名之後的英文說明。 */
+  expected: string
+  normalize?(value: Value): Value
 }
 
-function isWaitSeconds(value: unknown): value is number {
-  return typeof value === 'number'
-    && Number.isInteger(value)
-    && value >= CLAUDE_PERMISSION_WAIT_MIN_SECONDS
-    && value <= CLAUDE_PERMISSION_WAIT_MAX_SECONDS
+const booleanRule: PreferenceRule<boolean> = {
+  accepts: value => typeof value === 'boolean',
+  expected: 'must be boolean',
+}
+
+const inRange = (value: unknown, min: number, max: number): value is number => (
+  typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max
+)
+
+type PreferenceKey = keyof StoredDesktopPreferences
+type BooleanKey = { [Key in PreferenceKey]: StoredDesktopPreferences[Key] extends boolean ? Key : never }[PreferenceKey]
+
+const SPECIAL_RULES: { [Key in Exclude<PreferenceKey, BooleanKey>]: PreferenceRule<StoredDesktopPreferences[Key]> } = {
+  locale: { accepts: isAppLocale, expected: 'is unsupported' },
+  soundVolume: {
+    accepts: value => inRange(value, SOUND_VOLUME.min, SOUND_VOLUME.max),
+    expected: `must be a number from ${SOUND_VOLUME.min} to ${SOUND_VOLUME.max}`,
+    normalize: Math.round,
+  },
+  claudePermissionWaitSeconds: {
+    accepts: (value): value is number => Number.isInteger(value)
+      && inRange(value, CLAUDE_PERMISSION_WAIT_MIN_SECONDS, CLAUDE_PERMISSION_WAIT_MAX_SECONDS),
+    expected: `must be an integer from ${CLAUDE_PERMISSION_WAIT_MIN_SECONDS} to ${CLAUDE_PERMISSION_WAIT_MAX_SECONDS}`,
+  },
+  dndUntil: {
+    accepts: (value): value is number | null => value === null || (typeof value === 'number' && Number.isFinite(value) && value > 0),
+    expected: 'must be a positive number or null',
+    normalize: value => (value === null ? null : Math.floor(value)),
+  },
+}
+
+/** 每個可儲存的偏好恰好一條規則；鍵由預設值推導，沒列在 SPECIAL_RULES 的都是布林。 */
+const RULES = Object.fromEntries(Object.keys(DESKTOP_PREFERENCE_DEFAULTS).map(key => (
+  [key, Object.hasOwn(SPECIAL_RULES, key) ? SPECIAL_RULES[key as keyof typeof SPECIAL_RULES] : booleanRule]
+))) as Record<PreferenceKey, PreferenceRule<unknown>>
+
+function toStored(preferences: DesktopPreferences): StoredDesktopPreferences {
+  return Object.fromEntries(Object.keys(RULES).map(key => [key, preferences[key as PreferenceKey]])) as unknown as StoredDesktopPreferences
 }
 
 function sanitizeStored(value: unknown): Partial<StoredDesktopPreferences> {
   if (!isRecord(value)) return {}
-  const result: Partial<StoredDesktopPreferences> = {}
-  for (const key of BOOLEAN_KEYS) {
-    if (typeof value[key] === 'boolean') result[key] = value[key]
-  }
-  if (isAppLocale(value.locale)) result.locale = value.locale
-  if (isVolume(value.soundVolume)) result.soundVolume = Math.round(value.soundVolume)
-  if (isWaitSeconds(value.claudePermissionWaitSeconds)) result.claudePermissionWaitSeconds = value.claudePermissionWaitSeconds
-  if (value.dndUntil === null) result.dndUntil = null
-  else if (typeof value.dndUntil === 'number' && Number.isFinite(value.dndUntil) && value.dndUntil > 0) {
-    result.dndUntil = Math.floor(value.dndUntil)
-  }
-  return result
+  return Object.fromEntries(Object.entries(RULES).flatMap(([key, rule]) => (
+    rule.accepts(value[key]) ? [[key, rule.normalize ? rule.normalize(value[key]) : value[key]]] : []
+  )))
 }
 
 export function parseDesktopPreferencesPatch(value: unknown): DesktopPreferencesPatch {
   if (!isRecord(value)) throw new TypeError('Desktop preferences patch must be an object')
-
-  const allowed = new Set<string>([...BOOLEAN_KEYS, 'locale', 'dndUntil', 'soundVolume', 'claudePermissionWaitSeconds'])
   for (const key of Object.keys(value)) {
-    if (!allowed.has(key)) throw new TypeError(`Unsupported desktop preference: ${key}`)
-    switch (key) {
-      case 'locale':
-        if (!isAppLocale(value[key])) throw new TypeError('Desktop preference locale is unsupported')
-        break
-      case 'soundVolume':
-        if (!isVolume(value[key])) throw new TypeError(`Desktop preference soundVolume must be a number from ${SOUND_VOLUME.min} to ${SOUND_VOLUME.max}`)
-        break
-      case 'claudePermissionWaitSeconds':
-        if (!isWaitSeconds(value[key])) {
-          throw new TypeError(`Desktop preference claudePermissionWaitSeconds must be an integer from ${CLAUDE_PERMISSION_WAIT_MIN_SECONDS} to ${CLAUDE_PERMISSION_WAIT_MAX_SECONDS}`)
-        }
-        break
-      case 'dndUntil':
-        if (value[key] !== null && !(typeof value[key] === 'number' && Number.isFinite(value[key]) && (value[key] as number) > 0)) {
-          throw new TypeError('Desktop preference dndUntil must be a positive number or null')
-        }
-        break
-      default:
-        if (typeof value[key] !== 'boolean') {
-          throw new TypeError(`Desktop preference ${key} must be boolean`)
-        }
-    }
+    if (!Object.hasOwn(RULES, key)) throw new TypeError(`Unsupported desktop preference: ${key}`)
+    const rule = RULES[key as PreferenceKey]
+    if (!rule.accepts(value[key])) throw new TypeError(`Desktop preference ${key} ${rule.expected}`)
   }
-
   return sanitizeStored(value)
 }
 
@@ -226,7 +189,7 @@ export class DesktopPreferencesStore {
 
   private load(): Partial<StoredDesktopPreferences> {
     if (this.stored === null) {
-      this.stored = sanitizeStored(readBoundedJson(this.filePath))
+      this.stored = sanitizeStored(readJsonOrNull(this.filePath))
     }
     return this.stored
   }
@@ -246,7 +209,7 @@ export class DesktopPreferencesStore {
     const now = Date.now()
     const dndExpired = dndHasExpired(stored.dndEnabled ?? false, stored.dndUntil, now)
     return {
-      ...DEFAULTS,
+      ...DESKTOP_PREFERENCE_DEFAULTS,
       ...stored,
       dndEnabled: dndExpired ? false : (stored.dndEnabled ?? false),
       dndUntil: dndExpired ? null : (stored.dndEnabled ? (stored.dndUntil ?? null) : null),
@@ -277,8 +240,11 @@ export class DesktopPreferencesStore {
     const patch = parseDesktopPreferencesPatch(value)
     const current = this.get()
     const next: DesktopPreferences = { ...current, ...patch }
+    const now = Date.now()
+    // null 代表「直到手動關閉」，所以已過期的結束時間是關閉勿擾，不能正規化成 null。
+    if (dndHasExpired(next.dndEnabled, next.dndUntil, now)) next.dndEnabled = false
     // The DND end time is clamped to a bounded window so a forged value cannot pin DND on indefinitely.
-    next.dndUntil = normalizeDndUntil(next.dndUntil, next.dndEnabled, Date.now())
+    next.dndUntil = normalizeDndUntil(next.dndUntil, next.dndEnabled, now)
 
     // Unsupported capabilities stay disabled even if an old settings file or a forged renderer request enables them.
     next.captureExclusionEnabled = supportedVisibilityPreference(
@@ -303,60 +269,12 @@ export class DesktopPreferencesStore {
       }
     }
 
-    this.stored = {
-      dndEnabled: next.dndEnabled,
-      dndUntil: next.dndUntil,
-      notificationsEnabled: next.notificationsEnabled,
-      permissionBubbleEnabled: next.permissionBubbleEnabled,
-      claudePermissionRespondEnabled: next.claudePermissionRespondEnabled,
-      claudePermissionWaitSeconds: next.claudePermissionWaitSeconds,
-      presentationMcpEnabled: next.presentationMcpEnabled,
-      achievementsEnabled: next.achievementsEnabled,
-      edgeModeEnabled: next.edgeModeEnabled,
-      shimejiEnabled: next.shimejiEnabled,
-      captureExclusionEnabled: next.captureExclusionEnabled,
-      fullscreenAutoHideEnabled: next.fullscreenAutoHideEnabled,
-      rightClickHideEnabled: next.rightClickHideEnabled,
-      completionMarkersEnabled: next.completionMarkersEnabled,
-      sessionJumpEnabled: next.sessionJumpEnabled,
-      sessionJumpSwitchAppEnabled: next.sessionJumpSwitchAppEnabled,
-      soundEnabled: next.soundEnabled,
-      soundVolume: next.soundVolume,
-      soundOnPermission: next.soundOnPermission,
-      soundOnError: next.soundOnError,
-      soundOnSuccess: next.soundOnSuccess,
-      launchAtStartup: next.launchAtStartup,
-      locale: next.locale,
-    }
+    this.stored = toStored(next)
     this.persist(next)
     return next
   }
 
   private persist(preferences: DesktopPreferences): void {
-    writeJsonAtomic(this.filePath, {
-      dndEnabled: preferences.dndEnabled,
-      dndUntil: preferences.dndUntil,
-      notificationsEnabled: preferences.notificationsEnabled,
-      permissionBubbleEnabled: preferences.permissionBubbleEnabled,
-      claudePermissionRespondEnabled: preferences.claudePermissionRespondEnabled,
-      claudePermissionWaitSeconds: preferences.claudePermissionWaitSeconds,
-      presentationMcpEnabled: preferences.presentationMcpEnabled,
-      achievementsEnabled: preferences.achievementsEnabled,
-      edgeModeEnabled: preferences.edgeModeEnabled,
-      shimejiEnabled: preferences.shimejiEnabled,
-      captureExclusionEnabled: preferences.captureExclusionEnabled,
-      fullscreenAutoHideEnabled: preferences.fullscreenAutoHideEnabled,
-      rightClickHideEnabled: preferences.rightClickHideEnabled,
-      completionMarkersEnabled: preferences.completionMarkersEnabled,
-      sessionJumpEnabled: preferences.sessionJumpEnabled,
-      sessionJumpSwitchAppEnabled: preferences.sessionJumpSwitchAppEnabled,
-      soundEnabled: preferences.soundEnabled,
-      soundVolume: preferences.soundVolume,
-      soundOnPermission: preferences.soundOnPermission,
-      soundOnError: preferences.soundOnError,
-      soundOnSuccess: preferences.soundOnSuccess,
-      launchAtStartup: preferences.launchAtStartup,
-      locale: preferences.locale,
-    } satisfies StoredDesktopPreferences)
+    writeJsonAtomic(this.filePath, toStored(preferences))
   }
 }

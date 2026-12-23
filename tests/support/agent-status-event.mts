@@ -1,4 +1,4 @@
-import type { AgentState, AgentStatusEvent } from '../../src/types/agent.ts'
+import type { AgentState, AgentStatusEvent } from '#shared/types/agent.ts'
 
 // 預設值刻意帶 project：通知文案的 body 取自 project，少了它斷言會悄悄改測到備用文字。
 export function makeAgentStatusEvent(state: AgentState, overrides: Partial<AgentStatusEvent> = {}): AgentStatusEvent {

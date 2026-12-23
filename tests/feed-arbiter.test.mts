@@ -1,12 +1,8 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { selectBubble, type BubbleCandidates, type BubbleKind, type PluginBubbleControls } from '../src/utils/feed-arbiter.ts'
 
 const ENABLED_PLUGIN: PluginBubbleControls = {
-  pluginsEnabled: true,
-  enabled: true,
-  muted: false,
   dnd: false,
   visible: true,
 }
@@ -22,8 +18,6 @@ const candidatesFor = (kind: BubbleKind): BubbleCandidates => {
     case 'plugin-feed-low': return { pluginFeed: { priority: 'low', controls: ENABLED_PLUGIN } }
   }
 }
-
-const feedArbiterSource = readFileSync(new URL('../src/utils/feed-arbiter.ts', import.meta.url), 'utf8')
 
 const PRIORITY: BubbleKind[] = [
   'permission-request',
@@ -51,9 +45,10 @@ for (let higher = 0; higher < PRIORITY.length; higher += 1) {
 }
 
 test('BubbleCandidates omits the unused bubbleEnabled field', () => {
-  const declaration = feedArbiterSource.match(/export interface BubbleCandidates \{([\s\S]*?)\n\}/)
-  assert.ok(declaration)
-  assert.equal(declaration?.[1]?.includes('bubbleEnabled'), false)
+  // 欄位若被加回介面，下面的 ts-expect-error 會讓 `typecheck:tests` 失敗。
+  // @ts-expect-error bubbleEnabled 不是候選欄位
+  const candidates: BubbleCandidates = { bubbleEnabled: true }
+  assert.equal(selectBubble(candidates), null)
 })
 
 test('plugin feed selection uses only plugin-side controls', () => {
@@ -68,9 +63,6 @@ test('low priority plugin feed is selected when no higher candidate exists', () 
 
 test('plugin feed is blocked when any required plugin-side control is closed', () => {
   const blockedControls: PluginBubbleControls[] = [
-    { ...ENABLED_PLUGIN, pluginsEnabled: false },
-    { ...ENABLED_PLUGIN, enabled: false },
-    { ...ENABLED_PLUGIN, muted: true },
     { ...ENABLED_PLUGIN, dnd: true },
     { ...ENABLED_PLUGIN, visible: false },
   ]

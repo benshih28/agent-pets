@@ -1,6 +1,7 @@
-import { fillTemplate, locale, type TranslationParams } from '@/i18n'
-import zhTW from '@/locales/themeEditor/zh-TW.json'
-import enUS from '@/locales/themeEditor/en-US.json'
+import { locale } from '#src/i18n.ts'
+import { fillTemplate, type TranslationParams } from '#shared/i18n.ts'
+import zhTW from '#shared/locales/themeEditor/zh-TW.json'
+import enUS from '#shared/locales/themeEditor/en-US.json'
 
 // 只由編輯器的 chunk 引入，所以第一次開啟編輯器時才載入，不增加面板啟動時的共用 chunk。
 

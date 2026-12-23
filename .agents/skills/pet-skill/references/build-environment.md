@@ -4,7 +4,7 @@
 
 | 指令 | 用途 |
 | --- | --- |
-| `pnpm lint` | ESLint、主程序檢查、行尾、`tests/` 型別檢查 |
+| `pnpm lint` | ESLint、主程序檢查、行尾、import 分層與循環、`shared/`／`tests/` 型別檢查 |
 | `pnpm exec vue-tsc --noEmit` | `src`、`electron` 型別檢查（沒有另設 script） |
 | `pnpm test:unit` | 單元測試；縮小範圍用 `node --test tests/<檔名>.test.mts` |
 | `pnpm exec vite build` | 建置 renderer、main、preload，實機檢查前要先跑 |
@@ -46,10 +46,9 @@
 
 ## Lint
 
-`pnpm lint` = `eslint .`（快取在 `node_modules/.cache/eslint/`）接 `node scripts/lint-main-process.mjs`（crash guard 契約、原生對話框一律經 `nativeDialogs`、Electron 內建 Node 符合 `engines.node`）與 `node scripts/check-line-endings.mjs`，最後是 `pnpm typecheck:tests`（`tsc -p tsconfig.tests.json`：`tsconfig.json` 只涵蓋 `src`、`electron`，`vue-tsc` 不檢查 `tests/`）。設定在 `eslint.config.mjs`，只開 correctness 規則，不含 stylistic／Prettier。
+`pnpm lint` = `eslint .`（快取在 `node_modules/.cache/eslint/`）接 `node scripts/lint-main-process.mjs`（crash guard 契約、原生對話框一律經 `nativeDialogs`、Electron 內建 Node 符合 `engines.node`）、`node scripts/check-line-endings.mjs`、`node scripts/check-imports.mjs`，最後是 `pnpm typecheck:shared`（`tsconfig.shared.json` 只給 ES2022 全域，擋住 DOM 與 Node 型別）與 `pnpm typecheck:tests`（`tsc -p tsconfig.tests.json`：`tsconfig.json` 只涵蓋 `shared`、`src`、`electron`，`vue-tsc` 不檢查 `tests/`）。設定在 `eslint.config.mjs`，只開 correctness 規則，不含 stylistic／Prettier。
 
-- `src/**` 禁止 `./`、`../` 的 import，一律 `@/`（`../../electron/*` 例外，沒有別名可用）。
-- 會被 Node 測試直接載入的 src 檔案（閉包由 `scripts/node-test-closure.mjs` 在 lint 時從 `tests/*.test.mts` 即時計算）相反：值 import 只能用相對路徑，`@/` 只允許 `import type`。測試若 import `tests/support/src-alias.mts`，該測試的閉包不受限制。新增被測試載入的檔案時不用維護任何清單。
+- `scripts/check-imports.mjs`：分層方向（`electron`、`src` 只能依賴 `shared`）、唯一寫法、檔案存在、沒有循環；`pnpm fix:imports` 自動改寫法。規則見 agent-pets-conventions §1。
 - `electron/**` 開 type-aware 的 `@typescript-eslint/no-floating-promises`（取代舊的 `loadURL` 字串比對）；其他目錄不跑 type-aware 規則以保持速度。
 - `@typescript-eslint/no-explicit-any` 與其餘規則都是 error。
 - `as never`（與 `<never>` 斷言）由 `no-restricted-syntax` 禁止，`src`、`electron`、`tests` 都適用。`const _exhaustive: never = value` 這類窮盡性檢查是型別註記，不受影響。

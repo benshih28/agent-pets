@@ -1,5 +1,5 @@
 import { comparePluginSemver } from './plugin-catalog.ts'
-import { isPluginId } from '../src/types/id-patterns.ts'
+import { isPluginId } from '#shared/types/id-patterns.ts'
 
 export const DEFAULT_PLUGIN_ISSUE_REPORT_URL = 'https://github.com/Ponpon55837/agent-pets-plugins/issues/new'
 

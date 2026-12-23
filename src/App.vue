@@ -1,24 +1,26 @@
 <script setup lang="ts">
 import { defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useAgentStore } from '@/stores/agentStore'
-import DesktopPet from '@/components/DesktopPet.vue'
-import GrowthCelebration from '@/components/growth/GrowthCelebration.vue'
-import ToastHost from '@/components/ui/ToastHost.vue'
-import type { SoundCue } from '@/types/sound'
-import { playCue, setSoundVolume } from '@/utils/sound'
-import { shouldPlayCue } from '@/utils/sound-policy'
-import type { DesktopPreferences } from '@/types/desktop'
-import type { AchievementSnapshot, AchievementUnlock } from '@/types/achievement'
-import { setLocale as applyLocale } from '@/i18n'
-import { STORAGE_KEYS } from '@/utils/storage-keys'
-import { listenStorageSync, syncOn } from '@/utils/local-storage'
-import { EDGE_HOVER_EXPAND_MS } from '@/utils/pet-edge'
-import { HIT_DILATE_PX, decidePassthrough, hasOpaquePixel } from '@/utils/pet-hit-test'
-import { PET_CELL_WIDTH } from '@/types/pet-atlas'
+import { backend } from '#src/backend.ts'
+import { useAgentStore } from '#src/stores/agentStore.ts'
+import DesktopPet from '#src/components/DesktopPet.vue'
+import GrowthCelebration from '#src/components/growth/GrowthCelebration.vue'
+import ToastHost from '#src/components/ui/ToastHost.vue'
+import type { SoundCue } from '#shared/types/sound.ts'
+import { playCue, setSoundVolume } from '#src/utils/sound.ts'
+import { shouldPlayCue } from '#src/utils/sound-policy.ts'
+import type { DesktopPreferences } from '#shared/types/desktop.ts'
+import type { AchievementSnapshot, AchievementUnlock } from '#shared/types/achievement.ts'
+import { setLocale as applyLocale } from '#src/i18n.ts'
+import { STORAGE_KEYS } from '#src/utils/storage-keys.ts'
+import { listenStorageSync, syncOn } from '#src/utils/local-storage.ts'
+import { followBackend } from '#src/utils/async-refresh.ts'
+import { usePetPassthrough } from '#src/composables/usePetPassthrough.ts'
+import { useRecurringWork } from '#src/composables/useRecurringWork.ts'
+import { PET_CELL_WIDTH } from '#shared/types/pet-atlas.ts'
 
-const StatusPanel = defineAsyncComponent(() => import('@/components/StatusPanel.vue'))
-const SetupWizard = defineAsyncComponent(() => import('@/components/SetupWizard.vue'))
-const ProjectMcpPanel = defineAsyncComponent(() => import('@/components/ProjectMcpPanel.vue'))
+const StatusPanel = defineAsyncComponent(() => import('#src/components/StatusPanel.vue'))
+const SetupWizard = defineAsyncComponent(() => import('#src/components/SetupWizard.vue'))
+const ProjectMcpPanel = defineAsyncComponent(() => import('#src/components/ProjectMcpPanel.vue'))
 
 const store = useAgentStore()
 const isPanelWindow = window.location.hash === '#panel'
@@ -31,8 +33,8 @@ function closeWizard() {
 }
 
 async function maybeStartOnboarding(): Promise<boolean> {
-  const api = window.electronAPI
-  if (!api?.getOnboardingState) return false
+  const api = backend()
+  if (!api) return false
   try {
     const state = await api.getOnboardingState()
     if (!state || state.completedAt !== undefined || state.skippedAt !== undefined) return false
@@ -47,200 +49,12 @@ async function maybeStartOnboarding(): Promise<boolean> {
   }
 }
 
-let cleanupListener: (() => void) | null = null
-let cleanupPanelOpened: (() => void) | null = null
-let cleanupPanelOpenSettings: (() => void) | null = null
-let cleanupDesktopPreferences: (() => void) | null = null
-let cleanupPetWindowMode: (() => void) | null = null
-let cleanupProgression: (() => void) | null = null
-let cleanupProgressionAwarded: (() => void) | null = null
-let cleanupAchievements: (() => void) | null = null
-let cleanupAchievementUnlock: (() => void) | null = null
-let cleanupQuotaUpdated: (() => void) | null = null
-let cleanupPermissionRequests: (() => void) | null = null
-let cleanupPresentationIntent: (() => void) | null = null
-let cleanupPluginFeedItem: (() => void) | null = null
-let cleanupPluginFeedUnreadCount: (() => void) | null = null
-let cleanupPluginSkinsChanged: (() => void) | null = null
-let cleanupStorageSync: (() => void) | null = null
-let staleTimer: ReturnType<typeof setInterval> | null = null
-let successTimer: ReturnType<typeof setInterval> | null = null
-let quotaTimer: ReturnType<typeof setInterval> | null = null
-let quotaSettleTimer: ReturnType<typeof setTimeout> | null = null
-let lastSettleRefreshAt = 0
-let petMousePassthrough = false
-
-function stopRecurringTimers(): void {
-  if (staleTimer) clearInterval(staleTimer)
-  if (successTimer) clearInterval(successTimer)
-  if (quotaTimer) clearInterval(quotaTimer)
-  if (quotaSettleTimer) clearTimeout(quotaSettleTimer)
-  staleTimer = null
-  successTimer = null
-  quotaTimer = null
-  quotaSettleTimer = null
+const cleanups: Array<() => void> = []
+function track(dispose: (() => void) | null | undefined): void {
+  if (dispose) cleanups.push(dispose)
 }
-
-function syncRecurringTimers(): void {
-  if (document.hidden) {
-    stopRecurringTimers()
-    return
-  }
-  if (!staleTimer) {
-    staleTimer = setInterval(() => store.cleanupStale(), 60_000)
-  }
-  if (!isPanelWindow && store.hasQuotaCapableSessions && !quotaTimer) {
-    quotaTimer = setInterval(() => { void store.refreshQuota() }, store.quotaRefreshMs)
-  }
-  if (store.hasSuccessSessions && !successTimer) {
-    successTimer = setInterval(() => store.handleSuccessTimeout(), 1_000)
-  }
-}
-
-function onDocumentVisibilityChange(): void {
-  if (document.hidden) {
-    stopRecurringTimers()
-    return
-  }
-  store.cleanupStale()
-  store.handleSuccessTimeout()
-  if (!isPanelWindow && store.hasQuotaCapableSessions) void store.refreshQuota()
-  syncRecurringTimers()
-}
-
-// getImageData is a synchronous GPU->CPU readback; cache the verdict briefly while the cursor rests.
-const HIT_CACHE_TTL_MS = 100
-let hitCache: { canvas: HTMLCanvasElement, x: number, y: number, at: number, hit: boolean } | null = null
-
-function isOpaqueCanvasPoint(canvas: HTMLCanvasElement, clientX: number, clientY: number): boolean {
-  const rect = canvas.getBoundingClientRect()
-  if (rect.width <= 0 || rect.height <= 0) return false
-
-  const x = Math.floor((clientX - rect.left) * canvas.width / rect.width)
-  const y = Math.floor((clientY - rect.top) * canvas.height / rect.height)
-  if (x < 0 || y < 0 || x >= canvas.width || y >= canvas.height) return false
-
-  const now = performance.now()
-  if (hitCache && hitCache.canvas === canvas && hitCache.x === x && hitCache.y === y && now - hitCache.at < HIT_CACHE_TTL_MS) {
-    return hitCache.hit
-  }
-  const hit = sampleOpaqueNeighbourhood(canvas, rect, x, y)
-  hitCache = { canvas, x, y, at: now, hit }
-  return hit
-}
-
-function sampleOpaqueNeighbourhood(canvas: HTMLCanvasElement, rect: DOMRect, x: number, y: number): boolean {
-  try {
-    // Sample a neighbourhood, not one pixel, so gaps between legs and arms do not make the pet ungrabbable.
-    const radius = Math.max(1, Math.round(HIT_DILATE_PX * canvas.width / rect.width))
-    const left = Math.max(0, x - radius)
-    const top = Math.max(0, y - radius)
-    const right = Math.min(canvas.width, x + radius + 1)
-    const bottom = Math.min(canvas.height, y + radius + 1)
-    const block = canvas.getContext('2d')?.getImageData(left, top, right - left, bottom - top).data
-    return block ? hasOpaquePixel(block) : false
-  } catch {
-    // A custom file URL can make a canvas unreadable on some platforms; stay clickable.
-    return true
-  }
-}
-
-function isPetHitTarget(clientX: number, clientY: number): boolean {
-  const target = document.elementFromPoint(clientX, clientY)
-  if (!(target instanceof Element)) return false
-  if (target.closest('[data-pet-hit-target="solid"]')) return true
-
-  const canvas = target.closest('canvas.pet-canvas')
-  return canvas instanceof HTMLCanvasElement && isOpaqueCanvasPoint(canvas, clientX, clientY)
-}
-
-let lastPointer: { x: number; y: number } | null = null
-let lastPointerAt = 0
-let passthroughSentAt = 0
-let reevaluateFrame: number | null = null
-let pointerFrame: number | null = null
-let layoutObserver: ResizeObserver | null = null
-let layoutMutationObserver: MutationObserver | null = null
-const POINTER_FRESH_MS = 4_000
-
-function sendPassthrough(ignore: boolean): void {
-  const decision = decidePassthrough(ignore, petMousePassthrough, passthroughSentAt, performance.now())
-  if (!decision.send) return
-  petMousePassthrough = decision.next
-  passthroughSentAt = performance.now()
-  window.electronAPI?.setMousePassthrough(ignore)
-}
-
-function evaluatePointer(clientX: number, clientY: number): void {
-  if (store.petWindowMode.mode === 'edge') {
-    sendPassthrough(false)
-    return
-  }
-  sendPassthrough(!store.isDragging && !isPetHitTarget(clientX, clientY))
-}
-
-function handlePetMouseMove(event: MouseEvent) {
-  lastPointer = { x: event.clientX, y: event.clientY }
-  lastPointerAt = performance.now()
-  if (pointerFrame !== null) return
-  pointerFrame = requestAnimationFrame(() => {
-    pointerFrame = null
-    if (lastPointer) evaluatePointer(lastPointer.x, lastPointer.y)
-  })
-}
-
-// Expand only when the cursor lingers, so sweeping past does not pop the pet out.
-let edgeHoverTimer: ReturnType<typeof setTimeout> | null = null
-
-function cancelEdgeHover(): void {
-  if (edgeHoverTimer) clearTimeout(edgeHoverTimer)
-  edgeHoverTimer = null
-}
-
-function handleEdgeHoverEnter(): void {
-  if (store.petWindowMode.mode !== 'edge' || edgeHoverTimer) return
-  edgeHoverTimer = setTimeout(() => {
-    edgeHoverTimer = null
-    if (store.petWindowMode.mode === 'edge') window.electronAPI?.notifyPetHover()
-  }, EDGE_HOVER_EXPAND_MS)
-}
-
-function scheduleReevaluate(): void {
-  if (reevaluateFrame !== null || !lastPointer) return
-  if (performance.now() - lastPointerAt > POINTER_FRESH_MS) return
-  reevaluateFrame = requestAnimationFrame(() => {
-    reevaluateFrame = null
-    if (!lastPointer || store.petWindowMode.mode === 'edge') return
-    evaluatePointer(lastPointer.x, lastPointer.y)
-  })
-}
-
-// Mode changes make main reset mouse handling to "interactive".
-watch(() => store.petWindowMode.mode, () => {
-  petMousePassthrough = false
-  passthroughSentAt = 0
-  scheduleReevaluate()
-})
-
-function startLayoutWatch(): void {
-  const root = document.querySelector('.app-container')
-  if (!root) return
-  layoutObserver = new ResizeObserver(scheduleReevaluate)
-  layoutObserver.observe(root)
-  layoutMutationObserver = new MutationObserver(scheduleReevaluate)
-  layoutMutationObserver.observe(root, { childList: true, subtree: true })
-}
-
-function stopLayoutWatch(): void {
-  layoutObserver?.disconnect()
-  layoutMutationObserver?.disconnect()
-  layoutObserver = null
-  layoutMutationObserver = null
-  if (reevaluateFrame !== null) cancelAnimationFrame(reevaluateFrame)
-  reevaluateFrame = null
-  if (pointerFrame !== null) cancelAnimationFrame(pointerFrame)
-  pointerFrame = null
-}
+const recurringWork = useRecurringWork(isPanelWindow)
+const passthrough = usePetPassthrough()
 
 // 寵物、大小、心情與語言只在新值非空時才更新（key 被移除時不動）。
 function listenPreferenceSync(): () => void {
@@ -254,7 +68,6 @@ function listenPreferenceSync(): () => void {
       })
     }),
     syncOn(STORAGE_KEYS.familyPetIds, map => store.syncFamilyPetIds(map)),
-    syncOn(STORAGE_KEYS.sound, enabled => { store.soundEnabled = enabled }),
     syncOn(STORAGE_KEYS.multiPet, enabled => { store.multiPetEnabled = enabled }),
     syncOn(STORAGE_KEYS.reactions, enabled => { store.reactionsEnabled = enabled }),
     syncOn(STORAGE_KEYS.bubble, enabled => { store.bubbleEnabled = enabled }),
@@ -279,15 +92,6 @@ function soundGate() {
 
 watch(() => store.soundVolume, setSoundVolume, { immediate: true })
 
-// A broker request can arrive without a status event, so the permission cue also follows new requests.
-watch(() => store.permissionRequests.map(request => request.requestId).join(','), (ids, previous) => {
-  if (isPanelWindow || !store.desktopPreferencesReady || !ids) return
-  const known = new Set((previous ?? '').split(','))
-  if (ids.split(',').some(id => !known.has(id))) {
-    playCueIfAllowed('waiting-permission')
-  }
-})
-
 // Both windows process every event; only the pet window plays audio or it would sound twice.
 function playCueIfAllowed(cue: SoundCue): void {
   if (!isPanelWindow && store.desktopPreferencesReady && shouldPlayCue(cue, soundGate())) {
@@ -296,123 +100,60 @@ function playCueIfAllowed(cue: SoundCue): void {
 }
 
 onMounted(() => {
-  store.setCueSink(playCueIfAllowed)
+  cleanups.push(store.onCue(playCueIfAllowed))
   document.documentElement.style.setProperty('--pet-scale', String(store.petScale))
   document.documentElement.style.setProperty('--pet-w', store.scaledW + 'px')
   document.documentElement.style.setProperty('--pet-cell-w', `${PET_CELL_WIDTH}px`)
 
-  const electronAPI = window.electronAPI
-  if (electronAPI?.onAgentStatusEvent) {
-    cleanupListener = electronAPI.onAgentStatusEvent((event) => {
-      const cue = store.handleEvent(event)
-      if (cue) playCueIfAllowed(cue)
-    })
-  }
-  void electronAPI?.getSessionSnapshot?.()
+  const electronAPI = backend()
+  track(electronAPI?.onAgentStatusEvent((event) => { store.handleEvent(event) }))
+  void electronAPI?.getSessionSnapshot()
     .then((entries: unknown) => { store.restoreSessionSnapshot(entries) })
     .catch(() => {})
-  if (electronAPI?.onPresentationIntent) {
-    cleanupPresentationIntent = electronAPI.onPresentationIntent((intent: unknown) => {
-      store.handlePresentationIntent(intent)
-    })
-  }
-  if (electronAPI?.onPluginFeedItem) {
-    cleanupPluginFeedItem = electronAPI.onPluginFeedItem((item: unknown) => {
-      store.handlePluginFeedItem(item)
-    })
-  }
-  if (electronAPI?.onPluginFeedUnreadCount) {
-    cleanupPluginFeedUnreadCount = electronAPI.onPluginFeedUnreadCount((count: unknown) => {
-      store.setPluginFeedUnreadCount(count)
-    })
-  }
-  if (electronAPI?.onPluginSkinsChanged) {
-    cleanupPluginSkinsChanged = electronAPI.onPluginSkinsChanged((removedPetIds: unknown) => {
-      void store.handlePluginSkinsChanged(removedPetIds)
-    })
-  }
-  if (electronAPI?.getPluginFeedUnreadCount) {
-    void electronAPI.getPluginFeedUnreadCount()
-      .then((count: unknown) => store.setPluginFeedUnreadCount(count))
-      .catch(() => {})
-  }
-  if (electronAPI?.getOnboardingState) {
+  track(electronAPI?.onPresentationIntent((intent: unknown) => { store.handlePresentationIntent(intent) }))
+  track(electronAPI?.onPluginFeedItem((item: unknown) => { store.handlePluginFeedItem(item) }))
+  track(followBackend<unknown>({
+    subscribe: apply => electronAPI?.onPluginFeedUnreadCount(apply),
+    load: () => electronAPI?.getPluginFeedUnreadCount(),
+    apply: count => store.setPluginFeedUnreadCount(count),
+  }))
+  track(electronAPI?.onPluginSkinsChanged((removedPetIds: unknown) => { void store.handlePluginSkinsChanged(removedPetIds) }))
+  if (electronAPI) {
     void maybeStartOnboarding().then((needed) => {
       if (!needed) return
       if (isPanelWindow) {
         onboardingFirstRun.value = true
         store.openSetupWizard()
       } else {
-        window.setTimeout(() => window.electronAPI?.togglePanel(), 1500)
+        window.setTimeout(() => backend()?.togglePanel(), 1500)
       }
     })
   }
-  if (isPanelWindow && electronAPI?.onPanelOpened) {
-    cleanupPanelOpened = electronAPI.onPanelOpened((options: { restore: boolean }) => {
-      store.handlePanelOpened(options)
-    })
+  if (isPanelWindow) {
+    track(electronAPI?.onPanelOpened((options: { restore: boolean }) => { store.handlePanelOpened(options) }))
+    track(electronAPI?.onPanelOpenSettings(() => { store.openSettings() }))
   }
-  if (isPanelWindow && electronAPI?.onPanelOpenSettings) {
-    cleanupPanelOpenSettings = electronAPI.onPanelOpenSettings(() => {
-      store.openSettings()
-    })
-  }
-  if (electronAPI?.onDesktopPreferencesUpdated) {
-    cleanupDesktopPreferences = electronAPI.onDesktopPreferencesUpdated((preferences: DesktopPreferences) => {
-      store.applyDesktopPreferences(preferences)
-    })
-  }
-  if (electronAPI?.onPetWindowModeUpdated) {
-    cleanupPetWindowMode = electronAPI.onPetWindowModeUpdated((state: unknown) => {
-      store.setPetWindowModeState(state)
-    })
-  }
-  if (electronAPI?.onProgressionUpdated) {
-    cleanupProgression = electronAPI.onProgressionUpdated((snapshot: unknown) => {
-      store.setProgressionSnapshot(snapshot)
-    })
-  }
-  if (electronAPI?.onProgressionAwarded) {
-    cleanupProgressionAwarded = electronAPI.onProgressionAwarded((event: unknown) => {
-      store.handleProgressionAwarded(event)
-    })
-  }
-  if (electronAPI?.onAchievementsUpdated) {
-    cleanupAchievements = electronAPI.onAchievementsUpdated((snapshot: AchievementSnapshot) => {
-      store.setAchievementsSnapshot(snapshot)
-    })
-  }
-  if (electronAPI?.onAchievementUnlocked) {
-    cleanupAchievementUnlock = electronAPI.onAchievementUnlocked((unlock: AchievementUnlock) => {
-      store.handleAchievementUnlocked(unlock)
-    })
-  }
-  if (electronAPI?.onPermissionRequestsUpdated) {
-    cleanupPermissionRequests = electronAPI.onPermissionRequestsUpdated((requests: unknown) => {
-      store.setPermissionRequests(requests)
-    })
-  }
+  track(electronAPI?.onDesktopPreferencesUpdated((preferences: DesktopPreferences) => { store.applyDesktopPreferences(preferences) }))
+  track(electronAPI?.onPetWindowModeUpdated((state: unknown) => { store.setPetWindowModeState(state) }))
+  track(electronAPI?.onProgressionUpdated((snapshot: unknown) => { store.setProgressionSnapshot(snapshot) }))
+  track(electronAPI?.onProgressionAwarded((event: unknown) => { store.handleProgressionAwarded(event) }))
+  track(electronAPI?.onAchievementsUpdated((snapshot: AchievementSnapshot) => { store.setAchievementsSnapshot(snapshot) }))
+  track(electronAPI?.onAchievementUnlocked((unlock: AchievementUnlock) => { store.handleAchievementUnlocked(unlock) }))
+  track(electronAPI?.onPermissionRequestsUpdated((requests: unknown) => { store.setPermissionRequests(requests) }))
   void store.initializePermissionRequests()
   void store.initializeDesktopPreferences()
   void store.initializePetWindowMode()
   void store.initializeProgression()
   void store.initializeAchievements()
-  if (electronAPI?.onQuotaUsageUpdated) {
-    cleanupQuotaUpdated = electronAPI.onQuotaUsageUpdated((usage: unknown) => {
-      store.setQuotaUsage(usage)
-    })
-  }
-  if (!isPanelWindow && electronAPI?.setMousePassthrough) {
-    window.addEventListener('mousemove', handlePetMouseMove, true)
-    startLayoutWatch()
-    document.documentElement.addEventListener('mouseenter', handleEdgeHoverEnter)
-    document.documentElement.addEventListener('mouseleave', cancelEdgeHover)
+  track(electronAPI?.onQuotaUsageUpdated((usage: unknown) => { store.setQuotaUsage(usage) }))
+  if (!isPanelWindow && electronAPI) {
+    passthrough.start()
+    cleanups.push(passthrough.stop)
   }
 
-  cleanupStorageSync = listenPreferenceSync()
+  track(listenPreferenceSync())
 
-  document.addEventListener('visibilitychange', onDocumentVisibilityChange)
-  syncRecurringTimers()
+  recurringWork.start()
 })
 
 watch(() => store.petScale, (v) => {
@@ -422,6 +163,9 @@ watch(() => store.petScale, (v) => {
 // Only the pet renderer publishes (the panel must not become a second source of truth);
 // the getter returns a fresh object per heartbeat, so compare a content signature before IPC.
 if (!isPanelWindow) {
+  watch([() => store.scaledW, () => store.scaledH], ([width, height]) => {
+    backend()?.resizeWindow(width, height)
+  }, { immediate: true })
   let lastPresentationKey = ''
   watch(
     () => {
@@ -431,76 +175,19 @@ if (!isPanelWindow) {
     ({ snapshot, key }) => {
       if (key === lastPresentationKey) return
       lastPresentationKey = key
-      window.electronAPI?.publishPresentationStatus(snapshot)
+      backend()?.publishPresentationStatus(snapshot)
     },
     { immediate: true },
   )
 }
 
-watch(() => store.hasQuotaCapableSessions, (active) => {
-  if (quotaTimer) {
-    clearInterval(quotaTimer)
-    quotaTimer = null
-  }
-  if (!active || isPanelWindow) return
-  void store.refreshQuota()
-  syncRecurringTimers()
-}, { immediate: true })
-
-// Forced to bypass the renderer throttle; main's force cooldown still collapses a burst into one request.
-watch(() => store.quotaStaleSignal, () => {
-  if (isPanelWindow || document.hidden || quotaSettleTimer) return
-  const sinceLast = Date.now() - lastSettleRefreshAt
-  const delay = Math.max(
-    store.quotaSettleDelayMs,
-    store.quotaSettleMinIntervalMs - sinceLast,
-  )
-  quotaSettleTimer = setTimeout(() => {
-    quotaSettleTimer = null
-    if (!store.hasQuotaCapableSessions) return
-    lastSettleRefreshAt = Date.now()
-    void store.refreshQuota(true)
-  }, delay)
-})
-
 watch(() => store.scaledW, (w) => {
   document.documentElement.style.setProperty('--pet-w', w + 'px')
 })
 
-watch(() => store.hasSuccessSessions, (active) => {
-  if (!active && successTimer) {
-    clearInterval(successTimer)
-    successTimer = null
-  }
-  syncRecurringTimers()
-}, { immediate: true })
-
 onUnmounted(() => {
-  store.setCueSink(null)
-  cleanupListener?.()
-  cleanupPanelOpened?.()
-  cleanupPanelOpenSettings?.()
-  cleanupDesktopPreferences?.()
-  cleanupPetWindowMode?.()
-  cleanupProgression?.()
-  cleanupProgressionAwarded?.()
-  cleanupAchievements?.()
-  cleanupAchievementUnlock?.()
-  cleanupQuotaUpdated?.()
-  cleanupPermissionRequests?.()
-  cleanupPresentationIntent?.()
-  cleanupPluginFeedItem?.()
-  cleanupPluginFeedUnreadCount?.()
-  cleanupPluginSkinsChanged?.()
-  window.removeEventListener('mousemove', handlePetMouseMove, true)
-  stopLayoutWatch()
-  cancelEdgeHover()
-  document.documentElement.removeEventListener('mouseenter', handleEdgeHoverEnter)
-  document.documentElement.removeEventListener('mouseleave', cancelEdgeHover)
-  cleanupStorageSync?.()
-  cleanupStorageSync = null
-  document.removeEventListener('visibilitychange', onDocumentVisibilityChange)
-  stopRecurringTimers()
+  for (const dispose of cleanups.splice(0)) dispose()
+  recurringWork.stop()
 })
 </script>
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import type { PluginSettingDefinition } from '../src/types/plugin.ts'
+import type { PluginSettingDefinition } from '#shared/types/plugin.ts'
 import { defaultSettingsDraft, isSettingsDirty, validateSetting, validateSettings } from '../src/utils/plugin-settings-form.ts'
 
 const properties = {

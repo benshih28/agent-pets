@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createAgentAdapterRegistry, projectAdapterCapabilities } from '../electron/agent-adapter.ts'
 import { assertAgentAdapterContract } from './fixtures/agent-adapter-contract.mts'
-import type { AgentAdapter } from '../src/types/agent-adapter.ts'
-import type { AgentStatusEvent } from '../src/types/agent.ts'
-import { GENERIC_HTTP_CAPABILITIES } from '../src/types/capabilities.ts'
+import type { AgentAdapter } from '#shared/types/agent-adapter.ts'
+import type { AgentStatusEvent } from '#shared/types/agent.ts'
+import { GENERIC_HTTP_CAPABILITIES } from '#shared/types/capabilities.ts'
 
 test('built-in adapters expose a stable contract and diagnostics', async () => {
   const registry = createAgentAdapterRegistry()

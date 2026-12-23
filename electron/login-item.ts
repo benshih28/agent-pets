@@ -1,4 +1,4 @@
-import type { LaunchAtStartupStatus } from '../src/types/desktop'
+import type { LaunchAtStartupStatus } from '#shared/types/desktop.ts'
 import { resolveLoginItemExecutable } from './desktop-preferences.ts'
 
 export interface LoginItemSettingsLike {

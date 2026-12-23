@@ -1,5 +1,5 @@
-import { isAgentState } from '../types/agent.ts'
-import { HISTORY_TERMINAL_STATES, type HistorySessionTimelineEntry } from '../types/history.ts'
+import { isAgentState } from '#shared/types/agent.ts'
+import { HISTORY_TERMINAL_STATES, type HistorySessionTimelineEntry } from '#shared/types/history.ts'
 
 export type TimelineOrder = 'asc' | 'desc'
 

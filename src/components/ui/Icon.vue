@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { FILLED_ICONS, ICON_PATHS as paths } from '@/components/ui/icons'
+import { FILLED_ICONS, ICON_PATHS as paths } from '#src/components/ui/icons.ts'
 
 const props = withDefaults(defineProps<{
   name: string

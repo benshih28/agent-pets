@@ -1,13 +1,14 @@
+import { errorMessage } from './error-message.ts'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { pidTimestampTemporaryPath, writeFileAtomicSync } from './atomic-file-write.ts'
+import { pidTimestampTemporaryPath, writeFileAtomicSync } from './storage/atomic-file-write.ts'
 import type {
   ProjectMcpProjectRecord,
   ProjectMcpRegistrySnapshot,
   ProjectMcpSetupSummary,
-} from '../src/types/project-mcp.ts'
+} from '#shared/types/project-mcp.ts'
 import { inspectProjectMcp, type ProjectMcpInstallOptions } from './project-mcp-setup.ts'
-import { isRecord } from './value-guards.ts'
+import { isRecord } from '#shared/utils/value-guards.ts'
 
 const MAX_REGISTRY_BYTES = 64 * 1024
 const MAX_PROJECTS = 128
@@ -193,7 +194,7 @@ export class ProjectMcpRegistryStore {
           lastCheckedAt: timestamp,
           status: 'error',
           results: [],
-          error: error instanceof Error ? error.message : String(error),
+          error: errorMessage(error),
         })
         continue
       }

@@ -1,4 +1,5 @@
-import type { PermissionRisk } from '../src/types/permission'
+import type { PermissionRisk } from '#shared/types/permission.ts'
+import { relativeInside } from './path-inside.ts'
 
 // Fail-closed: only an explicit read-only allowlist is `low`; any tool the table does not know
 // (renamed, new, MCP-wrapped) is `high`, so it can never be approved with the global hotkey by accident.
@@ -113,9 +114,7 @@ function isExecutionRelevant(relative: string): boolean {
 }
 
 function insideRelative(pathApi: typeof import('node:path'), root: string, target: string): string | null {
-  const relative = pathApi.relative(root, target)
-  if (!relative || relative === '..' || relative.startsWith(`..${pathApi.sep}`) || pathApi.isAbsolute(relative)) return null
-  return relative
+  return relativeInside(root, target, pathApi) || null
 }
 
 function realpathOfExistingAncestor(

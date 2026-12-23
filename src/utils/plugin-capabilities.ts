@@ -1,4 +1,4 @@
-import type { PluginManifest } from '../types/plugin'
+import type { PluginManifest } from '#shared/types/plugin.ts'
 
 export type PluginCapability = 'panel' | 'commands' | 'tray' | 'badge' | 'skins' | 'panelThemes' | 'eventSource' | 'schedule' | 'feed' | 'reaction'
 

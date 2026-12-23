@@ -1,34 +1,37 @@
 import { defineStore } from 'pinia'
 import { reactive, ref } from 'vue'
-import type { AgentSession } from '@/types/agent'
-import { AGENT_FAMILY_REGISTRY, isAgentFamilyKey } from '@/types/agent'
-import type { PetWindowMode, PetWindowModeState } from '@/types/pet-window'
-import { normalizePetWindowModeState } from '@/types/pet-window'
-import type { PresentationStatusUpdate } from '@/types/presentation'
-import { DEFAULT_PET_ID } from '@/utils/storage-keys'
-import { useDesktopPreferences } from '@/stores/agent/desktop-preferences'
-import { moodLabel, usePetMood } from '@/stores/agent/mood'
-import { usePanelNavigation } from '@/stores/agent/panel-navigation'
-import { usePermissionUi } from '@/stores/agent/permission-ui'
-import { usePetDisplayPreferences } from '@/stores/agent/pet-display-preferences'
-import { usePets } from '@/stores/agent/pets'
-import { usePluginFeed } from '@/stores/agent/plugin-feed'
-import { usePresentationQueue } from '@/stores/agent/presentation'
-import { useProgression } from '@/stores/agent/progression'
-import { useProjectPets } from '@/stores/agent/project-pets'
-import { QUOTA_REFRESH_MS, QUOTA_SETTLE_DELAY_MS, QUOTA_SETTLE_MIN_INTERVAL_MS, useQuota } from '@/stores/agent/quota'
-import { useSessionViews } from '@/stores/agent/session-views'
-import { useSessions } from '@/stores/agent/sessions'
-import { useToastQueue } from '@/stores/agent/toast'
-import { useUnreadAlerts } from '@/stores/agent/unread-alerts'
+import type { AgentSession } from '#shared/types/agent.ts'
+import { AGENT_FAMILY_REGISTRY, isAgentFamilyKey } from '#shared/types/agent.ts'
+import type { PetWindowMode, PetWindowModeState } from '#shared/types/pet-window.ts'
+import { normalizePetWindowModeState } from '#shared/types/pet-window.ts'
+import type { PresentationStatusUpdate } from '#shared/types/presentation.ts'
+import { backend } from '#src/backend.ts'
+import { DEFAULT_PET_ID } from '#src/utils/storage-keys.ts'
+import { useDesktopPreferences } from '#src/stores/agent/desktop-preferences.ts'
+import { moodLabel, usePetMood } from '#src/stores/agent/mood.ts'
+import { usePanelNavigation } from '#src/stores/agent/panel-navigation.ts'
+import { usePermissionUi } from '#src/stores/agent/permission-ui.ts'
+import { usePetDisplayPreferences } from '#src/stores/agent/pet-display-preferences.ts'
+import { usePets } from '#src/stores/agent/pets.ts'
+import { usePluginFeed } from '#src/stores/agent/plugin-feed.ts'
+import { usePresentationQueue } from '#src/stores/agent/presentation.ts'
+import { useProgression } from '#src/stores/agent/progression.ts'
+import { useProjectPets } from '#src/stores/agent/project-pets.ts'
+import { QUOTA_REFRESH_MS, QUOTA_SETTLE_DELAY_MS, QUOTA_SETTLE_MIN_INTERVAL_MS, useQuota } from '#src/stores/agent/quota.ts'
+import { useSessionViews } from '#src/stores/agent/session-views.ts'
+import { useSessions } from '#src/stores/agent/sessions.ts'
+import { useSoundCues } from '#src/stores/agent/sound-cues.ts'
+import { useToastQueue } from '#src/stores/agent/toast.ts'
+import { useUnreadAlerts } from '#src/stores/agent/unread-alerts.ts'
 
-export type { PetEntry } from '@/stores/agent/pets'
+export type { PetEntry } from '#src/stores/agent/pets.ts'
 
 // 模組之間的依賴以參數注入，晚建立的以函式延後解析（只在呼叫時才讀）。
 export const useAgentStore = defineStore('agent', () => {
   // 不能是 shallowRef／不能換成別的結構：sessions 模組與 computed 都直接讀寫這個 reactive Map。
   const sessionsByKey = reactive(new Map<string, AgentSession>())
 
+  const soundCues = useSoundCues()
   const toastQueue = useToastQueue()
   const { showToast } = toastQueue
   const pluginFeed = usePluginFeed()
@@ -48,6 +51,7 @@ export const useAgentStore = defineStore('agent', () => {
   const unreadAlerts = useUnreadAlerts({
     sessionByKey: (key) => sessionsByKey.get(key),
     showToast,
+    emitCue: soundCues.emitCue,
     completionMarkersEnabled: () => prefs.completionMarkersEnabled.value,
   })
   const prefs = useDesktopPreferences({
@@ -80,11 +84,11 @@ export const useAgentStore = defineStore('agent', () => {
     showToast,
     unreadAlerts,
     clearPresentation: () => presentation.clearPresentation(),
+    emitCue: soundCues.emitCue,
     markQuotaStale: () => { quota.quotaStaleSignal.value += 1 },
-    forgetDismissedNotice: views.forgetDismissedNotice,
     hasPendingPermission: () => permissionUi.permissionRequests.value.length > 0,
   })
-  const permissionUi = usePermissionUi(sessionModule.settleWaitingPermission)
+  const permissionUi = usePermissionUi(sessionModule.settleWaitingPermission, soundCues.emitCue)
 
   const isDragging = ref(false)
   const petWindowMode = ref<PetWindowModeState>({ mode: 'normal' })
@@ -95,7 +99,7 @@ export const useAgentStore = defineStore('agent', () => {
 
   async function setPetMode(mode: PetWindowMode): Promise<void> {
     try {
-      const state = await window.electronAPI?.setPetWindowMode(mode)
+      const state = await backend()?.setPetWindowMode(mode)
       if (state) setPetWindowModeState(state)
     } catch {
       // Main remains authoritative; the next mode broadcast restores state.
@@ -104,7 +108,7 @@ export const useAgentStore = defineStore('agent', () => {
 
   async function initializePetWindowMode(): Promise<void> {
     try {
-      const state = await window.electronAPI?.initializePetWindowMode()
+      const state = await backend()?.initializePetWindowMode()
       if (state) setPetWindowModeState(state)
     } catch {
       petWindowMode.value = { mode: 'normal' }
@@ -154,7 +158,6 @@ export const useAgentStore = defineStore('agent', () => {
     presentationSay: presentation.presentationSay,
     presentationReaction: presentation.presentationReaction,
     handlePresentationIntent: presentation.handlePresentationIntent,
-    clearPresentation: presentation.clearPresentation,
     selectedPet: pets.selectedPet,
     pets: pets.pets,
     visiblePets: pets.visiblePets,
@@ -163,7 +166,6 @@ export const useAgentStore = defineStore('agent', () => {
     setPet: pets.setPet,
     setFamilyPet: pets.setFamilyPet,
     syncFamilyPetIds: pets.syncFamilyPetIds,
-    getPetForFamily: pets.getPetForFamily,
     loadPets: pets.loadPets,
     renamePet: pets.renamePet,
     removePet: pets.removePet,
@@ -171,7 +173,7 @@ export const useAgentStore = defineStore('agent', () => {
     unreadResults: unreadAlerts.unreadResults,
     markPetInteraction: unreadAlerts.markPetInteraction,
     clearUnreadResults: unreadAlerts.clearUnreadResults,
-    setCueSink: unreadAlerts.setCueSink,
+    onCue: soundCues.onCue,
     sessions: views.sessions,
     sessionList: views.sessionList,
     activeSessions: views.activeSessions,
@@ -183,17 +185,13 @@ export const useAgentStore = defineStore('agent', () => {
     scaledH: views.scaledH,
     highestPrioritySession: views.highestPrioritySession,
     currentState: views.currentState,
-    currentSource: views.currentSource,
-    currentFamilyKey: views.currentFamilyKey,
     activePetId: views.activePetId,
     activityText: views.activityText,
     permissionNotice: views.permissionNotice,
     dismissPermissionNotice: views.dismissPermissionNotice,
-    resizePetWindow: views.resizePetWindow,
     handleEvent: sessionModule.handleEvent,
     cleanupStale: sessionModule.cleanupStale,
     restoreSessionSnapshot: sessionModule.restoreSessionSnapshot,
-    handleSuccessTimeout: sessionModule.handleSuccessTimeout,
     removeSession: sessionModule.removeSession,
     clearOfflineSessions: sessionModule.clearOfflineSessions,
     sessionByKey: sessionModule.sessionByKey,

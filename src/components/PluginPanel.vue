@@ -1,33 +1,36 @@
 <script setup lang="ts">
 import { computed, nextTick, provide, ref, watch } from 'vue'
-import { t, tPlural } from '@/i18n'
-import Button from '@/components/ui/Button.vue'
-import Card from '@/components/ui/Card.vue'
-import EmptyState from '@/components/ui/EmptyState.vue'
-import ActionMenu from '@/components/ui/ActionMenu.vue'
-import PluginToastStack from '@/components/plugin-panel/PluginToastStack.vue'
-import SegmentedTabs from '@/components/ui/SegmentedTabs.vue'
-import ToggleRow from '@/components/ui/ToggleRow.vue'
-import PluginAdvanced from '@/components/plugin-panel/PluginAdvanced.vue'
-import PluginDetail from '@/components/plugin-panel/PluginDetail.vue'
-import PluginCatalog from '@/components/plugin-panel/PluginCatalog.vue'
-import PluginInstalledList from '@/components/plugin-panel/PluginInstalledList.vue'
-import PluginNotificationInbox from '@/components/plugin-panel/PluginNotificationInbox.vue'
-import PluginInstallSheet from '@/components/plugin-panel/PluginInstallSheet.vue'
-import PluginPanelDialogs from '@/components/plugin-panel/PluginPanelDialogs.vue'
-import PluginPanelFrame from '@/components/plugin-panel/PluginPanelFrame.vue'
-import { PLUGIN_PANEL_CONTROLLER } from '@/composables/plugin/context'
-import { usePluginPanelController } from '@/composables/usePluginPanelController'
+import { t, tPlural } from '#src/i18n.ts'
+import Button from '#src/components/ui/Button.vue'
+import Card from '#src/components/ui/Card.vue'
+import EmptyState from '#src/components/ui/EmptyState.vue'
+import ActionMenu from '#src/components/ui/ActionMenu.vue'
+import PluginToastStack from '#src/components/plugin-panel/PluginToastStack.vue'
+import SegmentedTabs from '#src/components/ui/SegmentedTabs.vue'
+import ToggleRow from '#src/components/ui/ToggleRow.vue'
+import PluginAdvanced from '#src/components/plugin-panel/PluginAdvanced.vue'
+import PluginDetail from '#src/components/plugin-panel/PluginDetail.vue'
+import PluginCatalog from '#src/components/plugin-panel/PluginCatalog.vue'
+import PluginInstalledList from '#src/components/plugin-panel/PluginInstalledList.vue'
+import PluginNotificationInbox from '#src/components/plugin-panel/PluginNotificationInbox.vue'
+import PluginInstallSheet from '#src/components/plugin-panel/PluginInstallSheet.vue'
+import PluginPanelDialogs from '#src/components/plugin-panel/PluginPanelDialogs.vue'
+import PluginPanelFrame from '#src/components/plugin-panel/PluginPanelFrame.vue'
+import { PLUGIN_PANEL_CONTROLLER } from '#src/composables/plugin/context.ts'
+import { usePluginPanelController } from '#src/composables/usePluginPanelController.ts'
 
 const props = defineProps<{ requestedPluginId?: string; requestNonce?: number }>()
 const controller = usePluginPanelController(props)
 provide(PLUGIN_PANEL_CONTROLLER, controller)
-const {
-  snapshot, visibleNotifications, plugins, catalogItems, busy, loading, toasts, dismissToast, runToastAction,
-  detailPlugin, panelViewPlugin, panelViewFrame, panelViewContent, pendingRemove, pendingSecretConsentKey,
-  pendingReportPluginId, confirmReport, keepData, enabledGlobally, pluginName, refreshPanel, selectArchive, selectDeveloperFolder,
-  updateGlobalPreferences, confirmRemove, confirmSecretConsent,
-} = controller
+const { snapshot, busy, loading, toasts, dismissToast, runToastAction, refreshPanel } = controller.shell
+const { plugins, enabledGlobally, pluginName } = controller.list
+const { detailPlugin, pendingReportPluginId, confirmReport } = controller.detail
+const { pendingRemove, keepData, selectArchive, selectDeveloperFolder, confirmRemove } = controller.install
+const { catalogItems } = controller.catalog
+const { pendingSecretConsentKey, confirmSecretConsent } = controller.settings
+const { panelViewPlugin, panelViewFrame, panelViewContent } = controller.panelView
+const { visibleNotifications } = controller.notifications
+const { updateGlobalPreferences } = controller.preferences
 
 type PluginTab = 'installed' | 'explore' | 'notifications' | 'advanced'
 const activeTab = ref<PluginTab>('installed')
@@ -203,4 +206,4 @@ function showTab(tab: PluginTab): void {
   <PluginToastStack :toasts="toasts" @dismiss="dismissToast" @action="runToastAction" />
 </template>
 
-<style scoped src="@/components/PluginPanel.css"></style>
+<style scoped src="#src/components/PluginPanel.css"></style>

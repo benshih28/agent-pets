@@ -24,7 +24,7 @@ test('an empty dialog has nothing to trap', () => {
 })
 
 test('focusable selector covers inputs, selects, links and tabindex but not disabled/-1', () => {
-  for (const part of ['button:not([disabled])', 'select:not([disabled])', 'textarea:not([disabled])', 'a[href]', '[tabindex]:not([tabindex="-1"])']) {
+  for (const part of ['button:not([disabled])', 'select:not([disabled])', 'textarea:not([disabled])', 'a[href]', 'summary', '[tabindex]:not([tabindex="-1"])']) {
     assert.ok(FOCUSABLE_SELECTOR.includes(part), part)
   }
 })

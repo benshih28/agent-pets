@@ -1,14 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { ensureDirectoryWithin, writeFileWithin } from '../electron/ipc/pet-assets-fs.ts'
-import { removeTempTreeAsync } from './support/temp-dir.mts'
+import { ensureDirectoryWithin, writeFileWithin } from '../electron/storage/contained-files.ts'
+import { tempDirectory } from './support/temp-dir.mts'
 
 test('pet asset directory and file writes reject symlinks and escape paths', async t => {
-  const temporaryRoot = await mkdtemp(join(tmpdir(), 'agent-pets-pet-assets-'))
-  t.after(async () => removeTempTreeAsync(temporaryRoot))
+  const temporaryRoot = tempDirectory(t, 'agent-pets-pet-assets-')
   const root = join(temporaryRoot, 'custom-pets')
   const outside = join(temporaryRoot, 'outside')
   await mkdir(outside)

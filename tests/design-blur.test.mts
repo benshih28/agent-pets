@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 const root = join(import.meta.dirname, '..', 'src')
-const tokens = readFileSync(join(root, 'styles', 'tokens.css'), 'utf8')
+const tokens = readFileSync(join(root, '..', 'shared', 'styles', 'tokens.css'), 'utf8')
 const base = readFileSync(join(root, 'styles', 'base.css'), 'utf8')
 
 test('three blur tokens exist and all go to none under reduced transparency', () => {

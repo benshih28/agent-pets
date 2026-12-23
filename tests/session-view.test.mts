@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import type { AgentSession } from '../src/types/agent.ts'
+import type { AgentSession } from '#shared/types/agent.ts'
 import { countByBucket, formatElapsed, groupSessions, projectLabels, sessionBucket } from '../src/utils/session-view.ts'
 
 const make = (key: string, state: AgentSession['state'], lastSeenAt: number, source: AgentSession['source'] = 'claude'): AgentSession => (

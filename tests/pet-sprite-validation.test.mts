@@ -1,14 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { detectSpriteAtlas, readImageOrientation, readImageSize, validateSpriteSheet, SPRITE_MAX_HEIGHT, SPRITE_MAX_WIDTH } from '../electron/pet-sprite-validation.ts'
-
-function png(width: number, height: number): Uint8Array {
-  const bytes = new Uint8Array(33)
-  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52])
-  new DataView(bytes.buffer).setUint32(16, width)
-  new DataView(bytes.buffer).setUint32(20, height)
-  return bytes
-}
+import { detectSpriteAtlas, readImageOrientation, readImageSize, validateSpriteSheet, SPRITE_MAX_HEIGHT, SPRITE_MAX_WIDTH } from '#shared/utils/pet-sprite-validation.ts'
+import { pngHeader } from './support/png-header.mts'
 
 function webpLossless(width: number, height: number): Uint8Array {
   const bytes = new Uint8Array(40)
@@ -29,28 +22,28 @@ function webpExtended(width: number, height: number): Uint8Array {
 }
 
 test('reads dimensions from PNG and WebP headers', () => {
-  assert.deepEqual(readImageSize(png(1536, 1872)), { width: 1536, height: 1872 })
+  assert.deepEqual(readImageSize(pngHeader(1536, 1872)), { width: 1536, height: 1872 })
   assert.deepEqual(readImageSize(webpLossless(1536, 1872)), { width: 1536, height: 1872 })
   assert.deepEqual(readImageSize(webpExtended(1536, 1872)), { width: 1536, height: 1872 })
   assert.equal(readImageSize(new Uint8Array([1, 2, 3])), null)
 })
 
 test('accepts a v2 atlas and rejects off-grid or short sheets with a code', () => {
-  assert.equal(validateSpriteSheet(png(1536, 1872)).ok, true)
-  assert.deepEqual(validateSpriteSheet(png(1000, 1872)), { ok: false, code: 'E_SIZE' })
-  assert.deepEqual(validateSpriteSheet(png(1536, 208 * 4)), { ok: false, code: 'E_ROWS' })
+  assert.equal(validateSpriteSheet(pngHeader(1536, 1872)).ok, true)
+  assert.deepEqual(validateSpriteSheet(pngHeader(1000, 1872)), { ok: false, code: 'E_SIZE' })
+  assert.deepEqual(validateSpriteSheet(pngHeader(1536, 208 * 4)), { ok: false, code: 'E_ROWS' })
   assert.deepEqual(validateSpriteSheet(new Uint8Array(8)), { ok: false, code: 'E_TYPE' })
 })
 
 test('oversized spritesheet dimensions are rejected from the header alone', () => {
-  assert.deepEqual(validateSpriteSheet(png(192, 208 * 9)).ok, true)
-  assert.deepEqual(validateSpriteSheet(png(SPRITE_MAX_WIDTH + 192, 208 * 9)), { ok: false, code: 'E_SIZE' })
-  assert.deepEqual(validateSpriteSheet(png(192, SPRITE_MAX_HEIGHT + 208)), { ok: false, code: 'E_SIZE' })
-  assert.deepEqual(validateSpriteSheet(png(SPRITE_MAX_WIDTH, SPRITE_MAX_HEIGHT)), { ok: false, code: 'E_SIZE' })
+  assert.deepEqual(validateSpriteSheet(pngHeader(192, 208 * 9)).ok, true)
+  assert.deepEqual(validateSpriteSheet(pngHeader(SPRITE_MAX_WIDTH + 192, 208 * 9)), { ok: false, code: 'E_SIZE' })
+  assert.deepEqual(validateSpriteSheet(pngHeader(192, SPRITE_MAX_HEIGHT + 208)), { ok: false, code: 'E_SIZE' })
+  assert.deepEqual(validateSpriteSheet(pngHeader(SPRITE_MAX_WIDTH, SPRITE_MAX_HEIGHT)), { ok: false, code: 'E_SIZE' })
 })
 
 test('a PNG whose first chunk is not IHDR is not trusted for dimensions', () => {
-  const bytes = png(1536, 1872)
+  const bytes = pngHeader(1536, 1872)
   bytes[12] = 0x58
   assert.equal(readImageSize(bytes), null)
 })
@@ -103,7 +96,7 @@ test('EXIF orientation other than 1 is rejected for JPEG, PNG and WebP', () => {
   assert.equal(readImageOrientation(jpeg(exifApp1(8), sof(1536, 1872), SOS, ENTROPY, EOI)), 8)
 
   const tiff = exifApp1(6).slice(10)
-  const ihdr = png(1536, 1872).slice(0, 33)
+  const ihdr = pngHeader(1536, 1872).slice(0, 33)
   const exifChunk = new Uint8Array(12 + tiff.length)
   new DataView(exifChunk.buffer).setUint32(0, tiff.length)
   exifChunk.set([0x65, 0x58, 0x49, 0x66], 4)

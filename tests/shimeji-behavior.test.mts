@@ -7,7 +7,7 @@ import {
   SHIMEJI_IDLE_DELAY_MS,
   SHIMEJI_SLEEP_AFTER_MS,
   SHIMEJI_WALK_STEP_PX,
-} from '../electron/shimeji-behavior.ts'
+} from '#shared/types/pet.ts'
 import { parsePetBehaviorManifest } from '../electron/pet-behavior-manifest.ts'
 
 function context(overrides: Partial<Parameters<typeof canRunAutonomousBehavior>[0]> = {}) {

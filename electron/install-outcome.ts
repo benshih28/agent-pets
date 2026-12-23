@@ -1,4 +1,5 @@
-import type { AgentAdapterId, InstallErrorCode, InstallOutcome, InstallReport } from '../src/types/agent-adapter.ts'
+import type { InstallErrorCode, InstallOutcome, InstallReport } from '#shared/types/agent-adapter.ts'
+import type { AgentAdapterId } from '#shared/types/agent.ts'
 import type { ConfigRefusalCode, ConfigWriteResult } from './safe-config-write.ts'
 import { ConfigRefusedError } from './safe-config-write.ts'
 import { NodeNotFoundError, NodeUnsupportedError } from './node-resolver.ts'

@@ -1,5 +1,7 @@
 export type QuotaTone = 'healthy' | 'warn' | 'critical'
 
+export const QUOTA_PROGRESS_TONE = { healthy: 'success', warn: 'warn', critical: 'error' } as const satisfies Record<QuotaTone, string>
+
 export type ResetCountdown =
   | { kind: 'unavailable' }
   | { kind: 'soon' }

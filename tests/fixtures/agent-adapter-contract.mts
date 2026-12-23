@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import type { AgentAdapter } from '../../src/types/agent-adapter.ts'
-import type { AgentSource } from '../../src/types/agent.ts'
+import type { AgentAdapter } from '#shared/types/agent-adapter.ts'
+import type { AgentSource } from '#shared/types/agent.ts'
 
 export async function assertAgentAdapterContract(
   adapter: AgentAdapter,

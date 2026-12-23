@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import Icon from '@/components/ui/Icon.vue'
-import Button from '@/components/ui/Button.vue'
-import { t } from '@/i18n'
+import Icon from '#src/components/ui/Icon.vue'
+import Button from '#src/components/ui/Button.vue'
+import { t } from '#src/i18n.ts'
 
 withDefaults(defineProps<{
   tone?: 'neutral' | 'accent' | 'success' | 'warn' | 'danger'

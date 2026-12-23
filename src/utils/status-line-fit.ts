@@ -1,6 +1,6 @@
 // 狀態詞永遠完整、狀態列永遠單行。放不下時依序拿掉「+N」、插件徽章（由後往前），再縮短名稱、拿掉名稱，最後才拿掉 Quota 百分比。
 
-import { PET_CELL_WIDTH } from '../types/pet-atlas.ts'
+import { PET_CELL_WIDTH } from '#shared/types/pet-atlas.ts'
 
 export type StatusLinePart = 'label' | 'state' | 'badge' | 'readout'
 export type MeasureText = (text: string, part: StatusLinePart) => number

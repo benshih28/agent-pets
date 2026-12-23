@@ -1,8 +1,9 @@
 import type { PluginProtocolAssets } from './plugin-protocol.ts'
-import { PLUGIN_COMMAND_ID_PATTERN, PLUGIN_ID_PATTERN } from '../src/types/id-patterns.ts'
+import { PLUGIN_RESOURCE_BOUNDS } from '#shared/types/plugin-resources.ts'
+import { PLUGIN_COMMAND_ID_PATTERN, PLUGIN_ID_PATTERN } from '#shared/types/id-patterns.ts'
 
 // 每個 Worker 由 data: URL 建立，origin 是各自獨立的 opaque origin；origin 鍵控的儲存（locks、OPFS、storage、cookieStore）因此全部拒絕或各自獨立。
-const workerBootstrap = String.raw`
+export const PLUGIN_HOST_WORKER_SOURCE = String.raw`
 const scope = self
 const postToHost = scope.postMessage.bind(scope)
 let pluginId = null
@@ -10,7 +11,7 @@ let pluginToken = null
 let pluginModule = null
 const pending = new Map()
 let sequence = 0
-let scheduleMinIntervalSec = 60
+let scheduleMinIntervalSec = ${PLUGIN_RESOURCE_BOUNDS.scheduleMinIntervalSeconds.default}
 let scheduleEnabled = false
 let agentStatusEnabled = false
 const schedules = new Map()
@@ -79,7 +80,7 @@ scope.addEventListener('unhandledrejection', (event) => {
   reportPluginError('unhandled rejection', event.reason)
 })
 function setScheduleMinInterval(value) {
-  if (Number.isSafeInteger(value) && value >= 30 && value <= 3600) scheduleMinIntervalSec = value
+  if (Number.isSafeInteger(value) && value >= ${PLUGIN_RESOURCE_BOUNDS.scheduleMinIntervalSeconds.min} && value <= ${PLUGIN_RESOURCE_BOUNDS.scheduleMinIntervalSeconds.max}) scheduleMinIntervalSec = value
 }
 function clearSchedules() {
   for (const timer of schedules.values()) clearInterval(timer)
@@ -244,7 +245,7 @@ scope.onmessage = async ({ data }) => {
 }
 `
 
-export const PLUGIN_HOST_WORKER_URL = 'data:text/javascript;charset=utf-8,' + encodeURIComponent(workerBootstrap)
+export const PLUGIN_HOST_WORKER_URL = 'data:text/javascript;charset=utf-8,' + encodeURIComponent(PLUGIN_HOST_WORKER_SOURCE)
 
 // Electron 45+ routes data: worker scripts through webRequest; the host session admits only its own assets and this one worker.
 export function isPluginHostRequestAllowed(url: string): boolean {
@@ -274,28 +275,26 @@ window.addEventListener('message', (event) => {
         try {
           const worker = new Worker(workerUrl, { type: 'module', name: pluginId })
           workers.set(pluginId, worker)
+          // 同一插件重啟後舊 worker 還活著一小段時間，只有目前登記的那個能代表這個 id。
+          const current = () => workers.get(pluginId) === worker
+          const retire = () => {
+            if (!current()) return
+            workers.delete(pluginId)
+            try { worker.terminate() } catch {}
+            port.postMessage({ type: 'worker-crash', pluginId })
+          }
           worker.onmessage = ({ data: message }) => {
             if (!message || typeof message !== 'object') return
             if (message.type === 'rpc') port.postMessage({ type: 'rpc', pluginId, token, request: message.request })
-            else if (message.type === 'pong') port.postMessage({ type: 'pong', pluginId, at: message.at })
-            else if (message.type === 'ready') port.postMessage({ type: 'worker-ready', pluginId })
-            else if (message.type === 'activation-error') {
-              workers.delete(pluginId)
-              try { worker.terminate() } catch {}
-              port.postMessage({ type: 'worker-crash', pluginId })
-            }
+            else if (message.type === 'pong') { if (current()) port.postMessage({ type: 'pong', pluginId, at: message.at }) }
+            else if (message.type === 'ready') { if (current()) port.postMessage({ type: 'worker-ready', pluginId }) }
+            else if (message.type === 'activation-error') retire()
           }
           worker.onerror = (event) => {
             event.preventDefault()
-            workers.delete(pluginId)
-            try { worker.terminate() } catch {}
-            port.postMessage({ type: 'worker-crash', pluginId })
+            retire()
           }
-          worker.onmessageerror = () => {
-            workers.delete(pluginId)
-            try { worker.terminate() } catch {}
-            port.postMessage({ type: 'worker-crash', pluginId })
-          }
+          worker.onmessageerror = retire
           worker.postMessage({
             type: 'activate', pluginId, token, entry: data.entry,
             scheduleEnabled: data.scheduleEnabled,
@@ -340,5 +339,4 @@ window.addEventListener('message', (event) => {
   }
 })
 `,
-  'worker-bootstrap.js': workerBootstrap,
 }

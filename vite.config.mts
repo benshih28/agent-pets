@@ -2,7 +2,6 @@ import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import electron from 'vite-plugin-electron/simple'
 import type { SpawnOptions } from 'node:child_process'
-import { resolve } from 'path'
 // 放在不依賴 vite 的模組，tests 的型別檢查才不會經由 vite 的宣告檔多帶進一份 @types/node。
 import { electronDevArgv, electronDevEnvironment, GPU_SAFE_DEV_MODE } from './electron/dev-runtime.ts'
 
@@ -55,10 +54,5 @@ export default defineConfig(({ mode }) => {
         ],
       }),
     ],
-    resolve: {
-      alias: {
-        '@': resolve(import.meta.dirname, 'src'),
-      },
-    },
   }
 })

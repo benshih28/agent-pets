@@ -1,5 +1,5 @@
 import { onUnmounted, ref } from 'vue'
-import type { PresentationReaction } from '@/types/presentation'
+import type { PresentationReaction } from '#shared/types/presentation.ts'
 
 const REACTION_MARKS: Record<PresentationReaction, string> = {
   happy: 'sparkle',

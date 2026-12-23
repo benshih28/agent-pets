@@ -1,7 +1,8 @@
 import { ref } from 'vue'
-import { useAgentStore } from '@/stores/agentStore'
-import { getCachedSprite, getCachedTint, loadPetSprite, setCachedTint } from '@/composables/usePetSpriteCache'
-import { deriveAuraTint } from '@/utils/pet-aura-tint'
+import { backend } from '#src/backend.ts'
+import { useAgentStore } from '#src/stores/agentStore.ts'
+import { getCachedSprite, getCachedTint, loadPetSprite, setCachedTint } from '#src/composables/usePetSpriteCache.ts'
+import { deriveAuraTint } from '#src/utils/pet-aura-tint.ts'
 
 function getSrc(id: string): string {
   const base = import.meta.env.BASE_URL || './'
@@ -28,7 +29,7 @@ export function usePetSpriteLoader(getPetId: () => string, onApplied: () => void
 
   async function spriteSourceFor(pet: (typeof store.pets)[number] | undefined, targetId: string): Promise<string | null> {
     if (pet?.pluginSkin) return pet.pluginSkin.spriteUrl
-    if (pet && !pet.builtIn) return (await window.electronAPI?.getCustomPetSprite(targetId)) ?? null
+    if (pet && !pet.builtIn) return (await backend()?.getCustomPetSprite(targetId)) ?? null
     return getSrc(targetId)
   }
 

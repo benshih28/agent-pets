@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useReducedMotion } from '@/composables/useReducedMotion'
-import { useRovingTabs } from '@/composables/useRovingTabs'
-import Badge from '@/components/ui/Badge.vue'
-import Icon from '@/components/ui/Icon.vue'
-import { overflowState, pageScrollDelta, scrollLeftToReveal, wheelScrollDelta } from '@/utils/tab-overflow'
+import { useReducedMotion } from '#src/composables/useReducedMotion.ts'
+import { useRovingTabs } from '#src/composables/useRovingTabs.ts'
+import Badge from '#src/components/ui/Badge.vue'
+import Icon from '#src/components/ui/Icon.vue'
+import { overflowState, pageScrollDelta, scrollLeftToReveal, wheelScrollDelta } from '#src/utils/tab-overflow.ts'
 
 export interface SegmentedOption {
   value: string

@@ -1,3 +1,4 @@
+import { errorMessage } from '../error-message.ts'
 import { redactText } from './redact.ts'
 
 export type DiagnosticsSection = () => unknown
@@ -23,7 +24,7 @@ export function buildDiagnosticsReport(input: DiagnosticsInput): string {
   const body: Record<string, unknown> = { generatedAt: new Date(input.generatedAt).toISOString(), app: input.app }
   for (const [name, producer] of sections) {
     try { body[name] = producer() } catch (error) {
-      body[name] = { error: error instanceof Error ? error.message : String(error) }
+      body[name] = { error: errorMessage(error) }
     }
   }
   body.recentLog = input.recentLogLines

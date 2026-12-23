@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { PanelSizeStore } from '../electron/panel-size-store.ts'
@@ -16,9 +15,9 @@ import {
   panelMaxSize,
   parsePanelUserSize,
   serializePanelUserSize,
-} from '../src/utils/panel-layout.ts'
+} from '#shared/utils/panel-layout.ts'
 import { INITIAL_PANEL_ROUTE, panelResizeRequest, reducePanelRoute, type PanelRouteAction, type PanelRouteState } from '../src/utils/panel-route.ts'
-import { removeTempTree } from './support/temp-dir.mts'
+import { tempDirectory } from './support/temp-dir.mts'
 
 test('a huge request is capped by the work area minus the gap, not by a fixed size', () => {
   const workArea = { width: 2560, height: 1440 }
@@ -80,26 +79,22 @@ test('switching between dashboard, settings and plugin tabs never requests a res
   assert.deepEqual(effectivePanelSize(user, null), effectivePanelSize(user, null))
 })
 
-test('user size persists and round-trips through the store, and bad data is ignored', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'panel-size-'))
-  try {
-    const file = path.join(dir, 'panel-size.json')
-    const store = new PanelSizeStore(file, 10_000)
-    assert.equal(store.load(), null)
-    store.save({ width: 812.4, height: 640 })
-    store.save({ width: 900, height: 700 })
-    store.flush()
-    assert.deepEqual(new PanelSizeStore(file).load(), { width: 900, height: 700 })
-    store.save(null)
-    store.flush()
-    assert.equal(fs.existsSync(file), false)
-    fs.writeFileSync(file, '{"version":1,"width":"wide","height":700}')
-    assert.equal(new PanelSizeStore(file).load(), null)
-    fs.writeFileSync(file, 'not json')
-    assert.equal(new PanelSizeStore(file).load(), null)
-  } finally {
-    removeTempTree(dir)
-  }
+test('user size persists and round-trips through the store, and bad data is ignored', (t) => {
+  const dir = tempDirectory(t, 'panel-size-')
+  const file = path.join(dir, 'panel-size.json')
+  const store = new PanelSizeStore(file, 10_000)
+  assert.equal(store.load(), null)
+  store.save({ width: 812.4, height: 640 })
+  store.save({ width: 900, height: 700 })
+  store.flush()
+  assert.deepEqual(new PanelSizeStore(file).load(), { width: 900, height: 700 })
+  store.save(null)
+  store.flush()
+  assert.equal(fs.existsSync(file), false)
+  fs.writeFileSync(file, '{"version":1,"width":"wide","height":700}')
+  assert.equal(new PanelSizeStore(file).load(), null)
+  fs.writeFileSync(file, 'not json')
+  assert.equal(new PanelSizeStore(file).load(), null)
   assert.equal(parsePanelUserSize({ version: 2, width: 500, height: 500 }), null)
   assert.equal(parsePanelUserSize({ version: 1, width: 5, height: 500 }), null)
   assert.equal(parsePanelUserSize({ version: 1, width: 500, height: 1e9 }), null)
