@@ -54,12 +54,16 @@ export function outputCount(value: Record<string, unknown>): number {
   return output > 0 ? output : token(value.reasoning_output_tokens)
 }
 
+const MAX_TIMESTAMP = Date.UTC(9999, 0)
+
 // No file-mtime fallback: it moves on every append, so a record dated by it would slip past the History cutoff and be re-counted.
 // Undated lines inherit the latest real timestamp earlier in the same file (JSONL is append-only); with none, the record is dropped.
 export function timestamp(value: unknown, fallback: number | undefined): number | undefined {
   if (typeof value === 'number' && Number.isFinite(value)) {
     // Some JSONL producers use Unix seconds while others use milliseconds.
-    return value < 100_000_000_000 ? value * 1_000 : value
+    const milliseconds = value < 100_000_000_000 ? value * 1_000 : value
+    // 微秒或奈秒會變成幾萬年後，或根本不是日期。
+    return milliseconds < MAX_TIMESTAMP ? milliseconds : fallback
   }
   if (typeof value === 'string') {
     const parsed = Date.parse(value)

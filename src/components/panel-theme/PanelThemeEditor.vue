@@ -230,6 +230,18 @@ onBeforeUnmount(() => {
       <p v-if="errorText" class="editor-error" role="alert">{{ errorText }}</p>
     </div>
 
+    <ConfirmDialog
+      :open="confirmingDiscard"
+      tone="danger"
+      focus-cancel
+      :title="te('themeEditor.discardTitle')"
+      :message="te('themeEditor.discardBody')"
+      :confirm-label="te('themeEditor.discard')"
+      :cancel-label="te('themeEditor.keepEditing')"
+      @confirm="discard"
+      @cancel="confirmingDiscard = false"
+    />
+
     <template #footer>
       <div class="editor-footer">
         <div class="editor-footer-row">
@@ -243,20 +255,6 @@ onBeforeUnmount(() => {
           <Button v-for="button in APPLY_BUTTONS" :key="button.id" size="sm" variant="secondary" :disabled="!applyEnabled" :data-testid="`editor-apply-${button.id}`" @click="apply(button.modes)">{{ t(button.label) }}</Button>
         </div>
       </div>
-    </template>
-
-    <template #overlay>
-      <ConfirmDialog
-        :open="confirmingDiscard"
-        tone="danger"
-        focus-cancel
-        :title="te('themeEditor.discardTitle')"
-        :message="te('themeEditor.discardBody')"
-        :confirm-label="te('themeEditor.discard')"
-        :cancel-label="te('themeEditor.keepEditing')"
-        @confirm="discard"
-        @cancel="confirmingDiscard = false"
-      />
     </template>
   </Dialog>
 </template>

@@ -32,7 +32,7 @@ const CONTRIBUTION_PERMISSION_UNITS: ContributionUnitTable = Object.freeze({
 const CONTRIBUTION_IDS = Object.keys(CONTRIBUTION_PERMISSION_UNITS) as PluginContributionId[]
 
 const PERMISSION_DISPLAY_ORDER: ReadonlyMap<string, number> = new Map(
-  ['network', 'links', 'storage', 'agentStatus', 'schedule', 'secrets', 'localPorts'].map((key, index) => [key, index]),
+  ['network', 'links', 'storage', 'agentStatus', 'usage', 'quota', 'turns', 'skills', 'schedule', 'secrets', 'localPorts'].map((key, index) => [key, index]),
 )
 
 function hasHosts(value: unknown): value is { hosts: readonly string[]; userGranted?: boolean } {

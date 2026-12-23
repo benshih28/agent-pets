@@ -1,3 +1,5 @@
+import { DAY_MS } from './time.ts'
+
 export function localDateKey(timestamp: number): string {
   const date = new Date(timestamp)
   const year = date.getFullYear()
@@ -19,4 +21,12 @@ export function previousLocalDate(key: string): string {
 
 export function localHour(timestamp: number): number {
   return new Date(timestamp).getHours()
+}
+
+/** YYYY-MM-DD 的曆日序號（與時區無關）；格式不對或日期不存在回 null。 */
+export function calendarDayNumber(key: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return null
+  const time = Date.parse(`${key}T00:00:00Z`)
+  // Date.parse 會把 02-30 進位成三月，要比對還原結果。
+  return Number.isNaN(time) || new Date(time).toISOString().slice(0, 10) !== key ? null : time / DAY_MS
 }

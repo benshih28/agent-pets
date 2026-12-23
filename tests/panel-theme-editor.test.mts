@@ -56,7 +56,7 @@ test('starting from a plugin theme copies colours, gradient, radii and user-imag
       dark: { colors: DARK_COLORS, petStatus: { background: 'rgb(16 32 34 / 0.92)', text: '#e8f6f6' } },
     },
   })])!
-  const state = buildPanelThemeState([{ pluginId: 'theme-pack', version: '1.0.0', pluginName: { 'zh-TW': 'x', 'en-US': 'x' }, available: true, themes }], { version: 1, slots: { light: null, dark: null }, userImages: {} }, resolver)
+  const state = buildPanelThemeState([{ pluginId: 'theme-pack', revision: '1.0.0', pluginName: { 'zh-TW': 'x', 'en-US': 'x' }, available: true, themes }], { version: 1, slots: { light: null, dark: null }, userImages: {} }, resolver)
   const definition = definitionFromCatalog(state, state.themes[0]!)
   assert.deepEqual(definition.shape, { radiusSm: 6, radiusMd: 12, radiusLg: 20 })
   assert.deepEqual(definition.typography, { body: 'builtin', heading: 'builtin', scale: 1 })
@@ -70,7 +70,7 @@ test('starting from a plugin theme copies colours, gradient, radii and user-imag
 
 test('a single-mode plugin theme fills the other mode from built-in', () => {
   const themes = resolvePanelThemes([theme({ modes: { dark: { colors: DARK_COLORS } } })])!
-  const state = buildPanelThemeState([{ pluginId: 'theme-pack', version: '1.0.0', pluginName: { 'zh-TW': 'x', 'en-US': 'x' }, available: true, themes }], { version: 1, slots: { light: null, dark: null }, userImages: {} }, resolver)
+  const state = buildPanelThemeState([{ pluginId: 'theme-pack', revision: '1.0.0', pluginName: { 'zh-TW': 'x', 'en-US': 'x' }, available: true, themes }], { version: 1, slots: { light: null, dark: null }, userImages: {} }, resolver)
   const definition = definitionFromCatalog(state, state.themes[0]!)
   assert.deepEqual(definition.modes.light, builtinDefinition().modes.light)
 })

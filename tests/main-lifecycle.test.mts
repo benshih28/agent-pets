@@ -24,7 +24,7 @@ type ClosableService = {
   [Name in keyof MainServices]: MainServices[Name] extends { close(): void } ? Name : never
 }[keyof MainServices]
 const DISPOSABLE: Record<DisposableService, true> = {
-  plugins: true, visibility: true, presence: true, pluginCatalog: true, appUpdate: true, growth: true, history: true,
+  plugins: true, pluginSignals: true, visibility: true, presence: true, pluginCatalog: true, appUpdate: true, growth: true, history: true,
   projectRouting: true, motion: true, placement: true, geometry: true, preferences: true,
 }
 const CLOSABLE: Record<ClosableService, true> = { permission: true, desktopShell: true, presentation: true, events: true }
@@ -68,6 +68,7 @@ test('teardown releases services in the established order', () => {
   const { services, calls } = recordedServices()
   run(stopSteps(services))
   assert.deepEqual(calls, [
+    'pluginSignals.dispose',
     'plugins.dispose',
     'visibility.dispose',
     'presence.dispose',

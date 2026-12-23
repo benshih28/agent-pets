@@ -67,7 +67,8 @@ export function usePanelThemeEditor(request: PanelThemeEditorRequest, onClose: (
   const status = ref('')
   const generating = ref(false)
   const confirmingDiscard = ref(false)
-  const seed = ref(colorToHex(draft.value.definition.modes.light.colors.accent))
+  const accentOf = (value: EditorDraft) => colorToHex(value.definition.modes.light.colors.accent)
+  const seed = ref(accentOf(draft.value))
   const startChoice = ref('')
 
   function change(mutate: (definition: UserPanelThemeDefinition) => void): void {
@@ -268,6 +269,7 @@ export function usePanelThemeEditor(request: PanelThemeEditorRequest, onClose: (
     await Promise.all([refreshUserPanelThemes(), refreshPanelThemeState()])
     if (request.id && draft.value.id !== request.id) {
       draft.value = initialDraft()
+      seed.value = accentOf(draft.value)
     }
   })
 

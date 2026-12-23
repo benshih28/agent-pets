@@ -156,3 +156,19 @@ test('seeded random lifecycles keep at most one token per desired plugin and bal
     })
   }
 })
+
+test('data changes go only to a wanted worker, locale changes only when one runs, and a changed topic list restarts it', async context => {
+  const harness = await setup(context)
+  const posted = () => harness.fake.log.filter(line => line.startsWith('post:'))
+  harness.controller.notifyLocaleChanged('en-US')
+  harness.controller.sync([{ ...descriptor('alpha'), dataTopics: ['usage'] }])
+  harness.window()!.finishLoad()
+  harness.fake.log.length = 0
+  harness.controller.notifyDataChanged('beta', 'usage')
+  assert.deepEqual(posted(), [])
+  harness.controller.notifyDataChanged('alpha', 'usage')
+  harness.controller.notifyLocaleChanged('en-US')
+  assert.deepEqual(harness.port()!.sent.slice(-2), [{ type: 'data-changed', pluginId: 'alpha', topic: 'usage' }, { type: 'locale-changed', value: 'en-US' }])
+  harness.controller.sync([{ ...descriptor('alpha'), dataTopics: ['usage', 'turns'] }])
+  assert.deepEqual(starts(harness).map(message => message.dataTopics), [['usage'], ['usage', 'turns']])
+})

@@ -98,7 +98,7 @@ test('per-plugin target, host grants, and notification rate are bounded and cano
   assert.throws(() => store.updatePlugin('sample', { grantedHosts: Array.from({ length: 51 }, (_, index) => `api-${index}.example.com`) }), /at most 50/)
   assert.throws(() => store.updatePlugin('sample', { grantedHosts: ['api.example.com', 'api.example.com'] }), /unique/)
 
-  const updated = store.updatePlugin('sample', {
+  const { preferences: updated } = store.updatePlugin('sample', {
     targetPetId: null,
     grantedHosts: ['api.example.com', 'feeds.example.net'],
     rateLimitPer10Min: 30,
@@ -107,7 +107,7 @@ test('per-plugin target, host grants, and notification rate are bounded and cano
   assert.equal(updated.plugins.sample?.targetPetId, null)
   assert.equal(updated.plugins.sample?.rateLimitPer10Min, 30)
 
-  const skinTarget = store.updatePlugin('sample', { targetPetId: 'plugin:skin-pack:winter-fox' })
+  const { preferences: skinTarget } = store.updatePlugin('sample', { targetPetId: 'plugin:skin-pack:winter-fox' })
   assert.equal(skinTarget.plugins.sample?.targetPetId, 'plugin:skin-pack:winter-fox')
   assert.throws(() => store.updatePlugin('sample', { targetPetId: 'plugin:skin-pack:../fox' }), /target pet id/)
 })

@@ -3,13 +3,15 @@ import { isolatePluginContents, PLUGIN_WEB_PREFERENCES, PluginSessionIsolation }
 import type { PluginPanelResult, PluginPanelViewCloseReason } from '#shared/types/plugin.ts'
 import { dispatchPluginUiMessage } from './plugin-ui-messages.ts'
 import { PLUGIN_IPC } from '#shared/ipc/plugin-contract.ts'
+import type { AppLocale } from '#shared/types/locale.ts'
+import type { PluginDataTopic } from '#shared/types/plugin-data.ts'
 import type { PluginThemeSnapshot } from '#shared/types/plugin-theme.ts'
 import { layoutPluginPanelView, type PluginPanelInsets, type PluginPanelSize } from './plugin-panel-window.ts'
 import { isPluginId, isUuidV4 } from '#shared/types/id-patterns.ts'
 import { isRecord } from '#shared/utils/value-guards.ts'
 import { PluginPanelOpenSequence } from './plugin-panel/open-sequence.ts'
 import {
-  checkPanelApiCall, errorResult, isPanelEntry, isPluginPanelResourceAllowed, isPluginStorageDirectory, isValidBounds, pluginPanelPartition,
+  checkPanelApiCall, errorResult, isPanelEntry, isPluginPanelResourceAllowed, isValidBounds, pluginPanelPartition,
 } from './plugin-panel/policy.ts'
 import type { PluginPanelNativeView, PluginPanelViewControllerOptions, PluginPanelViewDescriptor, PluginPanelViewParent } from './plugin-panel/types.ts'
 
@@ -33,6 +35,8 @@ export class PluginPanelViewController<View extends PluginPanelNativeView = Plug
   private readonly options: PluginPanelViewControllerOptions<View>
   private readonly sessions = new PluginSessionIsolation()
   private readonly sequence = new PluginPanelOpenSequence()
+  /** 每個插件只留最近一次安裝的瀏覽器儲存。 */
+  private readonly partitions = new Map<string, string>()
   private active: ActivePanelView<View> | null = null
   private requestSequence = 0
 
@@ -42,8 +46,8 @@ export class PluginPanelViewController<View extends PluginPanelNativeView = Plug
 
   async open(descriptor: PluginPanelViewDescriptor): Promise<PluginPanelResult<{ opened: true; openToken: number }>> {
     if (!isRecord(descriptor) || !isPluginId(descriptor.pluginId)
-      || !isPanelEntry(descriptor.entry) || !isPluginStorageDirectory(descriptor.storageDirectory)
-      || typeof descriptor.revision !== 'string' || !Number.isSafeInteger(descriptor.openToken)
+      || !isPanelEntry(descriptor.entry)
+      || typeof descriptor.revision !== 'string' || !descriptor.revision || !Number.isSafeInteger(descriptor.openToken)
       || !this.sequence.canAccept(descriptor.openToken as number) || !isValidBounds(descriptor.bounds)) return errorResult('invalid_request')
     const parent = this.options.getParentWindow()
     if (!parent || parent.isDestroyed()) return errorResult('disabled')
@@ -54,16 +58,17 @@ export class PluginPanelViewController<View extends PluginPanelNativeView = Plug
     const isStillWanted = this.sequence.snapshot()
 
     const pluginId = descriptor.pluginId
-    const partition = pluginPanelPartition(pluginId, descriptor.storageDirectory)
+    const partition = pluginPanelPartition(pluginId, descriptor.revision)
     try {
       await this.isolateSession(partition, pluginId)
     } catch {
       return errorResult('disabled')
     }
     if (!isStillWanted()) return errorResult('disabled')
+    this.forgetOtherInstallations(pluginId, partition)
 
     let token: string
-    try { token = this.options.createToken(pluginId) } catch { return errorResult('disabled') }
+    try { token = this.options.createToken(pluginId, descriptor.revision) } catch { return errorResult('disabled') }
     if (!isUuidV4(token)) {
       try { this.options.revokeToken(pluginId, token) } catch {}
       return errorResult('disabled')
@@ -218,9 +223,21 @@ export class PluginPanelViewController<View extends PluginPanelNativeView = Plug
   }
 
   notifyThemeChanged(snapshot: PluginThemeSnapshot): void {
+    this.sendToActive(PLUGIN_IPC.themeChanged.channel, snapshot)
+  }
+
+  notifyLocaleChanged(value: AppLocale): void {
+    this.sendToActive(PLUGIN_IPC.localeChanged.channel, value)
+  }
+
+  notifyDataChanged(pluginId: string, topic: PluginDataTopic): void {
+    if (this.active?.pluginId === pluginId) this.sendToActive(PLUGIN_IPC.dataChanged.channel, topic)
+  }
+
+  private sendToActive(channel: string, value: unknown): void {
     const contents = this.active?.view.webContents
     if (!contents || contents.isDestroyed()) return
-    try { contents.send(PLUGIN_IPC.themeChanged.channel, snapshot) } catch {}
+    try { contents.send(channel, value) } catch {}
   }
 
   // 其他寄件者一律 null。
@@ -255,6 +272,13 @@ export class PluginPanelViewController<View extends PluginPanelNativeView = Plug
     active.ackTimeout = setTimeout(() => {
       if (this.active === active && !active.acknowledged) this.close('renderer_unavailable', active.openToken)
     }, timeoutMs)
+  }
+
+  private forgetOtherInstallations(pluginId: string, partition: string): void {
+    const last = this.partitions.get(pluginId)
+    this.partitions.set(pluginId, partition)
+    if (last === undefined || last === partition) return
+    try { void this.options.createSession(last).clearStorageData().catch(() => {}) } catch {}
   }
 
   private isolateSession(partition: string, pluginId: string): Promise<void> {

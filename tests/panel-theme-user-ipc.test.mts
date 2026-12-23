@@ -39,7 +39,6 @@ function setup(t: TestContext, dialog: { open?: string[]; save?: string } = {}) 
   const sent: unknown[] = []
   const runtime = new PanelThemeRuntime({
     userDataDirectory: userData,
-    pluginRoot: (pluginId, version) => path.join(userData, 'plugins', pluginId, version),
     readRegularFileWithin: async () => null,
     send: state => { sent.push(state) },
     sendPetStatus: () => {},

@@ -8,7 +8,7 @@ import { PluginBroker } from '../electron/plugin-broker.ts'
 import { PluginFeedController } from '../electron/plugin-feed.ts'
 import { parsePluginManifest } from '../electron/plugin-manifest.ts'
 import { PLUGIN_HOST_WORKER_SOURCE } from '../electron/plugin-host-assets.ts'
-import { PLUGIN_PANEL_API_METHODS } from '../electron/plugin-panel-view-bridge.ts'
+import { PLUGIN_PANEL_API } from '../electron/plugin-panel-view-bridge.ts'
 import { PluginExternalLinkController } from '../electron/plugin-external-links.ts'
 import { effectivePluginGrantedHosts } from '../electron/plugin-host-grants.ts'
 import { PluginRegistry } from '../electron/plugin-registry.ts'
@@ -81,7 +81,7 @@ test('the worker cannot call openInBrowser, only the panel bridge can', async (t
   } finally {
     harness.cleanup()
   }
-  assert.ok(PLUGIN_PANEL_API_METHODS.includes('ports.list') && PLUGIN_PANEL_API_METHODS.includes('ports.openInBrowser'))
+  assert.ok('ports.list' in PLUGIN_PANEL_API && 'ports.openInBrowser' in PLUGIN_PANEL_API)
   const source = PLUGIN_HOST_WORKER_SOURCE
   assert.match(source, /ports: Object\.freeze\(\{ list: \(\) => rpc\('ports\.list', \[\]\) \}\)/)
   assert.equal(source.includes('ports.openInBrowser'), false)

@@ -22,7 +22,7 @@ function state(slots: PanelThemeState['slots'] = { light: { ref: { pluginId: 'th
     },
   })])!
   const built = buildPanelThemeState(
-    [{ pluginId: 'theme-pack', version: '1.0.0', pluginName: { 'zh-TW': '主題包', 'en-US': 'Theme Pack' }, available: true, themes }],
+    [{ pluginId: 'theme-pack', revision: '1.0.0', pluginName: { 'zh-TW': '主題包', 'en-US': 'Theme Pack' }, available: true, themes }],
     { version: 1, slots: { light: slots.light.ref, dark: slots.dark.ref }, userImages: {} },
     { packagedUrl: () => `agent-pets://panel-theme/${'a'.repeat(32)}`, fontAlias: () => 'apt-0123456789abcdef', userImageUrl: () => null },
   )

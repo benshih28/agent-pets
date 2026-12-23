@@ -43,14 +43,15 @@ const fillTransition = `${NOW_INTERVAL_MS}ms`
 <style scoped>
 .permission-countdown {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
+  align-items: center;
+  gap: var(--space-2);
   margin: 0 1px var(--space-2);
 }
 
 .permission-countdown-track {
   display: block;
   height: 4px;
+  flex: 1;
   overflow: hidden;
   border-radius: var(--radius-pill);
   background: var(--border-strong);
@@ -69,6 +70,8 @@ const fillTransition = `${NOW_INTERVAL_MS}ms`
   color: var(--text-secondary);
   font-size: var(--font-xs);
   font-variant-numeric: tabular-nums;
+  line-height: var(--leading-tight);
+  white-space: nowrap;
 }
 
 .permission-countdown.urgent .permission-countdown-fill {

@@ -36,7 +36,7 @@
 
 ## 面板 API
 
-面板頁透過 `window.agentPetsPlugin` 取得 API。可用方法為 `feed.notify`、`pet.status`、`storage.get/set/remove`、`settings.get`、`log.info/warn/error`、`net.fetch`、`links.openExternal`、`ports.list`、`ports.openInBrowser`、`ports.terminate`、`ui.postMessage/onMessage`、`theme.get/onDidChange`。面板頁沒有 `secrets.get` 或 `net.requestHost`。`links.openExternal` 需要宣告精確 HTTPS 網域，且必須有目前這次可信任的點擊或 Enter／Space 操作；它只把網址交給系統瀏覽器，不會給面板導覽權。`ports.openInBrowser(id)` 同樣需要可信任的操作，且只接受 `ports.list()` 取得的 `id`，loopback 位址由宿主自行組出。`ports.terminate(id)` 同樣需要可信任的操作、只接受 `id`，且每次都由宿主顯示確認對話框。顯示程序名稱時請用 `textContent`，不要用 `innerHTML`，因為任何程式都能自取名稱。直接網路 API（例如 `fetch`、`XMLHttpRequest`、`WebSocket`）會被封鎖；`net.fetch` 仍受插件宣告或使用者核准的 HTTPS 網域限制。
+面板頁透過 `window.agentPetsPlugin` 取得 API。可用方法為 `feed.notify`、`pet.status`、`storage.get/set/remove`、`settings.get`、`log.info/warn/error`、`net.fetch`、`links.openExternal`、`ports.list`、`ports.openInBrowser`、`ports.terminate`、`ui.postMessage/onMessage`、`theme.get/onDidChange`、`usage.list/onChange`、`quota.get/onChange`、`turns.list/onChange`、`skills.list`、`locale.get/onDidChange`。面板頁沒有 `secrets.get` 或 `net.requestHost`。`links.openExternal` 需要宣告精確 HTTPS 網域，且必須有目前這次可信任的點擊或 Enter／Space 操作；它只把網址交給系統瀏覽器，不會給面板導覽權。`ports.openInBrowser(id)` 同樣需要可信任的操作，且只接受 `ports.list()` 取得的 `id`，loopback 位址由宿主自行組出。`ports.terminate(id)` 同樣需要可信任的操作、只接受 `id`，且每次都由宿主顯示確認對話框。顯示程序名稱時請用 `textContent`，不要用 `innerHTML`，因為任何程式都能自取名稱。直接網路 API（例如 `fetch`、`XMLHttpRequest`、`WebSocket`）會被封鎖；`net.fetch` 仍受插件宣告或使用者核准的 HTTPS 網域限制。
 
 呼叫成功時直接回傳值。失敗時會 reject 一個帶有 `code` 的 `Error`，例如 `not_permitted`、`host_not_allowed`、`rate_limited`、`too_large` 或 `disabled`。面板頁收到的是在頁面自己的 world 建立、帶有 `code` 的 `Error`（`message` 等於錯誤碼），所以直接讀 `error.code` 即可。
 
@@ -57,7 +57,7 @@ const result = await api.ui.postMessage({ type: 'save', value: 'draft' })
 if (!result.delivered) document.querySelector('#status').textContent = 'Worker 無法使用'
 ```
 
-Worker 可用對應的 `api.ui.onMessage` 與 `api.ui.postMessage` 方法。面板關閉時 Worker 送出的訊息會直接丟棄、不排隊，呼叫會成功回傳 `{ delivered: false }`。Worker 無法使用時，面板傳送訊息會以 `disabled` 失敗。若資料必須在面板關閉或 App 重啟後保留，請用 `storage`。JSON 格式不合法會以 `invalid_request` 失敗；超過大小上限會以 `too_large` 失敗；超過速率上限會以 `rate_limited` 失敗。
+Worker 可用對應的 `api.ui.onMessage` 與 `api.ui.postMessage` 方法。面板關閉時 Worker 送出的訊息會直接丟棄、不排隊，呼叫會成功回傳 `{ delivered: false }`。Worker 無法使用時，面板傳送訊息會以 `disabled` 失敗。若資料必須在面板關閉或 App 重啟後保留，請用 `storage`；頁面上瀏覽器自己的儲存在每次安裝的版本之間互不相通，App 結束後也會消失。JSON 格式不合法會以 `invalid_request` 失敗；超過大小上限會以 `too_large` 失敗；超過速率上限會以 `rate_limited` 失敗。
 
 ## 瀏覽器限制
 

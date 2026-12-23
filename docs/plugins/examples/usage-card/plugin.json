@@ -1,0 +1,17 @@
+{
+  "id": "usage-card",
+  "name": { "zh-TW": "用量卡", "en-US": "Usage card" },
+  "version": "1.0.0",
+  "apiVersion": "1",
+  "author": "Example Author",
+  "entry": "dist/main.js",
+  "permissions": { "usage": true, "quota": true, "turns": true },
+  "contributes": {
+    "badge": true,
+    "panelView": {
+      "entry": "ui/index.html",
+      "title": { "zh-TW": "用量卡", "en-US": "Usage card" },
+      "preferredSize": { "width": 520, "height": 560 }
+    }
+  }
+}

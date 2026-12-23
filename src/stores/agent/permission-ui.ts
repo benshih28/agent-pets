@@ -92,6 +92,10 @@ export function usePermissionUi(
     }
   }
 
+  function reportShownPermission(requestId: string | null): void {
+    backend()?.reportShownPermission(requestId)
+  }
+
   async function decidePermission(
     requestId: string,
     decision: PermissionDecisionValue,
@@ -126,5 +130,6 @@ export function usePermissionUi(
     setPermissionRequests,
     initializePermissionRequests,
     decidePermission,
+    reportShownPermission,
   }
 }

@@ -18,6 +18,8 @@ interface PluginStorageState {
   values: Record<string, unknown>
   available: boolean
   directory: string
+  /** 記憶體裡有還沒寫進檔案的變動。 */
+  dirty: boolean
   // 之後每次寫入只增減變動的那一筆：storage 可到 50 MiB，每次重新序列化整份會卡住主程序。
   size: { bytes: number; entries: number } | null
 }
@@ -81,7 +83,7 @@ export class PluginStorageStore {
       if (!existed) return { removed: false }
       delete state.values[key]
       state.size = { bytes: size.bytes - previousBytes - (size.entries > 1 ? 1 : 0), entries: size.entries - 1 }
-      this.scheduleFlush(pluginId)
+      this.scheduleFlush(pluginId, state)
       return { removed: true }
     }
     const value = args[1]
@@ -92,7 +94,7 @@ export class PluginStorageStore {
     if (nextBytes > context.storageBytesPerPlugin) return { ok: false, error: 'too_large' }
     state.values[key] = JSON.parse(serialized) as unknown
     state.size = { bytes: nextBytes, entries: existed ? size.entries : size.entries + 1 }
-    this.scheduleFlush(pluginId)
+    this.scheduleFlush(pluginId, state)
     return { stored: true }
   }
 
@@ -110,6 +112,7 @@ export class PluginStorageStore {
       }
       // 與記帳同樣不縮排，檔案大小才等於 size.bytes，不會寫得進去卻讀不回來。
       writeJsonAtomic(filePath, state.values, 0)
+      state.dirty = false
       return true
     } catch {
       this.diagnose(pluginId, 'invalid_request', 'storage.flush')
@@ -127,7 +130,8 @@ export class PluginStorageStore {
 
   destroy(): void {
     for (const timer of this.timers.values()) clearTimeout(timer)
-    for (const pluginId of this.timers.keys()) this.flush(pluginId)
+    // 依有沒有寫進檔案判斷，不看計時器：先前寫入失敗的在這裡再試一次。
+    for (const [pluginId, state] of this.states) if (state.dirty) this.flush(pluginId)
     this.timers.clear()
   }
 
@@ -141,13 +145,13 @@ export class PluginStorageStore {
     try {
       this.assertStorageDirectories(pluginId, false, directory)
       const read = readRegularJson(filePath, PLUGIN_RESOURCE_BOUNDS.storageBytesPerPlugin.max)
-      if (read.status === 'ok' && isRecord(read.value) && isJsonValue(read.value)) {
+      if (read.status === 'ok' && isRecord(read.value)) {
         values = Object.assign(Object.create(null) as Record<string, unknown>, read.value)
       } else if (read.status !== 'missing') available = false
     } catch (error) {
       if (!isErrorCode(error, 'ENOENT')) available = false
     }
-    const state: PluginStorageState = { values, available, directory, size: null }
+    const state: PluginStorageState = { values, available, directory, dirty: false, size: null }
     this.states.set(pluginId, state)
     if (!available) this.diagnose(pluginId, 'disabled', 'storage.read')
     return state
@@ -171,7 +175,8 @@ export class PluginStorageStore {
     }
   }
 
-  private scheduleFlush(pluginId: string): void {
+  private scheduleFlush(pluginId: string, state: PluginStorageState): void {
+    state.dirty = true
     if (this.timers.has(pluginId)) return
     const timer = setTimeout(() => {
       this.timers.delete(pluginId)

@@ -59,7 +59,7 @@ function onMenu(id: MenuId): void {
       <div class="card-copy">
         <strong class="card-name" :title="name">{{ name }}</strong>
         <span class="card-meta">
-          {{ t('pluginVersion', { version: plugin.currentVersion }) }}
+          <template v-if="plugin.currentVersion">{{ t('pluginVersion', { version: plugin.currentVersion }) }}</template>
           <template v-if="plugin.manifest?.author"> · {{ plugin.manifest.author }}</template>
         </span>
       </div>

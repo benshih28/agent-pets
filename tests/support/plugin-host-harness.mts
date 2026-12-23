@@ -1,6 +1,7 @@
 // 用假的 electron 模組載入真正的 PluginHostWindowController，記錄它對外做的每件事。
 import { registerHooks } from 'node:module'
 import type { PluginHostWindowController } from '../../electron/plugin-host-window.ts'
+import { fakeProxiedSession } from './fake-proxied-session.mts'
 
 type Listener = (...args: never[]) => void
 
@@ -85,7 +86,7 @@ class MessageChannelMain {
 }
 
 const pluginSession = {
-  setProxy: () => Promise.resolve(),
+  ...fakeProxiedSession(),
   protocol: { handle: () => {} },
   setPermissionRequestHandler: () => {},
   setPermissionCheckHandler: () => {},

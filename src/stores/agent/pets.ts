@@ -74,21 +74,15 @@ export function usePets(deps: PetsDeps) {
     const removed = new Set(Array.isArray(removedPetIds)
       ? removedPetIds.filter((petId): petId is string => isPluginSkinPetId(petId)).slice(0, 250)
       : [])
-    const selectedPetId = selectedPet.value
-    const selectedWasRemoved = removed.has(selectedPetId)
-    const removedFamilyEntries = Object.entries(familyPetIds.value)
-      .filter(([, petId]) => removed.has(petId))
-    const routedPetId = deps.routedPetId()
-    const routedWasRemoved = Boolean(routedPetId && removed.has(routedPetId))
-    const activeRemovedIds = new Set<string>()
-    if (selectedWasRemoved) activeRemovedIds.add(selectedPetId)
-    for (const [, petId] of removedFamilyEntries) activeRemovedIds.add(petId)
-    if (routedPetId && routedWasRemoved) activeRemovedIds.add(routedPetId)
-
     await loadPets()
+    // 等待期間外觀可能已回來，使用者也可能換了選擇，所以都以現在的狀態判斷。
+    const isGone = (petId: string) => removed.has(petId) && !petsById.value.has(petId)
+    const activeRemovedIds = new Set([selectedPet.value, deps.routedPetId() ?? '', ...Object.values(familyPetIds.value)].filter(isGone))
     // 只退回被移除的那個選擇；路由指定的寵物消失時 activePetId 本來就會退回。
-    if (selectedWasRemoved) setPet(DEFAULT_PET_ID)
-    for (const [familyKey] of removedFamilyEntries) setFamilyPet(familyKey, DEFAULT_PET_ID)
+    if (isGone(selectedPet.value)) setPet(DEFAULT_PET_ID)
+    for (const [familyKey, petId] of Object.entries(familyPetIds.value)) {
+      if (isGone(petId)) setFamilyPet(familyKey, DEFAULT_PET_ID)
+    }
 
     if (activeRemovedIds.size > 0) {
       void backend()?.notifyPluginSkinFallback([...activeRemovedIds])

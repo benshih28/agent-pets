@@ -2,6 +2,7 @@ import type { IpcErrorCode } from './ipc.ts'
 import type { PluginErrorCode } from './plugin-errors.ts'
 import type { AppLocale } from './locale.ts'
 import type { PetMotionManifest } from './pet-atlas.ts'
+import type { PluginDataEgress } from '../utils/plugin-host-data.ts'
 
 export type PluginLocalizedText = Record<AppLocale, string>
 
@@ -210,6 +211,10 @@ export interface PluginManifest {
     }
     storage?: boolean
     agentStatus?: boolean
+    usage?: boolean
+    quota?: boolean
+    turns?: boolean
+    skills?: boolean
     localPorts?: PluginLocalPortsPermission
   }
   contributes: PluginContributions
@@ -302,6 +307,8 @@ interface PluginInstallPlanBase {
   previousVersion?: string
   addedPermissions: string[]
   requiresReconsent: boolean
+  /** 這次安裝之後，插件拿得到的資料新多了哪些可能的去處；沒有就省略。 */
+  dataEgress?: PluginDataEgress
   signatureStatus?: 'unsigned' | 'valid'
   signatureFingerprint?: string
   previousTrustedFingerprint?: string
@@ -334,7 +341,8 @@ export type PluginInstallPlan = PluginInstallPlanBase & (
 export interface PluginPanelPlugin {
   id: string
   currentVersion: string
-  status: PluginRuntimeState
+  /** `unreadable`：清單裡有它，但這版看不懂紀錄；不會執行，只能移除或重新安裝。這時沒有版本與 manifest。 */
+  status: PluginRuntimeState | 'unreadable'
   installedAt: number
   grantedPermissions: unknown
   manifest: PluginManifest | null

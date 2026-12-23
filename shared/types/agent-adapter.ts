@@ -82,7 +82,7 @@ export interface DiagnosticReport {
   checks: ReadonlyArray<AdapterDiagnosticCheck>
 }
 
-export type AgentConfigDirVariable = 'CLAUDE_CONFIG_DIR' | 'CODEX_HOME' | 'XDG_CONFIG_HOME'
+export type AgentConfigDirVariable = 'CLAUDE_CONFIG_DIR' | 'CODEX_HOME' | 'XDG_CONFIG_HOME' | 'GEMINI_CLI_HOME'
 /** 變數有設定卻沒採用的原因；只描述值的形狀，不帶值。 */
 export type AgentConfigDirIgnoredReason = 'invalid' | 'not_absolute' | 'missing'
 

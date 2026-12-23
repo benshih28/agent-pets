@@ -1,3 +1,6 @@
+import { egressSourcesOf, hostDataNames } from '#shared/utils/plugin-host-data.ts'
+import { grantedPermissionUnits } from '#shared/utils/plugin-permission-units.ts'
+import type { PluginDataRead, PluginDataTopic } from '#shared/types/plugin-data.ts'
 import { e2eFixtures } from '../e2e-fixtures.ts'
 import { randomUUID } from 'node:crypto'
 import type { App, BrowserWindow, MessageBoxOptions, MessageBoxReturnValue, NativeTheme, SafeStorage, Session, Shell, WebContentsView } from 'electron'
@@ -21,6 +24,7 @@ import type { TerminateConfirmRequest } from '../plugin-local-ports-terminate.ts
 import { PluginLocalPortsController } from '../plugin-local-ports.ts'
 import { filterPluginRequestHeaders, isPublicPluginNetworkHost, PluginNetworkClient, stripPluginSetCookieHeaders, type PluginNetDependencies } from '../plugin-net.ts'
 import { PluginPanelViewController, type PluginPanelNativeView, type PluginPanelViewSession } from '../plugin-panel-view.ts'
+import { isPanelOnlyMethod, type PluginPanelOnlyMethod } from '../plugin-panel-view-bridge.ts'
 import { pluginHostMemoryBudgetMb, PluginPreferencesStore } from '../plugin-preferences.ts'
 import { PluginRegistry } from '../plugin-registry.ts'
 import { PluginSecretConsentStore } from '../plugin-secret-consent.ts'
@@ -62,11 +66,13 @@ export interface PluginSuite {
   externalLinks: PluginExternalLinkController
   localPorts: PluginLocalPortsController
   messageGuard: PluginUiMessageGuard
+  /** 只送主題名，而且只送給有權限的插件；資料由插件自己再讀。 */
+  announceData(topic: PluginDataTopic): void
+  announceLocale(locale: AppLocale): void
 }
 
 export interface PluginSuiteDeps {
   userDataDirectory: string
-  versionRoot(pluginId: string, version: string): string
   uiPreloadPath: string
   tokensCss: string
   electron: {
@@ -90,6 +96,8 @@ export interface PluginSuiteDeps {
   translate(key: TranslationKey, params?: TranslationParams): string
   locale: { readonly value: AppLocale }
   log(level: LogLevel, channel: string, message: string, detail?: unknown): void
+  /** 插件讀取宿主資料；權限與次數已由 broker 檢查，`query` 尚未驗證。 */
+  readData(kind: PluginDataRead, query: unknown): Promise<unknown> | unknown
   ownPorts(): number[]
   dndEnabled(): boolean
   isFeedVisible(): boolean
@@ -125,9 +133,10 @@ function createNetworkSession(deps: PluginSuiteDeps): Session {
 function createRootTokens(contexts: PluginContexts) {
   const roots = new Map<string, string>()
   return {
-    create(pluginId: string): string {
+    /** 面板說得出是哪一次安裝；等待期間已經換成別的安裝就不給。 */
+    create(pluginId: string, revision?: string): string {
       const root = contexts.root(pluginId)
-      if (!root) throw new Error('Plugin is unavailable')
+      if (!root || (revision !== undefined && revision !== contexts.revision(pluginId))) throw new Error('Plugin is unavailable')
       const token = randomUUID()
       roots.set(token, root)
       return token
@@ -156,15 +165,19 @@ function createHostRequest(deps: PluginSuiteDeps): RequestHost {
     if (!decision.ok) return decision
     if (decision.alreadyGranted) return { granted: true, host: decision.host }
     if (!await isPublicPluginNetworkHost(decision.host, deps.lookupAll)) {
-      hostGrants.finish(pluginId, decision.host, true)
+      decision.finish(true)
       return { ok: false, error: 'host_not_allowed' }
     }
     try {
       const name = context.manifest.name[deps.locale.value]
+      const readable = egressSourcesOf(grantedPermissionUnits(context.manifest), true)
       const { response } = await askUser(deps, {
         type: 'question',
         title: deps.translate('pluginNetworkRequestTitle'),
         message: deps.translate('pluginNetworkRequestMessage', { name, host: decision.host, reason }),
+        ...(readable.length > 0
+          ? { detail: deps.translate('pluginNetworkRequestData', { data: hostDataNames(readable, deps.translate, deps.locale.value) }) }
+          : {}),
         buttons: [deps.translate('pluginNetworkAllow'), deps.translate('pluginNetworkDeny')],
         defaultId: 1,
         cancelId: 1,
@@ -172,20 +185,20 @@ function createHostRequest(deps: PluginSuiteDeps): RequestHost {
       })
       // 答覆只屬於提出請求的那次安裝；等待期間被移除、更新或重裝都作廢，否則會算到下一次安裝。
       if (deps.contexts.revision(pluginId) !== installation) {
-        hostGrants.finish(pluginId, decision.host, true)
+        decision.finish(true)
         return { ok: false, error: 'disabled' }
       }
       if (response !== 0) {
-        hostGrants.finish(pluginId, decision.host, false)
+        decision.finish(false)
         return { ok: false, error: 'denied' }
       }
       const { grantedHosts } = preferences.getPlugin(pluginId)
       preferences.updatePlugin(pluginId, { grantedHosts: [...new Set([...grantedHosts, decision.host])] })
-      hostGrants.finish(pluginId, decision.host, true)
+      decision.finish(true)
       await deps.sync()
       return { granted: true, host: decision.host }
     } catch {
-      hostGrants.finish(pluginId, decision.host, true)
+      decision.finish(true)
       return { ok: false, error: 'disabled' }
     }
   }
@@ -293,7 +306,6 @@ export function createPluginSuite(deps: PluginSuiteDeps): PluginSuite {
 
   const themes = new PanelThemeRuntime({
     userDataDirectory,
-    pluginRoot: deps.versionRoot,
     readRegularFileWithin,
     send: deps.send.panelTheme,
     rendererOrigin: deps.rendererOrigin,
@@ -365,6 +377,8 @@ export function createPluginSuite(deps: PluginSuiteDeps): PluginSuite {
     },
     onAgentEmit: (pluginId, event) => live()?.eventSource.emit(pluginId, event) ?? disabled,
     onThemeGet: () => themes.getPluginTheme(),
+    onLocaleGet: () => deps.locale.value,
+    onDataRead: deps.readData,
     onPortsList: async pluginId => {
       const result = await live()?.localPorts.list(pluginId)
       return result?.ok ? result.value : { ok: false, error: result?.error ?? 'disabled' }
@@ -439,13 +453,8 @@ export function createPluginSuite(deps: PluginSuiteDeps): PluginSuite {
     onApiRequest: (pluginId, request) => {
       const suite = live()
       if (!suite) return disabled
-      switch (request.method) {
-        case 'ui.postMessage': return { id: request.id, ...suite.host.postUiMessageToWorker(pluginId, request.args[0]) }
-        case 'links.openExternal': return suite.externalLinks.open(pluginId, request.args[0], request.args[1])
-        case 'ports.openInBrowser': return suite.localPorts.openInBrowser(pluginId, request.args[0], request.args[1])
-        case 'ports.terminate': return suite.localPorts.terminate(pluginId, request.args[0], request.args[1])
-        default: return suite.broker.handle(pluginId, request)
-      }
+      const { id, method, args } = request
+      return isPanelOnlyMethod(method) ? panelOnly[method](suite, pluginId, args, id) : suite.broker.handle(pluginId, request)
     },
     onClosed: deps.send.panelViewClosed,
     onBlockedRequest: () => {
@@ -453,6 +462,13 @@ export function createPluginSuite(deps: PluginSuiteDeps): PluginSuite {
       if (e2e) e2e.panelViewBlockedRequests = (e2e.panelViewBlockedRequests ?? 0) + 1
     },
   })
+
+  const panelOnly: Record<PluginPanelOnlyMethod, (suite: PluginSuite, pluginId: string, args: unknown[], id: string) => unknown> = {
+    'ui.postMessage': (suite, pluginId, args, id) => ({ id, ...suite.host.postUiMessageToWorker(pluginId, args[0]) }),
+    'links.openExternal': (suite, pluginId, args) => suite.externalLinks.open(pluginId, args[0], args[1]),
+    'ports.openInBrowser': (suite, pluginId, args) => suite.localPorts.openInBrowser(pluginId, args[0], args[1]),
+    'ports.terminate': (suite, pluginId, args) => suite.localPorts.terminate(pluginId, args[0], args[1]),
+  }
 
   const externalLinks = new PluginExternalLinkController({
     getContext: contextOf(context => ({ hosts: context.manifest.permissions.links?.hosts ?? [] })),
@@ -482,6 +498,17 @@ export function createPluginSuite(deps: PluginSuiteDeps): PluginSuite {
   return {
     registry, preferences, secrets, secretConsent, settings, hostGrants: new PluginHostGrantController(), developerWatcher,
     badges, agentStatus, eventSource, network, themes, feed, broker, host, commands, panelView, externalLinks, localPorts, messageGuard,
+    announceData: topic => {
+      for (const [pluginId, context] of contexts.all()) {
+        if (!context.enabled || !context.pluginsEnabled || !context.manifest.permissions[topic]) continue
+        host.notifyDataChanged(pluginId, topic)
+        panelView.notifyDataChanged(pluginId, topic)
+      }
+    },
+    announceLocale: locale => {
+      host.notifyLocaleChanged(locale)
+      panelView.notifyLocaleChanged(locale)
+    },
   }
 }
 

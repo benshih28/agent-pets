@@ -43,7 +43,10 @@ interface TokenAsset {
 
 export interface PanelThemeRegistryEntry {
   id: string
-  currentVersion: string
+  /** 每次安裝都不同。 */
+  revision: string
+  /** 這次安裝的程式目錄。 */
+  root: string
   status: string
 }
 
@@ -61,7 +64,6 @@ export interface PanelThemeSyncInput {
 
 export interface PanelThemeRuntimeOptions {
   userDataDirectory: string
-  pluginRoot(pluginId: string, version: string): string
   readRegularFileWithin(root: string, relativePath: string, maxBytes: number): Promise<Uint8Array | null>
   send(state: PanelThemeState): void
   sendPetStatus(state: PetThemeState): void
@@ -106,7 +108,7 @@ export class PanelThemeRuntime {
   private readonly options: PanelThemeRuntimeOptions
   private readonly salt: Uint8Array
   private readonly resolvedCache: PanelThemeResolveCache
-  private lastKeyByVersion = new Map<string, string>()
+  private lastKeyByRevision = new Map<string, string>()
   private sources: PanelThemeSourcePlugin[] = []
   private pluginSources: PanelThemeSourcePlugin[] = []
   private readonly userResolveCache = new PanelThemeResolveCache({ maxEntries: USER_PANEL_THEME_MAX_COUNT })
@@ -116,6 +118,7 @@ export class PanelThemeRuntime {
   private stateHash = ''
   private petStatus: PetThemeState = { light: null, dark: null }
   private petStatusHash = JSON.stringify({ light: null, dark: null })
+  private roots = new Map<string, string>()
   private installed = new Set<string>([USER_PANEL_THEME_OWNER])
   private knownManifests = new Set<string>()
   private appearance: PanelAppearance
@@ -267,18 +270,19 @@ export class PanelThemeRuntime {
       if (resolved?.[0]) themes.push(resolved[0])
     }
     this.userResolveCache.retain(live)
-    return { pluginId: USER_PANEL_THEME_OWNER, version: '1', pluginName: { ...USER_PANEL_THEME_SOURCE_NAME }, available: true, themes }
+    return { pluginId: USER_PANEL_THEME_OWNER, revision: '1', pluginName: { ...USER_PANEL_THEME_SOURCE_NAME }, available: true, themes }
   }
 
   sync(input: PanelThemeSyncInput): void {
     const sources: PanelThemeSourcePlugin[] = []
     const liveKeys = new Set<string>()
-    const keyByVersion = new Map<string, string>()
+    const keyByRevision = new Map<string, string>()
     this.installed = new Set(input.registry.map(entry => entry.id))
+    this.roots = new Map(input.registry.map(entry => [entry.id, entry.root]))
     this.knownManifests = new Set()
     for (const entry of input.registry) {
       const context = input.contexts.get(entry.id)
-      const versionKey = `${entry.id}@${entry.currentVersion}`
+      const revisionKey = `${entry.id}@${entry.revision}`
       let themes: ResolvedPanelTheme[] | null | undefined
       let key: string | undefined
       if (context) {
@@ -286,19 +290,19 @@ export class PanelThemeRuntime {
         const declared = context.manifest.contributes.panelThemes
         if (declared?.length) ({ key, themes } = this.resolvedCache.get(declared))
       } else {
-        key = this.lastKeyByVersion.get(versionKey)
+        key = this.lastKeyByRevision.get(revisionKey)
         themes = key === undefined ? undefined : this.resolvedCache.peek(key)
       }
       if (key !== undefined) {
         liveKeys.add(key)
-        keyByVersion.set(versionKey, key)
+        keyByRevision.set(revisionKey, key)
       }
       if (!themes?.length) continue
       const statusOk = entry.status === 'installed' || entry.status === 'enabled'
       const available = Boolean(context && statusOk && context.enabled && context.pluginsEnabled && input.pluginsEnabled)
       sources.push({
         pluginId: entry.id,
-        version: entry.currentVersion,
+        revision: entry.revision,
         pluginName: context ? { ...context.manifest.name } : fallbackName(entry.id),
         available,
         ...(available ? {} : { unavailableReason: input.pluginsEnabled ? 'plugin_disabled' as const : 'plugins_off' as const }),
@@ -306,7 +310,7 @@ export class PanelThemeRuntime {
       })
     }
     this.resolvedCache.retain(liveKeys)
-    this.lastKeyByVersion = keyByVersion
+    this.lastKeyByRevision = keyByRevision
     this.pluginSources = sources
     this.installed.add(USER_PANEL_THEME_OWNER)
     this.refreshUserThemes()
@@ -320,17 +324,17 @@ export class PanelThemeRuntime {
       return `agent-pets://panel-theme/${token}`
     }
     const state = buildPanelThemeState(this.sources, this.store.get(), {
-      packagedUrl: (kind, pluginId, version, relativePath) => {
-        const token = hmacHex(this.salt, `${kind}\u0000${pluginId}\u0000${version}\u0000${relativePath}`).slice(0, 32)
+      packagedUrl: (kind, pluginId, revision, relativePath) => {
+        const token = hmacHex(this.salt, `${kind}\u0000${pluginId}\u0000${revision}\u0000${relativePath}`).slice(0, 32)
         return record(token, {
           kind,
-          root: this.options.pluginRoot(pluginId, version),
+          root: this.roots.get(pluginId) ?? '',
           relativePath,
           maxBytes: kind === 'font' ? PANEL_THEME_FONT_MAX_BYTES : PANEL_THEME_IMAGE_MAX_BYTES,
         })
       },
-      fontAlias: (pluginId, version, themeId, fontId) => (
-        `apt-${hmacHex(this.salt, `${pluginId}\u0000${version}\u0000${themeId}\u0000${fontId}`).slice(0, 16)}`
+      fontAlias: (pluginId, revision, themeId, fontId) => (
+        `apt-${hmacHex(this.salt, `${pluginId}\u0000${revision}\u0000${themeId}\u0000${fontId}`).slice(0, 16)}`
       ),
       userImageUrl: (pluginId, file) => {
         const directory = panelThemePluginImageDirectory(imagesRoot, pluginId)

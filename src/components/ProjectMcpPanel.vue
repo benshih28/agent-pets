@@ -181,178 +181,180 @@ useDialogA11y({
         </Button>
       </div>
 
-      <p class="mcp-review-help">{{ t('onboarding.mcpConcepts') }}</p>
+      <div class="mcp-body">
+        <p class="mcp-review-help">{{ t('onboarding.mcpConcepts') }}</p>
 
-      <div class="mcp-toolbar">
-        <Button v-if="phase === 'list'" variant="primary" :disabled="settingUp" @click="chooseProject">
-          <Icon name="plus" :size="17" />
-          {{ settingUp ? t('installing') : t('onboarding.mcpChooseFolder') }}
-        </Button>
-        <Button variant="secondary" :disabled="loadingProjects" @click="refreshProjects">
-          {{ loadingProjects ? t('checking') : t('refresh') }}
-        </Button>
-        <span class="mcp-count" aria-live="polite">{{ projects.length }}</span>
-      </div>
-
-      <div v-if="setupError" class="error-msg" role="alert">{{ setupError }}</div>
-
-      <Card v-if="phase === 'review' && plan" tone="accent" class="mcp-review">
-        <div class="mcp-result-title" :title="plan.projectPath">{{ plan.projectPath }}</div>
-        <p class="mcp-review-help">{{ t('onboarding.mcpReviewHelp') }}</p>
-        <div v-for="item in plan.clients" :key="item.client" class="mcp-review-row" :class="`mcp-${item.status}`">
-          <div class="mcp-review-check">
-            <Checkbox
-              :model-value="selected.includes(item.client)"
-              :label="projectMcpClientLabel(item.client)"
-              :disabled="!isSelectable(item) || settingUp"
-              @update:model-value="toggleClient(item.client, $event)"
-            />
-            <span v-if="item.suggested" class="mcp-tag">{{ t('onboarding.mcpDetected') }}</span>
-          </div>
-          <div class="mcp-review-file">
-            <code>{{ item.relativePath }}</code>
-            <span>
-              {{ item.status === 'already_configured'
-                ? t('onboarding.mcpPlanConfigured')
-                : item.status === 'not_configured'
-                  ? (item.exists ? t('onboarding.mcpPlanModify') : t('onboarding.mcpPlanCreate'))
-                  : resultMessage(item.code, item.message) }}
-            </span>
-          </div>
-          <div v-if="item.gitTracked === true" class="mcp-inline-error">{{ t('onboarding.mcpTrackedWarning') }}</div>
-          <details v-if="item.status === 'not_configured'" class="mcp-preview">
-            <summary>{{ t('onboarding.mcpPreview') }}</summary>
-            <pre>{{ item.preview }}</pre>
-          </details>
-        </div>
-        <Checkbox
-          v-if="plan.isGitRepo"
-          v-model="localOnly"
-          class="mcp-local-only"
-          :label="t('onboarding.mcpLocalOnly')"
-          :help="t('onboarding.mcpLocalOnlyHelp')"
-          :disabled="settingUp"
-        />
-        <p v-else class="mcp-review-help">{{ t('onboarding.mcpNotGitRepo') }}</p>
-        <div v-if="selectedTracked.length" class="mcp-inline-error">{{ t('onboarding.mcpTrackedSelected') }}</div>
-        <div class="mcp-review-actions">
-          <Button variant="secondary" size="sm" :disabled="settingUp" @click="cancelReview">{{ t('back') }}</Button>
-          <Button variant="primary" size="sm" :disabled="settingUp || selected.length === 0" @click="applySetup">
-            {{ settingUp ? t('installing') : t('onboarding.mcpApply') }}
+        <div class="mcp-toolbar">
+          <Button v-if="phase === 'list'" variant="primary" :disabled="settingUp" @click="chooseProject">
+            <Icon name="plus" :size="17" />
+            {{ settingUp ? t('installing') : t('onboarding.mcpChooseFolder') }}
           </Button>
-        </div>
-      </Card>
-
-      <Card v-if="setupResult && phase === 'list'" tone="accent" role="status" aria-live="polite">
-        <div class="mcp-result-title" :title="setupResult.projectPath">{{ setupResult.projectPath || t('projectMcpNoProject') }}</div>
-        <div
-          v-for="item in setupResult.results"
-          :key="item.client"
-          class="mcp-result-row"
-          :class="`mcp-${item.status}`"
-        >
-          <span class="mcp-client">{{ projectMcpClientLabel(item.client) }}</span>
-          <span>{{ installStatusLabel(item.status) }}</span>
-          <span class="mcp-message mcp-path">
-            <code :title="item.configPath">{{ item.configPath }}</code>
-            <Button variant="ghost" size="sm" @click="copyText(`path-${item.client}`, item.configPath)">
-              {{ copiedKey === `path-${item.client}` ? t('onboarding.mcpCopied') : t('onboarding.mcpCopyPath') }}
-            </Button>
-          </span>
-          <span v-if="item.status !== 'installed' && item.status !== 'already_configured'" class="mcp-message">
-            {{ resultMessage(item.code, item.message) }}
-          </span>
-          <span v-if="item.manualSnippet && item.status !== 'installed' && item.status !== 'already_configured'" class="mcp-message">
-            <Button variant="secondary" size="sm" @click="copyText(`snippet-${item.client}`, item.manualSnippet)">
-              {{ copiedKey === `snippet-${item.client}` ? t('onboarding.mcpCopied') : t('onboarding.mcpCopySnippet') }}
-            </Button>
-          </span>
-        </div>
-        <div v-if="setupResult.error" class="mcp-inline-error">{{ translateBackendError(setupResult.error) }}</div>
-        <div v-else-if="!setupResult.ok" class="mcp-inline-error">{{ t('resultNeedsAttention') }}</div>
-        <p v-if="setupResult.excluded?.length" class="mcp-review-help">
-          {{ t('onboarding.mcpExcluded', { files: setupResult.excluded.join(', ') }) }}
-        </p>
-        <div v-for="warning in setupResult.warnings ?? []" :key="warning" class="mcp-inline-error" role="alert">
-          {{ warning === 'git_outside_project' ? t('onboarding.mcpWarnGitOutside') : t('onboarding.mcpWarnExcludeFailed') }}
-        </div>
-        <div v-if="setupResult.trackedFiles?.length" class="mcp-inline-error">
-          {{ t('onboarding.mcpTrackedResult', { files: setupResult.trackedFiles.join(', ') }) }}
-        </div>
-        <div v-for="item in installedClients" :key="`next-${item.client}`" class="mcp-next">
-          <span>{{ t(NEXT_STEP_KEYS[item.client].hint) }}</span>
-          <Button variant="ghost" size="sm" @click="copyText(`cmd-${item.client}`, NEXT_STEP_KEYS[item.client].command)">
-            {{ copiedKey === `cmd-${item.client}` ? t('onboarding.mcpCopied') : t('onboarding.mcpCopyCommand', { command: NEXT_STEP_KEYS[item.client].command }) }}
+          <Button variant="secondary" :disabled="loadingProjects" @click="refreshProjects">
+            {{ loadingProjects ? t('checking') : t('refresh') }}
           </Button>
+          <span class="mcp-count" aria-live="polite">{{ projects.length }}</span>
         </div>
-      </Card>
 
-      <div class="mcp-list-heading">
-        <div>
-          <h3>{{ t('connectedProjects') }}</h3>
-          <p>{{ t('connectedProjectsHelp') }}</p>
-        </div>
-      </div>
+        <div v-if="setupError" class="error-msg" role="alert">{{ setupError }}</div>
 
-      <div v-if="listError" class="error-msg mcp-list-error" role="alert">{{ listError }}</div>
-      <p v-if="registryRecovered" class="mcp-review-help" role="status">{{ t('onboarding.mcpRecovered') }}</p>
-      <div v-if="loadingProjects && projects.length === 0" class="mcp-empty">{{ t('checking') }}</div>
-      <div v-else-if="projects.length === 0" class="mcp-empty">{{ t('noProjectsConnected') }}</div>
-      <div v-else class="tools-list" role="list" :aria-label="t('connectedMcpProjects')">
-        <Card
-          v-for="project in projects"
-          :key="project.projectPath"
-          :class="[`mcp-project-card`, `project-${project.status}`]"
-          :tone="projectStatusTone(project.status)"
-          role="listitem"
-        >
-          <div class="mcp-project-heading">
-            <div class="mcp-project-name" :title="project.projectPath">{{ displayName(project) }}</div>
-            <span class="mcp-project-status" :class="`status-${projectStatusTone(project.status)}`">
-              {{ projectStatusLabel(project.status) }}
-            </span>
+        <Card v-if="phase === 'review' && plan" tone="accent" class="mcp-review">
+          <div class="mcp-result-title" :title="plan.projectPath">{{ plan.projectPath }}</div>
+          <p class="mcp-review-help">{{ t('onboarding.mcpReviewHelp') }}</p>
+          <div v-for="item in plan.clients" :key="item.client" class="mcp-review-row" :class="`mcp-${item.status}`">
+            <div class="mcp-review-check">
+              <Checkbox
+                :model-value="selected.includes(item.client)"
+                :label="projectMcpClientLabel(item.client)"
+                :disabled="!isSelectable(item) || settingUp"
+                @update:model-value="toggleClient(item.client, $event)"
+              />
+              <span v-if="item.suggested" class="mcp-tag">{{ t('onboarding.mcpDetected') }}</span>
+            </div>
+            <div class="mcp-review-file">
+              <code>{{ item.relativePath }}</code>
+              <span>
+                {{ item.status === 'already_configured'
+                  ? t('onboarding.mcpPlanConfigured')
+                  : item.status === 'not_configured'
+                    ? (item.exists ? t('onboarding.mcpPlanModify') : t('onboarding.mcpPlanCreate'))
+                    : resultMessage(item.code, item.message) }}
+              </span>
+            </div>
+            <div v-if="item.gitTracked === true" class="mcp-inline-error">{{ t('onboarding.mcpTrackedWarning') }}</div>
+            <details v-if="item.status === 'not_configured'" class="mcp-preview">
+              <summary>{{ t('onboarding.mcpPreview') }}</summary>
+              <pre>{{ item.preview }}</pre>
+            </details>
           </div>
-          <div class="mcp-project-path" :title="project.projectPath">{{ project.projectPath }}</div>
-          <div v-if="project.results.length" class="mcp-client-list">
-            <span class="mcp-count-chip">{{ t('onboarding.mcpConnectedCount', { ok: connectedCount(project), total: project.results.length }) }}</span>
-            <span v-for="item in project.results" :key="item.client" :class="`mcp-${item.status}`">
-              {{ projectMcpClientLabel(item.client) }}: {{ installStatusLabel(item.status) }}
-              <Button
-                v-if="item.status === 'stale'"
-                variant="secondary"
-                size="sm"
-                :disabled="repairingClient !== ''"
-                @click="updateStaleClient(project, item.client)"
-              >
-                {{ repairingClient === `${project.projectPath}:${item.client}` ? t('installing') : t('onboarding.mcpUpdatePaths') }}
-              </Button>
-            </span>
-          </div>
-          <div v-if="project.status === 'error' && project.error" class="mcp-inline-error">{{ translateBackendError(project.error) }}</div>
-          <div class="mcp-project-actions">
-            <Button
-              v-if="project.status === 'missing'"
-              variant="secondary"
-              size="sm"
-              :disabled="removingProject === project.projectPath"
-              @click="forgetProject(project)"
-            >
-              {{ t('forgetRecord') }}
-            </Button>
-            <Button
-              v-else
-              variant="danger"
-              size="sm"
-              :disabled="removingProject === project.projectPath"
-              @click="requestRemoveProject(project)"
-            >
-              {{ removingProject === project.projectPath ? t('removing') : t('removeMcp') }}
+          <Checkbox
+            v-if="plan.isGitRepo"
+            v-model="localOnly"
+            class="mcp-local-only"
+            :label="t('onboarding.mcpLocalOnly')"
+            :help="t('onboarding.mcpLocalOnlyHelp')"
+            :disabled="settingUp"
+          />
+          <p v-else class="mcp-review-help">{{ t('onboarding.mcpNotGitRepo') }}</p>
+          <div v-if="selectedTracked.length" class="mcp-inline-error">{{ t('onboarding.mcpTrackedSelected') }}</div>
+          <div class="mcp-review-actions">
+            <Button variant="secondary" size="sm" :disabled="settingUp" @click="cancelReview">{{ t('back') }}</Button>
+            <Button variant="primary" size="sm" :disabled="settingUp || selected.length === 0" @click="applySetup">
+              {{ settingUp ? t('installing') : t('onboarding.mcpApply') }}
             </Button>
           </div>
         </Card>
-      </div>
 
-      <p class="wizard-note">{{ t('projectMcpSafetyNote') }}</p>
+        <Card v-if="setupResult && phase === 'list'" tone="accent" role="status" aria-live="polite">
+          <div class="mcp-result-title" :title="setupResult.projectPath">{{ setupResult.projectPath || t('projectMcpNoProject') }}</div>
+          <div
+            v-for="item in setupResult.results"
+            :key="item.client"
+            class="mcp-result-row"
+            :class="`mcp-${item.status}`"
+          >
+            <span class="mcp-client">{{ projectMcpClientLabel(item.client) }}</span>
+            <span>{{ installStatusLabel(item.status) }}</span>
+            <span class="mcp-message mcp-path">
+              <code :title="item.configPath">{{ item.configPath }}</code>
+              <Button variant="ghost" size="sm" @click="copyText(`path-${item.client}`, item.configPath)">
+                {{ copiedKey === `path-${item.client}` ? t('onboarding.mcpCopied') : t('onboarding.mcpCopyPath') }}
+              </Button>
+            </span>
+            <span v-if="item.status !== 'installed' && item.status !== 'already_configured'" class="mcp-message">
+              {{ resultMessage(item.code, item.message) }}
+            </span>
+            <span v-if="item.manualSnippet && item.status !== 'installed' && item.status !== 'already_configured'" class="mcp-message">
+              <Button variant="secondary" size="sm" @click="copyText(`snippet-${item.client}`, item.manualSnippet)">
+                {{ copiedKey === `snippet-${item.client}` ? t('onboarding.mcpCopied') : t('onboarding.mcpCopySnippet') }}
+              </Button>
+            </span>
+          </div>
+          <div v-if="setupResult.error" class="mcp-inline-error">{{ translateBackendError(setupResult.error) }}</div>
+          <div v-else-if="!setupResult.ok" class="mcp-inline-error">{{ t('resultNeedsAttention') }}</div>
+          <p v-if="setupResult.excluded?.length" class="mcp-review-help">
+            {{ t('onboarding.mcpExcluded', { files: setupResult.excluded.join(', ') }) }}
+          </p>
+          <div v-for="warning in setupResult.warnings ?? []" :key="warning" class="mcp-inline-error" role="alert">
+            {{ warning === 'git_outside_project' ? t('onboarding.mcpWarnGitOutside') : t('onboarding.mcpWarnExcludeFailed') }}
+          </div>
+          <div v-if="setupResult.trackedFiles?.length" class="mcp-inline-error">
+            {{ t('onboarding.mcpTrackedResult', { files: setupResult.trackedFiles.join(', ') }) }}
+          </div>
+          <div v-for="item in installedClients" :key="`next-${item.client}`" class="mcp-next">
+            <span>{{ t(NEXT_STEP_KEYS[item.client].hint) }}</span>
+            <Button variant="ghost" size="sm" @click="copyText(`cmd-${item.client}`, NEXT_STEP_KEYS[item.client].command)">
+              {{ copiedKey === `cmd-${item.client}` ? t('onboarding.mcpCopied') : t('onboarding.mcpCopyCommand', { command: NEXT_STEP_KEYS[item.client].command }) }}
+            </Button>
+          </div>
+        </Card>
+
+        <div class="mcp-list-heading">
+          <div>
+            <h3>{{ t('connectedProjects') }}</h3>
+            <p>{{ t('connectedProjectsHelp') }}</p>
+          </div>
+        </div>
+
+        <div v-if="listError" class="error-msg mcp-list-error" role="alert">{{ listError }}</div>
+        <p v-if="registryRecovered" class="mcp-review-help" role="status">{{ t('onboarding.mcpRecovered') }}</p>
+        <div v-if="loadingProjects && projects.length === 0" class="mcp-empty">{{ t('checking') }}</div>
+        <div v-else-if="projects.length === 0" class="mcp-empty">{{ t('noProjectsConnected') }}</div>
+        <div v-else class="tools-list" role="list" :aria-label="t('connectedMcpProjects')">
+          <Card
+            v-for="project in projects"
+            :key="project.projectPath"
+            :class="[`mcp-project-card`, `project-${project.status}`]"
+            :tone="projectStatusTone(project.status)"
+            role="listitem"
+          >
+            <div class="mcp-project-heading">
+              <div class="mcp-project-name" :title="project.projectPath">{{ displayName(project) }}</div>
+              <span class="mcp-project-status" :class="`status-${projectStatusTone(project.status)}`">
+                {{ projectStatusLabel(project.status) }}
+              </span>
+            </div>
+            <div class="mcp-project-path" :title="project.projectPath">{{ project.projectPath }}</div>
+            <div v-if="project.results.length" class="mcp-client-list">
+              <span class="mcp-count-chip">{{ t('onboarding.mcpConnectedCount', { ok: connectedCount(project), total: project.results.length }) }}</span>
+              <span v-for="item in project.results" :key="item.client" :class="`mcp-${item.status}`">
+                {{ projectMcpClientLabel(item.client) }}: {{ installStatusLabel(item.status) }}
+                <Button
+                  v-if="item.status === 'stale'"
+                  variant="secondary"
+                  size="sm"
+                  :disabled="repairingClient !== ''"
+                  @click="updateStaleClient(project, item.client)"
+                >
+                  {{ repairingClient === `${project.projectPath}:${item.client}` ? t('installing') : t('onboarding.mcpUpdatePaths') }}
+                </Button>
+              </span>
+            </div>
+            <div v-if="project.status === 'error' && project.error" class="mcp-inline-error">{{ translateBackendError(project.error) }}</div>
+            <div class="mcp-project-actions">
+              <Button
+                v-if="project.status === 'missing'"
+                variant="secondary"
+                size="sm"
+                :disabled="removingProject === project.projectPath"
+                @click="forgetProject(project)"
+              >
+                {{ t('forgetRecord') }}
+              </Button>
+              <Button
+                v-else
+                variant="danger"
+                size="sm"
+                :disabled="removingProject === project.projectPath"
+                @click="requestRemoveProject(project)"
+              >
+                {{ removingProject === project.projectPath ? t('removing') : t('removeMcp') }}
+              </Button>
+            </div>
+          </Card>
+        </div>
+
+        <p class="wizard-note">{{ t('projectMcpSafetyNote') }}</p>
+      </div>
 
       <div class="wizard-actions">
         <Button variant="secondary" size="sm" block @click="emit('close')">{{ t('projectMcpClose') }}</Button>

@@ -33,7 +33,7 @@ function setup(t: TestContext) {
       setStatus: () => state.statusWritable,
       planInstallDirectory: async () => plan,
       plan: () => plan.value,
-      install: () => { calls.push('install'); return { ok: true, sourceFolder: '/dev/demo' } },
+      install: () => { calls.push('install'); return { ok: true, sourceFolder: '/dev/demo', value: { id: ID } } },
       discardPlan: record('discardPlan'),
     },
     preferences: { get: () => pluginPreferences({ ...state.plugins }, { developerMode: state.developerMode }), getPlugin: () => pluginPreference(), updatePlugin: record('preferences.update') },
@@ -44,12 +44,13 @@ function setup(t: TestContext) {
       clear: () => { watched = null; calls.push('unwatch') },
       destroy: record('developerWatcher.destroy'),
     },
-    badges: { syncEnabledPlugins: record('badges') },
+    badges: { syncEnabledPlugins: record('badges'), clearPlugin: () => {} },
     themes: { sweep: record('themes.sweep'), sync: record('themes.sync') },
     localPorts: { clearPlugin: record('localPorts.clear') },
-    broker: { destroy: record('broker.destroy'), recordSystemDiagnostic: record('diagnostic') },
+    ...Object.fromEntries(['hostGrants', 'externalLinks', 'network', 'commands', 'messageGuard', 'feed'].map(name => [name, { clearPlugin: () => {} }])),
+    broker: { destroy: record('broker.destroy'), recordSystemDiagnostic: record('diagnostic'), clearPlugin: () => {} },
     agentStatus: { destroy: record('agentStatus.destroy') },
-    eventSource: { destroy: () => { calls.push(`eventSource.destroy:${service?.suite() === null}`) } },
+    eventSource: { clearPlugin: () => {}, destroy: () => { calls.push(`eventSource.destroy:${service?.suite() === null}`) } },
     host: { sync: (hosts: unknown[]) => { calls.push(`host.sync:${hosts.length}`) }, close: record('host.close') },
     panelView: {
       close: record('panelView.close'),
@@ -64,7 +65,7 @@ function setup(t: TestContext) {
   const windows = { panel: fakeBrowserWindow({ isDestroyed: () => false, isVisible: () => state.panelVisible, getContentBounds: () => FRAME }), pet: null }
   service = createPluginService({
     windows: fakeWindowPair(windows),
-    versionRoot: (id, version) => join(root, id, version),
+    codeRoot: entry => join(root, entry.id, entry.currentVersion),
     dndEnabled: () => false,
     createSuite: (_contexts, _live, _sync, disable) => { created += 1; disableCrashed = disable; return suite },
     onSkinsChanged: () => { calls.push('skins') },
@@ -176,7 +177,6 @@ test('a plugin removed while its developer folder is being read is not installed
   Object.assign(suite.registry, { remove: () => ({ ok: true, value: { removed: true, keptData: true } }) })
   Object.assign(suite.broker, { removePlugin: () => {} })
   Object.assign(suite, { secrets: { remove: () => {} } })
-  for (const name of ['hostGrants', 'externalLinks', 'network', 'commands', 'messageGuard', 'feed']) Object.assign(suite, { [name]: { clearPlugin: () => {} } })
   Object.assign(suite.themes, { removePlugin: () => {} })
   calls.length = 0
   const reloading = change()
@@ -211,4 +211,21 @@ test('a crashed plugin is disabled even when its status cannot be written, and t
   await new Promise(resolve => setTimeout(resolve, 0))
   await service.sync()
   assert.ok(calls.includes('synced'))
+})
+
+test('a developer folder read across a restart of the plugin services is not installed', async t => {
+  const { service, calls, state, suite, change } = setup(t)
+  state.developerMode = true
+  await service.start()
+  await service.install('plan', { permissions: false, signature: false })
+  const planned = Promise.withResolvers<void>()
+  const read = suite.registry.planInstallDirectory.bind(suite.registry)
+  suite.registry.planInstallDirectory = async folder => { await planned.promise; return read(folder) }
+  calls.length = 0
+  const reloading = change()
+  service.dispose()
+  planned.resolve()
+  await reloading
+  assert.ok(!calls.includes('install'))
+  assert.ok(calls.includes('discardPlan:plan'))
 })

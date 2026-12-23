@@ -1,11 +1,15 @@
 // 能力 handler 表：每個 RPC 方法一筆，權限與參數檢查都在各自的條目裡。
 import { PRESENTATION_REACTIONS, type PresentationReaction } from '#shared/types/presentation.ts'
+import type { PluginDataRead } from '#shared/types/plugin-data.ts'
 import { clonePluginThemeSnapshot } from '#shared/types/plugin-theme.ts'
 import { isValidPetId } from '#shared/utils/pet-id.ts'
 import { isRecord } from '#shared/utils/value-guards.ts'
+import type { KeyedLimiter } from '../keyed-limiter.ts'
+import type { PluginPanelApiMethod, PluginPanelOnlyMethod } from '../plugin-panel-view-bridge.ts'
 import type { PluginBrokerRecords } from './records.ts'
 import type { PluginStorageStore } from './storage.ts'
 import type { PluginBrokerContext, PluginBrokerLogEntry, PluginBrokerOptions, PluginReactionRequest } from './types.ts'
+
 
 export type BrokerMethodHandler = (pluginId: string, context: PluginBrokerContext, args: unknown[], method: string) => unknown
 
@@ -27,18 +31,41 @@ function normalizeReactionArgs(args: unknown[]): PluginReactionRequest | null {
   }
 }
 
+// 面板能呼叫、又不是面板自己處理的方法，在這裡都必須有一筆，否則不會通過型別檢查。
+type PanelBrokerMethod = Exclude<PluginPanelApiMethod, PluginPanelOnlyMethod>
+
 /** 表的鍵同時是 RPC 的方法白名單。 */
 export function createBrokerHandlers(
   deps: PluginBrokerOptions,
   storage: PluginStorageStore,
   records: PluginBrokerRecords,
+  dataReads: Readonly<Record<PluginDataRead, KeyedLimiter>>,
 ): Readonly<Record<string, BrokerMethodHandler>> {
   const log: BrokerMethodHandler = (pluginId, _context, args, method) => {
     if (args.length !== 1 || !Array.isArray(args[0]) || args[0].length > 32) return { ok: false, error: 'invalid_request' }
     const level = method.slice('log.'.length) as PluginBrokerLogEntry['level']
     return records.log(pluginId, level, args[0]) ? { logged: true } : { ok: false, error: 'invalid_request' }
   }
-  return Object.freeze<Record<string, BrokerMethodHandler>>({
+  // 同一個插件的 Worker 與面板共用額度。
+  const now = deps.now ?? Date.now
+  const data = (topic: PluginDataRead, args: { min: number; max: number }): BrokerMethodHandler => {
+    return (pluginId, context, given) => {
+      if (context.manifest.permissions[topic] !== true) return { ok: false, error: 'not_permitted' }
+      if (given.length < args.min || given.length > args.max) return { ok: false, error: 'invalid_request' }
+      if (!deps.onDataRead) return { ok: false, error: 'disabled' }
+      if (!dataReads[topic].consume(pluginId, now())) return { ok: false, error: 'rate_limited' }
+      return deps.onDataRead(topic, given[0])
+    }
+  }
+  return Object.freeze({
+    'usage.list': data('usage', { min: 1, max: 1 }),
+    'quota.get': data('quota', { min: 0, max: 0 }),
+    'turns.list': data('turns', { min: 0, max: 1 }),
+    'skills.list': data('skills', { min: 0, max: 0 }),
+    'locale.get': (_pluginId, _context, args) => {
+      if (args.length !== 0) return { ok: false, error: 'invalid_request' }
+      return deps.onLocaleGet?.() ?? { ok: false, error: 'disabled' }
+    },
     'feed.notify': (pluginId, context, args) => {
       if (!context.manifest.contributes.feed || args.length !== 1) return { ok: false, error: 'not_permitted' }
       const result = deps.feed.submit(pluginId, args[0])
@@ -113,5 +140,5 @@ export function createBrokerHandlers(
     'log.info': log,
     'log.warn': log,
     'log.error': log,
-  })
+  } satisfies Record<PanelBrokerMethod, BrokerMethodHandler> & Record<string, BrokerMethodHandler>)
 }

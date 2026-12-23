@@ -95,22 +95,16 @@ export function usePluginInstall(deps: PluginInstallDeps) {
     )
   }
 
-  // 更新佇列逐一開啟確認 Sheet，絕不跳過同意。
-  async function installNextQueuedUpdate(): Promise<void> {
-    const next = updateQueue.value[0]
+  function updateAllCatalogPlugins(): void {
+    if (!pendingPlan.value) updateQueue.value = updatableItems.value
+  }
+
+  // 佇列有東西、又沒有確認視窗也不忙，就輪到最前面那個；不管上一個是裝好、取消還是失敗。絕不跳過同意。
+  const nextQueuedUpdate = computed(() => (pendingPlan.value || isBusy('install') ? undefined : updateQueue.value[0]))
+  watch(nextQueuedUpdate, next => {
     if (!next) return
     updateQueue.value = updateQueue.value.slice(1)
-    await installCatalogPlugin(next)
-  }
-
-  async function updateAllCatalogPlugins(): Promise<void> {
-    if (pendingPlan.value) return
-    updateQueue.value = updatableItems.value
-    await installNextQueuedUpdate()
-  }
-
-  watch(pendingPlan, plan => {
-    if (!plan && updateQueue.value.length) void installNextQueuedUpdate()
+    void installCatalogPlugin(next)
   })
 
   async function confirmInstall(): Promise<void> {

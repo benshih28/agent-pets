@@ -82,6 +82,27 @@ test('a request expands the pet, notifies and is shown; going away toggles atten
   assert.deepEqual(h.service.listAudit(10), [])
 })
 
+test('global shortcuts exist only while the pet shows the top request', async t => {
+  const h = await setup(t)
+  const registered = () => h.log.splice(0).filter(entry => entry.startsWith('register:')).length
+  h.ask('opencode-cli')
+  h.ask('claude')
+  await settle()
+  assert.equal(registered(), 0, 'nothing is shown yet')
+  const [top, next] = h.service.broker()!.listRequests()
+  h.service.reportShown(next.requestId)
+  await settle()
+  assert.equal(registered(), 0, 'the shown request is not the one a shortcut would answer')
+  h.service.reportShown(top.requestId)
+  await settle()
+  assert.equal(registered(), 2)
+  assert.ok(h.shown.at(-1)?.[0].hotkey)
+  h.service.reportShown(null)
+  await settle()
+  assert.equal(registered(), 0)
+  assert.equal(h.shown.at(-1)?.[0].hotkey, undefined, 'the queue list hides the request')
+})
+
 test('suspending cancels every request as well', async t => {
   const h = await setup(t)
   h.ask('claude')

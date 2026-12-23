@@ -1,6 +1,6 @@
 # IPC 安全清單
 
-由 `node scripts/generate-ipc-inventory.mjs --write` 從契約表 `shared/ipc/contract.ts` 產生；目前 129 個請求頻道、25 個推送頻道。preload、型別與主程序註冊都由同一張表導出，所以漏接 handler 無法編譯。
+由 `node scripts/generate-ipc-inventory.mjs --write` 從契約表 `shared/ipc/contract.ts` 產生；目前 131 個請求頻道、25 個推送頻道。preload、型別與主程序註冊都由同一張表導出，所以漏接 handler 無法編譯。
 
 ## renderer → 主程序
 
@@ -90,6 +90,7 @@ handler 收到的參數型別一律是 `unknown`，沒有驗證就使用會編�
 | `db-maintenance-run` | `invoke` | 設定面板 main frame | `runDbMaintenance` | `growthMaintenance` |
 | `permission-requests-init` | `invoke` | 寵物或設定面板 main frame | `initializePermissionRequests` | `permission` |
 | `permission-decide` | `invoke` | 寵物或設定面板 main frame | `decidePermission` | `permission` |
+| `permission-shown` | `send` | 寵物視窗 main frame | `reportShownPermission` | `permission` |
 | `permission-audit-list` | `invoke` | 設定面板 main frame | `listPermissionAudit` | `permission` |
 | `permission-audit-clear` | `invoke` | 設定面板 main frame | `clearPermissionAudit` | `permission` |
 | `integration-status` | `invoke` | 寵物或設定面板 main frame | `checkIntegration` | `adapters` |
@@ -133,6 +134,7 @@ handler 收到的參數型別一律是 `unknown`，沒有驗證就使用會編�
 | `pet-mouse-passthrough` | `send` | 寵物視窗 main frame | `setMousePassthrough` | `windowControls` |
 | `pet-hide-request` | `send` | 寵物視窗 main frame | `requestPetHide` | `windowControls` |
 | `panel-toggle` | `send` | 寵物視窗 main frame | `togglePanel` | `windowControls` |
+| `panel-open` | `send` | 寵物視窗 main frame | `openPanel` | `windowControls` |
 | `panel-resize` | `send` | 設定面板 main frame | `resizePanel` | `windowControls` |
 | `panel-reset-size` | `send` | 設定面板 main frame | `resetPanelSize` | `windowControls` |
 | `panel-blur-lock` | `send` | 設定面板 main frame | `setPanelBlurLock` | `windowControls` |

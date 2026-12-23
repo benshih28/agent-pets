@@ -73,7 +73,7 @@ pending --decision CAS--> deciding --adapter delivered--> allowed | denied
 | 偽造 event POST 取得批准 | Generic ingress 無 respond capability；專用 Adapter token；schema allowlist |
 | 重播 request／decision | requestId、generation、TTL、terminal CAS、decision ID、nonce |
 | callback SSRF 或任意指令 | 事件 payload 禁止 URL／command／port／pipe；只使用 Adapter-owned handle |
-| 快捷鍵誤批 | 只在 bubble 可見時註冊；高風險與截斷內容禁用 Allow hotkey |
+| 快捷鍵誤批 | 只替寵物泡泡回報「內容正在顯示、且已過點擊保護」的請求註冊，展開清單時撤銷；高風險與截斷內容禁用 Allow hotkey |
 | 終端已回覆但 bubble 尚在 | Adapter resolution reconciliation；外部解決會取消 request |
 | app restart 後誤送舊決策 | 啟動時取消所有 pending；response handle 不持久化 |
 | Renderer XSS／compromise | context isolation、typed preload、main-side allowlist 與 sender 驗證 |

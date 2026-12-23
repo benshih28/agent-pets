@@ -117,6 +117,7 @@ function mapCodexWindow(id: string, raw: unknown, fallbackLabel?: string): Quota
     ...(resetSeconds !== undefined && resetSeconds > 0
       ? { resetsAt: new Date(resetSeconds * 1000).toISOString() }
       : {}),
+    ...(duration !== undefined && duration >= 60 ? { windowMinutes: Math.round(duration / 60) } : {}),
   }
 }
 

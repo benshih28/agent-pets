@@ -114,7 +114,7 @@ watch(plugin, async (value, previous) => {
         <div class="identity-copy">
           <h3 class="identity-name" tabindex="-1" data-detail-heading>{{ name }}</h3>
           <span class="identity-meta">
-            {{ t('pluginVersion', { version: plugin.currentVersion }) }}
+            <template v-if="plugin.currentVersion">{{ t('pluginVersion', { version: plugin.currentVersion }) }}</template>
             <template v-if="plugin.manifest?.author"> · {{ t('pluginCatalogAuthor', { author: plugin.manifest.author }) }}</template>
           </span>
         </div>

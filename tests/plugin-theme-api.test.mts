@@ -95,7 +95,6 @@ function runtimeFixture(t: TestContext) {
   const queue: Array<() => void> = []
   const runtime = new PanelThemeRuntime({
     userDataDirectory: userData,
-    pluginRoot: (pluginId, version) => path.join(userData, 'plugins', pluginId, version),
     readRegularFileWithin: async () => null,
     send: () => {},
     sendPetStatus: () => {},
@@ -107,7 +106,7 @@ function runtimeFixture(t: TestContext) {
   })
   const flush = () => { while (queue.length) queue.shift()!() }
   const sync = (enabled = true) => runtime.sync({
-    registry: [{ id: 'theme-pack', currentVersion: '1.0.0', status: 'enabled' }],
+    registry: [{ id: 'theme-pack', revision: '1.0.0', root: path.join(userData, 'plugins', 'theme-pack', '1.0.0'), status: 'enabled' }],
     contexts: new Map([['theme-pack', { manifest: parsed.manifest, enabled, pluginsEnabled: true }]]),
     pluginsEnabled: true,
   })

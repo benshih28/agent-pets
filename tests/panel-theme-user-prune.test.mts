@@ -34,7 +34,6 @@ function setup(t: TestContext) {
   const userData = fs.realpathSync(tempDirectory(t, 'agent-pets-user-prune-'))
   const runtimeIn = () => new PanelThemeRuntime({
     userDataDirectory: userData,
-    pluginRoot: () => userData,
     readRegularFileWithin: async () => null,
     send: () => {},
     sendPetStatus: () => {},

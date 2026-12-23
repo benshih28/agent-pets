@@ -2,6 +2,7 @@ import { parsePluginUrl } from './plugin-url.ts'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { isPluginId, isUuidV4 } from '#shared/types/id-patterns.ts'
+import { PLUGIN_CONNECTION_ALLOWLIST } from './plugin-session-egress.ts'
 import { contentTypeFor, readRegularFileWithin } from './regular-file.ts'
 import { hasControlCharacter } from '#shared/utils/plain-text.ts'
 
@@ -67,6 +68,7 @@ function pluginResponse(relativePath: string, bytes: Uint8Array, policy: string,
       'content-type': type,
       'x-content-type-options': 'nosniff',
       'content-security-policy': policy,
+      [PLUGIN_CONNECTION_ALLOWLIST.header]: PLUGIN_CONNECTION_ALLOWLIST.value,
       ...extra,
     },
   })

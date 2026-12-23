@@ -42,15 +42,22 @@ export interface PermissionRequestContent {
   ttlMs: number
 }
 
+// 雙向控制字元會倒轉指令的顯示順序，零寬字元看不見；換成看得見的代碼，核准的人才知道它們在那裡。
+const HIDDEN_CHARACTERS = /[\u00ad\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f]/g
+
+function revealHidden(text: string): string {
+  return text.replace(HIDDEN_CHARACTERS, character => `<U+${character.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}>`)
+}
+
 function sanitizeText(
   value: unknown,
   maxLength: number,
 ): { value: string; truncated: boolean; omitted: number } {
   if (typeof value !== 'string') return { value: '', truncated: false, omitted: 0 }
-  const normalized = redactSensitiveText(value
+  const normalized = revealHidden(redactSensitiveText(value
     .replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ')
     .replace(/\s+/g, ' ')
-    .trim())
+    .trim()))
   return {
     value: normalized.slice(0, maxLength),
     truncated: normalized.length > maxLength,

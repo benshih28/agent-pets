@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, watch } from 'vue'
 import { t } from '#src/i18n.ts'
 import { useCopied } from '#src/composables/useCopied.ts'
 import type { PermissionRequestView } from '#shared/types/permission.ts'
@@ -11,17 +11,12 @@ const props = defineProps<{
   idPrefix: string
 }>()
 
-const expanded = ref(false)
 const { copied, copy: copyText, reset: resetCopied } = useCopied<true>(1800)
 
-watch(() => props.request.requestId, () => {
-  expanded.value = false
-  resetCopied()
-})
+watch(() => props.request.requestId, () => resetCopied())
 
 const hasDetails = computed(() => props.request.details.length > 0)
 const detailText = computed(() => props.request.details.join('\n'))
-const canExpand = computed(() => hasDetails.value || props.request.description.length > 90)
 
 function copy(): Promise<void> {
   return copyText(true, [props.request.description, ...props.request.details].join('\n'))
@@ -29,24 +24,13 @@ function copy(): Promise<void> {
 </script>
 
 <template>
-  <div class="permission-details" :class="{ expanded }">
-    <p :id="`${idPrefix}-description`" class="permission-details-summary">{{ request.description }}</p>
+  <div class="permission-details">
     <pre v-if="hasDetails" class="permission-details-code" tabindex="0" :aria-label="t('permission.argumentsLabel')">{{ detailText }}</pre>
+    <p :id="`${idPrefix}-description`" class="permission-details-summary">{{ request.description }}</p>
     <p v-if="request.truncated" class="permission-details-truncated">
       {{ t('permissionWarning', { count: request.truncatedChars, source: permissionSourceName(request.agentId) }) }}
     </p>
     <div class="permission-details-tools">
-      <!-- raw-control: 權限泡泡內的文字連結；有框的 Button 會和允許／拒絕按鈕搶視覺層級 -->
-      <button
-        v-if="canExpand"
-        type="button"
-        class="permission-details-link"
-        :aria-expanded="expanded"
-        @mousedown.stop
-        @click.stop="expanded = !expanded"
-      >
-        {{ expanded ? t('permission.collapse') : t('permission.expand') }}
-      </button>
       <!-- raw-control: 權限泡泡內的文字連結；有框的 Button 會和允許／拒絕按鈕搶視覺層級 -->
       <button
         type="button"
@@ -61,6 +45,7 @@ function copy(): Promise<void> {
 </template>
 
 <style scoped>
+/* 不裁切也不收合：核准前一定讀得到全文，放不下時由外層捲動。 */
 .permission-details {
   display: flex;
   flex-direction: column;
@@ -70,22 +55,13 @@ function copy(): Promise<void> {
 
 .permission-details-summary,
 .permission-details-truncated {
-  display: -webkit-box;
   margin: 0 1px;
-  overflow: hidden;
   font-size: var(--font-sm);
   line-height: var(--leading-normal);
   overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
-.permission-details.expanded .permission-details-summary {
-  -webkit-line-clamp: unset;
 }
 
 .permission-details-truncated {
-  -webkit-line-clamp: 3;
   font-size: var(--font-xs);
   font-weight: var(--weight-medium);
 }
@@ -95,12 +71,8 @@ function copy(): Promise<void> {
 }
 
 .permission-details-code {
-  flex: 0 1 auto;
-  min-height: calc(1.4em + var(--space-2) * 2);
-  max-height: calc(1.4em * 3 + var(--space-2) * 2);
   margin: 0;
   padding: var(--space-2);
-  overflow: hidden;
   border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, currentColor 10%, transparent);
@@ -108,11 +80,6 @@ function copy(): Promise<void> {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   word-break: break-all;
-}
-
-.permission-details.expanded .permission-details-code {
-  max-height: 9.5em;
-  overflow: auto;
 }
 
 .permission-details-tools {

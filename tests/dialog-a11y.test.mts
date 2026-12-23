@@ -2,7 +2,6 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { FOCUSABLE_SELECTOR, nextTrapIndex } from '../src/composables/useDialogA11y.ts'
-import { dialogTeleportTarget } from '../src/components/ui/dialog-host.ts'
 
 test('Tab wraps from the last control to the first, Shift+Tab the reverse', () => {
   assert.equal(nextTrapIndex(3, 2, false), 0)
@@ -29,23 +28,21 @@ test('focusable selector covers inputs, selects, links and tabindex but not disa
   }
 })
 
-// 遮罩範圍：Dialog 掛到面板根元素，不受所在卡片（position: relative）或捲動區裁切。
+// 遮罩範圍：Dialog 掛到面板的專用掛載點，不受所在卡片（position: relative）或捲動區裁切。
 
-test('a dialog teleports to the panel host unless it is nested in another dialog', () => {
-  const host = { id: 'panel' }
-  assert.equal(dialogTeleportTarget(host, false), host)
-  assert.equal(dialogTeleportTarget(host, true), null)
-  assert.equal(dialogTeleportTarget(null, false), null)
-  assert.equal(dialogTeleportTarget(undefined, false), null)
-})
-
-test('the panel provides its root as the dialog host and Dialog teleports its scrim there', () => {
+test('the dialog host is an element of its own with no Vue children, and every dialog teleports its scrim there', () => {
   const read = (name: string) => readFileSync(new URL(`../src/components/${name}`, import.meta.url), 'utf8')
-  const dialog = read('ui/Dialog.vue')
-  assert.match(dialog, /<Teleport :to="teleportTarget \?\? 'body'" :disabled="!teleportTarget">\s*<Transition name="dialog">\s*<div v-if="open" ref="scopeRef" class="scrim"/)
-  assert.match(dialog, /provide\(DIALOG_NESTED_KEY, true\)/)
-  assert.match(read('StatusPanel.vue'), /provide\(DIALOG_HOST_KEY, panelRoot\)/)
-  assert.match(read('StatusPanel.vue'), /<div ref="panelRoot" class="status-panel"/)
+  for (const [file, scrim] of [['ui/Dialog.vue', 'scopeRef'], ['plugin-panel/PluginInstallSheet.vue', 'scrimRef']]) {
+    assert.match(read(file), new RegExp(`<Teleport v-bind="teleport">\\s*<Transition name="\\w+">\\s*<div v-if="open[^"]*" ref="${scrim}"`), file)
+  }
+  // 掛進 Vue 會增減子節點的元素，切換頁面時 insertBefore 會拿到已移除的節點，整個面板變空白。
+  const panel = read('StatusPanel.vue')
+  const host = /provide\(DIALOG_HOST_KEY, (\w+)\)/.exec(panel)?.[1]
+  assert.ok(host)
+  assert.match(panel, new RegExp(`<div ref="${host}" class="dialog-host" />\\s*</div>\\s*</template>`))
+  // 換頁只發生在這一層裡面，對話框停用的是這一層本身。
+  assert.match(panel, /<div class="panel-content">[\s\S]*<\/div>\s*<slot \/>\s*<div ref="/)
+  assert.match(read('StatusPanel.css'), /\.panel-content,\n\.dialog-host \{\s*display: contents;/)
 })
 
 
@@ -58,7 +55,6 @@ test('Dialog keeps the header and footer outside the scrolling body', () => {
   const footer = template.indexOf('<footer')
   assert.ok(head >= 0 && head < bodyOpen && bodyOpen < template.indexOf('<slot />') && template.indexOf('<slot />') < bodyClose && bodyClose < footer)
   assert.ok(template.indexOf('class="description"') > bodyOpen && template.indexOf('class="description"') < bodyClose)
-  assert.ok(template.indexOf('<slot name="overlay" />') > footer)
   assert.match(dialog, /\.dialog \{[^}]*overflow: hidden;/)
   assert.match(dialog, /\.body \{[^}]*min-height: 0;[^}]*overflow-y: auto;/)
   assert.match(dialog, /\.size-full > \.body \{\s*overflow: hidden;/)

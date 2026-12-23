@@ -8,7 +8,7 @@ export type { AgentConfigDirIgnoredReason, AgentConfigDirVariable }
 
 // 檔案系統操作只屬於主行程，不可放進 renderer 也會載入的 AGENT_FAMILY_REGISTRY。
 
-export type AgentConfigDirKind = 'claude' | 'codex' | 'opencode'
+export type AgentConfigDirKind = 'claude' | 'codex' | 'opencode' | 'gemini'
 
 interface AgentConfigDirSpec {
   variable: AgentConfigDirVariable
@@ -24,6 +24,8 @@ export const AGENT_CONFIG_DIR_SPECS = Object.freeze({
   codex: Object.freeze({ variable: 'CODEX_HOME', defaultSegments: ['.codex'], envSuffix: [], mustExist: true }),
   // OpenCode 在 Windows 也用 XDG 規則（~/.config/opencode），不是 %APPDATA%。
   opencode: Object.freeze({ variable: 'XDG_CONFIG_HOME', defaultSegments: ['.config', 'opencode'], envSuffix: ['opencode'], mustExist: false }),
+  // GEMINI_CLI_HOME 取代的是家目錄。
+  gemini: Object.freeze({ variable: 'GEMINI_CLI_HOME', defaultSegments: ['.gemini'], envSuffix: ['.gemini'], mustExist: false }),
 } as const satisfies Record<AgentConfigDirKind, AgentConfigDirSpec>)
 
 export const AGENT_CONFIG_DIR_VARIABLES: readonly AgentConfigDirVariable[] = Object.freeze(
@@ -83,6 +85,7 @@ export function resolveAgentConfigDirs(deps: AgentConfigDirDeps): ResolvedAgentC
     claude: resolveAgentConfigDir('claude', deps),
     codex: resolveAgentConfigDir('codex', deps),
     opencode: resolveAgentConfigDir('opencode', deps),
+    gemini: resolveAgentConfigDir('gemini', deps),
   })
 }
 

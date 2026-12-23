@@ -51,7 +51,10 @@ function fixture() {
   const preferences = {
     get: () => ({ developerMode: true }),
     getPlugin: () => ({ enabled: true, grantedHosts: ['api.example.com'] }),
-    updatePlugin: (pluginId: string) => { calls.push(`preferences:update:${pluginId}`) },
+    updatePlugin: (pluginId: string) => {
+      calls.push(`preferences:update:${pluginId}`)
+      return { preferences: null, replaced: { enabled: true, grantedHosts: [] } }
+    },
     removePlugin: (pluginId: string) => {
       if (failures.preferences) throw new Error('read-only')
       calls.push(`preferences:remove:${pluginId}`)
@@ -70,9 +73,9 @@ function fixture() {
         calls.push(`secrets:remove:${id}`)
       },
     },
-    broker: { removePlugin: (id: string, keepData: boolean) => { calls.push(`broker:remove:${id}:${keepData}`) }, listLogs: () => [], listDiagnostics: () => [] },
+    broker: { ...memory, removePlugin: (id: string, keepData: boolean) => { calls.push(`broker:remove:${id}:${keepData}`) }, listLogs: () => [], listDiagnostics: () => [] },
     feed: { clear: (id: string) => { calls.push(`feed:clear:${id}`); return 1 }, clearPlugin: () => {} },
-    hostGrants: memory, localPorts: memory, externalLinks: memory, network: memory, commands: memory, messageGuard: memory,
+    hostGrants: memory, localPorts: memory, externalLinks: memory, network: memory, commands: memory, messageGuard: memory, badges: memory, eventSource: memory,
     themes: { removePlugin: (id: string) => { calls.push(`forget:${id}`) } },
   } as unknown as PluginSuite
   const plugins = createPluginOperations({
@@ -83,6 +86,7 @@ function fixture() {
       preferences: () => null,
       markEnabled: () => {},
       markDisabled: () => {},
+      retire: () => {},
       panelSnapshot: async () => ({ ok: true, value: { preferences: DEFAULT_PLUGIN_PREFERENCES, plugins: [panelPlugin] } }),
     },
     sync: async () => { calls.push('host:sync') },

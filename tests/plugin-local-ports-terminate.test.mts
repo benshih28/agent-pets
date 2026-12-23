@@ -211,7 +211,7 @@ test('every protected rule returns process_protected without showing a dialog', 
 
 test('the protected registry is case-insensitive, ignores .exe and matches prefixes only at the start', () => {
   for (const name of ['wslrelay.exe', 'WSLHOST.EXE', 'wslservice.exe', 'vmmem', 'vmmemWSL', 'ControlCenter', 'rapportd', 'sharingd',
-    'com.docker.backend', 'com.docker.backend.exe', 'com.docker.vpnkit', 'Docker Desktop', 'Docker Desktop.exe', 'OrbStack', 'limactl', 'qemu-system-x86_64']) {
+    'com.docker.backend', 'com.docker.backend.exe', 'com.docker.vpnkit', 'Docker Desktop', 'Docker Desktop.exe', 'OrbStack', 'limactl', 'rootlesskit', 'rootlessport', 'docker-proxy', 'slirp4netns', 'pasta', 'pasta.avx2', 'gvproxy', 'vpnkit', 'conmon', 'containerd', 'OrbStack Helper', 'systemd', 'qemu-system-x86_64']) {
     assert.equal(isProtectedProcessName(name), true, name)
   }
   for (const name of ['node', 'python', 'my-qemu-system-x', 'vmmem2', 'sharingd2', 'docker']) assert.equal(isProtectedProcessName(name), false, name)
@@ -525,4 +525,15 @@ test('process control (POSIX): the start time is re-read right before the signal
   const denied = createProcessControl({ platform: 'linux', kill: () => { throw Object.assign(new Error('x'), { code: 'EPERM' }) } })
   assert.equal(denied.isAlive(10), true)
   assert.equal(createProcessControl({ platform: 'linux', kill: () => {} }).isAlive(1), false)
+})
+
+test('replacing the plugin while its dialog is open ends the operation and every token it was given', async () => {
+  const harness = setup()
+  const id = await idOf(harness, 5173)
+  harness.setOnConfirm(() => harness.controller.clearPlugin('plugin-a'))
+  assert.deepEqual(await terminate(harness, id), { ok: false, error: 'disabled' })
+  assert.deepEqual(harness.signals, [])
+  harness.setOnConfirm(null)
+  assert.deepEqual(await terminate(harness, id), { ok: false, error: 'entry_stale' })
+  assert.deepEqual(await terminate(harness, await idOf(harness, 5173)), { ok: true, value: { result: 'terminated' } })
 })

@@ -31,7 +31,7 @@ test('the table matches the joins it replaced', () => {
   for (const [key, name] of Object.entries(USER_DATA_ENTRIES)) {
     assert.equal(paths[key as keyof typeof USER_DATA_ENTRIES], join(root, name), key)
   }
-  assert.equal(paths.pluginVersionRoot('example.plugin', '1.2.3'), resolve(root, 'plugins', 'example.plugin', '1.2.3'))
+  assert.equal(paths.pluginRoot('example.plugin'), resolve(root, 'plugins', 'example.plugin'))
   assert.ok(Object.isFrozen(paths))
 })
 

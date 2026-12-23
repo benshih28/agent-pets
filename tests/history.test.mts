@@ -873,3 +873,15 @@ test('history v4 migration marks a session with a success event as succeeded', (
   const session = rawDatabase(repaired).prepare('SELECT terminal_state, ended_at, pet_id FROM sessions').get()!
   assert.deepEqual([session.terminal_state, session.ended_at, session.pet_id], ['success', now, 'aang-airbender'])
 })
+
+test('a usage time ahead of the clock does not replace the current block', (t) => {
+  const now = Date.UTC(2026, 7, 13, 10, 30, 0)
+  const store = new HistoryStore(databasePath(t).filePath, { now: () => now })
+  t.after(() => store.close())
+  const base = { adapterId: 'claude-code', agentId: 'claude', quality: 'exact' as const, output: 0, model: 'm' }
+  store.recordTokenUsageBatch([
+    { ...base, sourceEventId: 'now', occurredAt: now - 60_000, input: 7 },
+    { ...base, sourceEventId: 'ahead', occurredAt: now + 6 * 60 * 60_000, input: 100 },
+  ])
+  assert.deepEqual(store.getSummary().usageBlocks.map(block => block.tokenInput), [7])
+})

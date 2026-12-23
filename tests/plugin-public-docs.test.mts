@@ -39,7 +39,7 @@ test('example panel pages take every colour, radius and font from the --ap-* the
     const script = fs.readFileSync(path.join(ui, 'panel.js'), 'utf8')
     assert.match(script, /api\.theme\.onDidChange\(/, `${example.name} follows theme mode changes`)
   }
-  assert.equal(pages, 3)
+  assert.equal(pages, 4)
 })
 
 test('P16 public examples cover the documented timer APIs and skin-only package', () => {
@@ -187,7 +187,7 @@ test('public manifest schema required keys and enums match the runtime validator
   }
   assert.deepEqual(schema.required, ['id', 'name', 'version', 'apiVersion', 'author', 'permissions', 'contributes'])
   assert.equal(schema.properties.apiVersion?.const, '1')
-  assert.deepEqual(Object.keys(schema.properties.permissions?.properties ?? {}).sort(), ['agentStatus', 'links', 'localPorts', 'network', 'schedule', 'secrets', 'storage'])
+  assert.deepEqual(Object.keys(schema.properties.permissions?.properties ?? {}).sort(), ['agentStatus', 'links', 'localPorts', 'network', 'quota', 'schedule', 'secrets', 'skills', 'storage', 'turns', 'usage'])
   assert.deepEqual(Object.keys(schema.properties.contributes?.properties ?? {}).sort(), ['badge', 'commands', 'eventSource', 'feed', 'panelThemes', 'panelView', 'reaction', 'settings', 'skins', 'tray'])
   const panelView = schema.properties.contributes?.properties?.panelView
   assert.match(panelView?.description ?? '', /sandboxed host view/)

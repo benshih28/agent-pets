@@ -17,6 +17,8 @@ export type LocalPortTokenVerification =
 export interface LocalPortTokenSigner {
   sign(pluginId: string, claim: LocalPortTokenClaim, issuedAt: number): string
   verify(pluginId: string, token: unknown, now: number): LocalPortTokenVerification
+  /** 已發給這個插件的 token 全部失效。 */
+  revoke(pluginId: string): void
 }
 
 function encode(value: unknown): string {
@@ -39,12 +41,14 @@ function parsePayload(payload: string): { issuedAt: number; claim: LocalPortToke
   return { issuedAt, claim: { pid, port, startedAt } }
 }
 
-// 金鑰只存在記憶體、每次啟動重新產生，所以 token 不能跨重啟，也不需要逐插件保存狀態。
+// 金鑰只存在記憶體、每次啟動重新產生，所以 token 不能跨重啟。
 export function createLocalPortTokenSigner(key: Buffer = randomBytes(32)): LocalPortTokenSigner {
+  const revoked = new Map<string, number>()
   function mac(pluginId: string, claim: LocalPortTokenClaim, issuedAt: number): Buffer {
-    return createHmac('sha256', key).update(JSON.stringify([pluginId, claim.pid, claim.port, claim.startedAt, issuedAt])).digest()
+    return createHmac('sha256', key).update(JSON.stringify([pluginId, revoked.get(pluginId) ?? 0, claim.pid, claim.port, claim.startedAt, issuedAt])).digest()
   }
   return {
+    revoke(pluginId) { revoked.set(pluginId, (revoked.get(pluginId) ?? 0) + 1) },
     sign(pluginId, claim, issuedAt) {
       return `${encode([issuedAt, claim.pid, claim.port, claim.startedAt])}.${mac(pluginId, claim, issuedAt).toString('base64url')}`
     },

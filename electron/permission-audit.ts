@@ -94,10 +94,16 @@ export function trimPermissionAuditOnStartup(filePath: string, legacyJsonPath?: 
   } catch {}
 }
 
+// 以行為單位保留最新的紀錄，不需要看得懂內容；讀不到就這次不修剪。
 function trimPermissionAudit(filePath: string): void {
-  const records = readPermissionAudit(filePath, MAX_AUDIT_RECORDS)
+  let lines: string[]
+  try {
+    lines = readTail(filePath, MAX_AUDIT_READ_BYTES).split('\n').filter(Boolean).slice(-MAX_AUDIT_RECORDS)
+  } catch {
+    return
+  }
   const tempPath = `${filePath}.${process.pid}.tmp`
-  fs.writeFileSync(tempPath, records.map((record) => JSON.stringify(record)).join('\n') + '\n', { encoding: 'utf8', mode: 0o600 })
+  fs.writeFileSync(tempPath, `${lines.join('\n')}\n`, { encoding: 'utf8', mode: 0o600 })
   renameSyncWithRetry(tempPath, filePath)
 }
 

@@ -26,6 +26,10 @@ export function usePanelNavigation() {
     backend()?.togglePanel()
   }
 
+  function openPanel() {
+    backend()?.openPanel()
+  }
+
   function setPanelPinned(pinned: boolean) {
     panelPinned.value = pinned
     backend()?.setPanelBlurLock({ pinned })
@@ -72,6 +76,7 @@ export function usePanelNavigation() {
     panelPinned,
     panelOpenCount,
     togglePanel,
+    openPanel,
     setPanelPinned,
     setPanelModalLock,
     closePanel,

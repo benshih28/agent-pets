@@ -115,6 +115,22 @@
         "agentStatus": {
           "type": "boolean"
         },
+        "usage": {
+          "description": "Daily and hourly token totals by agent and public model name. Needs Agent Pets 1.15.2.",
+          "type": "boolean"
+        },
+        "quota": {
+          "description": "Codex and Claude quota percentages and reset times. Needs Agent Pets 1.15.2.",
+          "type": "boolean"
+        },
+        "turns": {
+          "description": "When recent turns started and ended, and how they ended. Needs Agent Pets 1.15.2.",
+          "type": "boolean"
+        },
+        "skills": {
+          "description": "Names, descriptions and locations of the skills installed for AI tools. Cannot be combined with network or links, so the data cannot leave the device. Needs Agent Pets 1.15.2.",
+          "type": "boolean"
+        },
         "localPorts": {
           "description": "Lists local TCP listening ports. Cannot be combined with network or links, so the data cannot leave the device.",
           "type": "object",
@@ -151,6 +167,32 @@
               }
             ]
           }
+        }
+      },
+      "if": {
+        "properties": {
+          "skills": {
+            "const": true
+          }
+        },
+        "required": [
+          "skills"
+        ]
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "network"
+              ]
+            },
+            {
+              "required": [
+                "links"
+              ]
+            }
+          ]
         }
       }
     },

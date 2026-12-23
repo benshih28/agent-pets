@@ -1323,7 +1323,8 @@ export function checkPanelThemeUserImage(bytes: Uint8Array): PanelThemeImageChec
 
 export interface PanelThemeSourcePlugin {
   pluginId: string
-  version: string
+  /** 每次安裝都不同；圖片與字型的網址因此不會沿用上一次安裝的快取。 */
+  revision: string
   pluginName: PluginLocalizedText
   available: boolean
   unavailableReason?: Exclude<PanelThemeUnavailableReason, 'theme_removed'>
@@ -1331,8 +1332,8 @@ export interface PanelThemeSourcePlugin {
 }
 
 export interface PanelThemeAssetResolver {
-  packagedUrl(kind: 'image' | 'font', pluginId: string, version: string, relativePath: string): string
-  fontAlias(pluginId: string, version: string, themeId: string, fontId: string): string
+  packagedUrl(kind: 'image' | 'font', pluginId: string, revision: string, relativePath: string): string
+  fontAlias(pluginId: string, revision: string, themeId: string, fontId: string): string
   userImageUrl(pluginId: string, file: string): string | null
 }
 
@@ -1393,7 +1394,7 @@ function backgroundState(background: ResolvedPanelThemeBackground, imageUrl: (sr
 }
 
 function catalogEntry(source: PanelThemeSourcePlugin, theme: ResolvedPanelTheme, store: PanelThemeStoreData, resolver: PanelThemeAssetResolver): PanelThemeCatalogEntry {
-  const alias = (fontId: string) => resolver.fontAlias(source.pluginId, source.version, theme.id, fontId)
+  const alias = (fontId: string) => resolver.fontAlias(source.pluginId, source.revision, theme.id, fontId)
   const modes: PanelThemeCatalogEntry['modes'] = {}
   for (const mode of MODES) {
     const resolved = theme.modes[mode]
@@ -1401,7 +1402,7 @@ function catalogEntry(source: PanelThemeSourcePlugin, theme: ResolvedPanelTheme,
     const state: PanelThemeModeState = {
       properties: colorProperties(resolved.colors),
       ...(resolved.petStatus ? { petStatus: petStatusProperties(resolved.petStatus) } : {}),
-      background: backgroundState(resolved.background, src => resolver.packagedUrl('image', source.pluginId, source.version, src)),
+      background: backgroundState(resolved.background, src => resolver.packagedUrl('image', source.pluginId, source.revision, src)),
     }
     if (resolved.userImage) {
       const stored = store.userImages[source.pluginId]?.[theme.id]?.[mode]
@@ -1435,7 +1436,7 @@ function catalogEntry(source: PanelThemeSourcePlugin, theme: ResolvedPanelTheme,
       properties: panelThemeSharedProperties(theme, alias),
       fonts: theme.fonts.map(face => ({
         alias: alias(face.id),
-        url: resolver.packagedUrl('font', source.pluginId, source.version, face.src),
+        url: resolver.packagedUrl('font', source.pluginId, source.revision, face.src),
         weight: face.weight,
         style: face.style,
       })),

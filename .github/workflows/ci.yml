@@ -32,7 +32,7 @@ jobs:
         run: |
           files=$(git diff --name-only HEAD^1 HEAD)
           printf '%s\n' "$files"
-          if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -Ev '^docs/|\.md$|^LICENSE$' > /dev/null; then
+          if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -Ev '\.md$|^docs/.*\.(png|webp)$|^LICENSE$' > /dev/null; then
             echo "code=false" >> "$GITHUB_OUTPUT"
           else
             echo "code=true" >> "$GITHUB_OUTPUT"
@@ -94,6 +94,12 @@ jobs:
 
       - name: Electron smoke test
         run: xvfb-run -a pnpm run test:smoke
+
+      - name: Plugin data access in a real Electron
+        run: xvfb-run -a node scripts/e2e-plugin-data.mjs
+
+      - name: Panel dialogs and permission bubble layout in a real Electron
+        run: xvfb-run -a node scripts/e2e-ui-layout.mjs
 
       # 原本只在 release 才檢查；提早在 PR 失敗，避免 release 建置到一半才發現
       - name: Check renderer bundle size budget

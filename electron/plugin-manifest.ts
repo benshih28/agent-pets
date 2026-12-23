@@ -1,3 +1,4 @@
+import { readsIsolatedHostData } from '#shared/utils/plugin-host-data.ts'
 import { normalizePlainText } from '#shared/utils/plain-text.ts'
 import { isWithinBounds, PLUGIN_RESOURCE_BOUNDS } from '#shared/types/plugin-resources.ts'
 import { isIP } from 'node:net'
@@ -349,7 +350,7 @@ function parseManifest(value: unknown): PluginManifest {
   if (value.icon !== undefined && !icon) reject('invalid_path')
 
   if (!isRecord(value.permissions) || !hasOnlyKeys(value.permissions, [
-    'network', 'links', 'secrets', 'schedule', 'storage', 'agentStatus', 'localPorts',
+    'network', 'links', 'secrets', 'schedule', 'storage', 'agentStatus', 'usage', 'quota', 'turns', 'skills', 'localPorts',
   ])) reject('invalid_permissions')
   const permissions: PluginManifest['permissions'] = {}
   if (value.permissions.network !== undefined) {
@@ -388,7 +389,7 @@ function parseManifest(value: unknown): PluginManifest {
       || !isWithinBounds(schedule.minIntervalSec, PLUGIN_RESOURCE_BOUNDS.scheduleMinIntervalSeconds)) reject('invalid_permissions')
     permissions.schedule = { minIntervalSec: schedule.minIntervalSec as number }
   }
-  for (const key of ['storage', 'agentStatus'] as const) {
+  for (const key of ['storage', 'agentStatus', 'usage', 'quota', 'turns', 'skills'] as const) {
     const permission = value.permissions[key]
     if (permission !== undefined) {
       if (typeof permission !== 'boolean') reject('invalid_permissions')
@@ -399,14 +400,14 @@ function parseManifest(value: unknown): PluginManifest {
     const localPorts = value.permissions.localPorts
     if (!isRecord(localPorts) || !hasOnlyKeys(localPorts, ['list', 'openInBrowser', 'terminate']) || localPorts.list !== true
       || (localPorts.openInBrowser !== undefined && typeof localPorts.openInBrowser !== 'boolean')
-      || (localPorts.terminate !== undefined && typeof localPorts.terminate !== 'boolean')
-      || permissions.network || permissions.links) reject('invalid_permissions')
+      || (localPorts.terminate !== undefined && typeof localPorts.terminate !== 'boolean')) reject('invalid_permissions')
     permissions.localPorts = {
       list: true,
       ...(localPorts.openInBrowser === undefined ? {} : { openInBrowser: localPorts.openInBrowser }),
       ...(localPorts.terminate === undefined ? {} : { terminate: localPorts.terminate }),
     }
   }
+  if (readsIsolatedHostData(permissions) && (permissions.network || permissions.links)) reject('invalid_permissions')
   const secretSet = new Set(permissions.secrets ?? [])
 
   if (!isRecord(value.contributes) || !hasOnlyKeys(value.contributes, Object.keys(PLUGIN_CONTRIBUTION_REGISTRY))) {

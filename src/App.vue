@@ -125,7 +125,7 @@ onMounted(() => {
         onboardingFirstRun.value = true
         store.openSetupWizard()
       } else {
-        window.setTimeout(() => backend()?.togglePanel(), 1500)
+        window.setTimeout(() => backend()?.openPanel(), 1500)
       }
     })
   }
@@ -194,13 +194,14 @@ onUnmounted(() => {
 <template>
   <div class="app-container">
     <template v-if="isPanelWindow">
-      <StatusPanel />
-      <Transition name="wizard">
-        <SetupWizard v-if="store.showWizard" :first-run="onboardingFirstRun" @close="closeWizard" />
-      </Transition>
-      <Transition name="wizard">
-        <ProjectMcpPanel v-if="store.showProjectMcpPanel" @close="store.closeProjectMcpPanel()" />
-      </Transition>
+      <StatusPanel>
+        <Transition name="wizard">
+          <SetupWizard v-if="store.showWizard" :first-run="onboardingFirstRun" @close="closeWizard" />
+        </Transition>
+        <Transition name="wizard">
+          <ProjectMcpPanel v-if="store.showProjectMcpPanel" @close="store.closeProjectMcpPanel()" />
+        </Transition>
+      </StatusPanel>
     </template>
     <template v-else>
       <DesktopPet />

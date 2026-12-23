@@ -12,7 +12,6 @@ function headerCase(name: string): string {
   return name.replace(/(^|-)([a-z])/g, (_match, dash: string, letter: string) => dash + letter.toUpperCase())
 }
 
-// OpenCode exposes no "user prompt submitted" hook, so the pet won't show "thinking" until the first tool call: a known gap, not a bug.
 // plugin 跑在 OpenCode 裡、一律連預設埠。
 export function openCodePluginContent(source: 'opencode-desktop' | 'opencode-cli'): string {
   return `import http from 'http';
@@ -25,8 +24,12 @@ const SOURCE = '${source}';
 const instanceId = 'opencode-' + process.pid + '-' + Date.now() + '-' + randomBytes(6).toString('hex');
 const eventTokenPath = path.join(os.homedir(), '${DEPLOY_DIR_NAME}', '${DEPLOY_FILES.eventToken}');
 const permissionTokenPath = path.join(os.homedir(), '${DEPLOY_DIR_NAME}', '${DEPLOY_FILES.permissionToken}');
-let currentState = null;
-let stateTimer = null;
+const MAX_SESSION_STATES = 200;
+const RESULT_REPEAT_MS = 4000;
+const sessionStates = new Map();
+const sessionPrompts = new Map();
+const MAX_CHILD_SESSIONS = 200;
+const childSessions = new Set();
 const activePermissions = new Map();
 const decisionResults = new Map();
 
@@ -97,17 +100,54 @@ function sendEvent(sessionId, state, toolName, originalEvent, projectPath) {
     originalEvent,
     project: projectPath,
     host: HOST_HINTS,
+    subagent: childSessions.has(sessionId) || undefined,
   });
 }
 
+function rememberChildSession(info) {
+  if (!info || !info.id || !info.parentID) return;
+  childSessions.delete(info.id);
+  childSessions.add(info.id);
+  if (childSessions.size > MAX_CHILD_SESSIONS) childSessions.delete(childSessions.values().next().value);
+}
+
 function setState(sessionId, state, toolName, originalEvent, projectPath) {
-  if (state === currentState) return;
-  currentState = state;
-  if (stateTimer) clearTimeout(stateTimer);
-  if (state === 'success' || state === 'error') {
-    stateTimer = setTimeout(() => { currentState = null; }, 4000);
-  }
+  const key = sessionId || 'unknown';
+  const now = performance.now();
+  const previous = sessionStates.get(key);
+  const repeated = previous !== undefined && previous.state === state
+    && !((state === 'success' || state === 'error') && now - previous.at >= RESULT_REPEAT_MS);
+  sessionStates.delete(key);
+  sessionStates.set(key, repeated ? previous : { state, at: now });
+  if (sessionStates.size > MAX_SESSION_STATES) sessionStates.delete(sessionStates.keys().next().value);
+  if (repeated) return;
   sendEvent(sessionId, state, toolName, originalEvent, projectPath);
+}
+
+function promptOf(sessionId) {
+  const key = sessionId || 'unknown';
+  const prompt = sessionPrompts.get(key) || { waiting: false, running: false };
+  sessionPrompts.delete(key);
+  sessionPrompts.set(key, prompt);
+  if (sessionPrompts.size > MAX_SESSION_STATES) sessionPrompts.delete(sessionPrompts.keys().next().value);
+  return prompt;
+}
+
+// A prompt message says nothing about the state: the session may be compacting, waiting for a
+// permission, or only storing context. The turn starts when the session is busy with the prompt.
+function setBusy(sessionId, originalEvent, projectPath) {
+  const prompt = promptOf(sessionId);
+  const starts = prompt.waiting && !prompt.running;
+  prompt.waiting = false;
+  if (!starts) return setState(sessionId, 'thinking', undefined, originalEvent, projectPath);
+  prompt.running = true;
+  sessionStates.delete(sessionId || 'unknown');
+  setState(sessionId, 'thinking', undefined, 'chat.message', projectPath);
+}
+
+function setStopped(sessionId, state, originalEvent, projectPath) {
+  promptOf(sessionId).running = false;
+  setState(sessionId, state, undefined, originalEvent, projectPath);
 }
 
 function permissionPost(pathname, value) {
@@ -234,6 +274,9 @@ async function resolvePermission(properties) {
 const DesktopPetPlugin = async ({ client, project, directory }) => {
   const projectPath = project && (project.worktree || project.path) || directory;
   return {
+  'chat.message': async (input) => {
+    promptOf(input && input.sessionID).waiting = true;
+  },
   'tool.execute.before': async (input) => {
     setState(input && input.sessionID, 'tool-running', input && input.tool, 'tool.execute.before', projectPath);
   },
@@ -249,18 +292,27 @@ const DesktopPetPlugin = async ({ client, project, directory }) => {
         switch (event.properties.status.type) {
           case 'busy':
           case 'retry':
-            setState(sessionId, 'thinking', undefined, event.type, projectPath);
+            setBusy(sessionId, event.type, projectPath);
             break;
           case 'idle':
-            setState(sessionId, 'idle', undefined, event.type, projectPath);
+            setStopped(sessionId, 'idle', event.type, projectPath);
             break;
         }
         break;
       case 'session.idle':
-        setState(sessionId, 'idle', undefined, event.type, projectPath);
+        setStopped(sessionId, 'idle', event.type, projectPath);
         break;
       case 'session.error':
-        setState(sessionId, 'error', undefined, event.type, projectPath);
+        // The user pressed stop: not a failure, and not a finished turn either.
+        if (event.properties.error && event.properties.error.name === 'MessageAbortedError') {
+          setStopped(sessionId, 'idle', 'session.aborted', projectPath);
+        } else {
+          setStopped(sessionId, 'error', event.type, projectPath);
+        }
+        break;
+      case 'session.created':
+      case 'session.updated':
+        rememberChildSession(event.properties.info);
         break;
       case 'permission.updated':
       case 'permission.asked':

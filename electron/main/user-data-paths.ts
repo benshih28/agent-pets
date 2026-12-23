@@ -21,7 +21,7 @@ export type UserDataEntry = keyof typeof USER_DATA_ENTRIES
 
 export type UserDataPaths = Readonly<Record<UserDataEntry, string>> & {
   readonly root: string
-  pluginVersionRoot(pluginId: string, version: string): string
+  pluginRoot(pluginId: string): string
 }
 
 export function createUserDataPaths(root: string): UserDataPaths {
@@ -32,7 +32,7 @@ export function createUserDataPaths(root: string): UserDataPaths {
     ...entries,
     root,
     // 用 `resolve` 而非 `join`：與插件 protocol 的路徑包含檢查一致。
-    pluginVersionRoot: (pluginId: string, version: string) => resolve(root, USER_DATA_ENTRIES.plugins, pluginId, version),
+    pluginRoot: (pluginId: string) => resolve(root, USER_DATA_ENTRIES.plugins, pluginId),
   })
 }
 

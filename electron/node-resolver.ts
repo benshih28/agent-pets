@@ -39,8 +39,8 @@ export interface NodeResolverDeps {
   platform: NodeJS.Platform
   env: NodeJS.ProcessEnv
   exists(target: string): boolean
-  runSync(file: string, args: string[], timeoutMs: number, cwd?: string): string
-  run(file: string, args: string[], timeoutMs: number, cwd?: string): Promise<string>
+  runSync(file: string, args: string[], timeoutMs: number): string
+  run(file: string, args: string[], timeoutMs: number): Promise<string>
   now(): number
   cwd?(): string
 }
@@ -50,9 +50,9 @@ export function defaultNodeResolverDeps(): NodeResolverDeps {
     platform: process.platform,
     env: process.env,
     exists: target => fs.existsSync(target),
-    runSync: (file, args, timeout, cwd) => execFileSync(file, args, { encoding: 'utf-8', timeout, stdio: ['ignore', 'pipe', 'ignore'], ...(cwd ? { cwd } : {}) }),
-    run: (file, args, timeout, cwd) => new Promise((resolve, reject) => {
-      execFile(file, args, { encoding: 'utf-8', timeout, ...(cwd ? { cwd } : {}) }, (error, stdout) => (error ? reject(error) : resolve(stdout)))
+    runSync: (file, args, timeout) => execFileSync(file, args, { encoding: 'utf-8', timeout, stdio: ['ignore', 'pipe', 'ignore'] }),
+    run: (file, args, timeout) => new Promise((resolve, reject) => {
+      execFile(file, args, { encoding: 'utf-8', timeout }, (error, stdout) => (error ? reject(error) : resolve(stdout)))
     }),
     cwd: () => process.cwd(),
     now: () => Date.now(),
@@ -99,14 +99,7 @@ export function createNodeResolver(deps: NodeResolverDeps = defaultNodeResolverD
     return info
   }
 
-  // where.exe searches the current directory before PATH, so it runs from the system directory.
-  const windowsSystemDir = (): string => pathWin32.join(deps.env.SystemRoot || deps.env.windir || 'C:\\Windows', 'System32')
-
-  const shellInvocations = (): Array<[string, string[], string | undefined]> => {
-    if (deps.platform === 'win32') return [[pathWin32.join(windowsSystemDir(), 'where.exe'), ['node.exe'], windowsSystemDir()]]
-    const shell = deps.env.SHELL || '/bin/zsh'
-    return [[shell, ['-lc', 'command -v node'], undefined], [shell, ['-ilc', 'command -v node'], undefined]]
-  }
+  const shellInvocations = (): Array<[string, string[]]> => deps.platform === 'win32' ? [] : ['-lc', '-ilc'].map(flags => [deps.env.SHELL || '/bin/zsh', [flags, 'command -v node']])
 
   const isUntrustedWindowsLocation = (candidate: string): boolean => {
     const normalize = (value: string) => pathWin32.normalize(value).replace(/[\\/]+$/, '').toLowerCase()
@@ -117,17 +110,21 @@ export function createNodeResolver(deps: NodeResolverDeps = defaultNodeResolverD
     return /(^|\\)(downloads|temp|tmp)(\\|$)/.test(directory)
   }
 
-  const knownLocations = (): string[] => (
-    deps.platform === 'win32' ? windowsCandidates(deps.env) : POSIX_CANDIDATES
-  ).filter(candidate => deps.exists(candidate))
+  const usable = (candidate: string): boolean => (deps.platform === 'win32'
+    ? pathWin32.isAbsolute(candidate) && !isUntrustedWindowsLocation(candidate)
+    : path.posix.isAbsolute(candidate)) && deps.exists(candidate)
+
+  // Windows 的 GUI app 拿得到完整 PATH，直接看檔案就好；問 where.exe 會在電腦忙時逾時，改用到別的 Node。
+  const knownLocation = (): string | null => (deps.platform === 'win32'
+    ? [
+        ...(deps.env.PATH ?? '').split(';').map(entry => entry.trim().replace(/^"(.*)"$/, '$1')).filter(Boolean).map(entry => pathWin32.join(entry, 'node.exe')),
+        ...windowsCandidates(deps.env),
+      ]
+    : POSIX_CANDIDATES).find(usable) ?? null
 
   const pickFromOutput = (output: string): string | null => {
-    const candidates = deps.platform === 'win32'
-      ? output.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
-      : [lastLine(output)].filter((line): line is string => Boolean(line))
-    const isAbs = deps.platform === 'win32' ? path.win32.isAbsolute : path.posix.isAbsolute
-    return candidates.find(candidate => isAbs(candidate) && deps.exists(candidate)
-      && !(deps.platform === 'win32' && isUntrustedWindowsLocation(candidate))) ?? null
+    const candidate = lastLine(output)
+    return candidate && usable(candidate) ? candidate : null
   }
 
   const versionSync = (nodePath: string): string | null => {
@@ -146,13 +143,13 @@ export function createNodeResolver(deps: NodeResolverDeps = defaultNodeResolverD
     resolveSync(): NodeInfo | null {
       const hit = fresh()
       if (hit) return hit
-      for (const [file, args, cwd] of shellInvocations()) {
+      for (const [file, args] of shellInvocations()) {
         try {
-          const found = pickFromOutput(deps.runSync(file, args, SHELL_TIMEOUT_MS, cwd))
+          const found = pickFromOutput(deps.runSync(file, args, SHELL_TIMEOUT_MS))
           if (found) return remember(found, versionSync(found))
         } catch { /* try the next strategy */ }
       }
-      const known = knownLocations()[0]
+      const known = knownLocation()
       return known ? remember(known, versionSync(known)) : null
     },
 
@@ -168,17 +165,16 @@ export function createNodeResolver(deps: NodeResolverDeps = defaultNodeResolverD
 
     async resolve(): Promise<NodeInfo | null> {
       const hit = fresh()
-      if (hit?.version) return hit
-      let found: string | null = hit?.path ?? null
-      if (!found) {
-        for (const [file, args, cwd] of shellInvocations()) {
-          try {
-            found = pickFromOutput(await deps.run(file, args, SHELL_TIMEOUT_MS, cwd))
-            if (found) break
-          } catch { /* try the next strategy */ }
-        }
+      // 不能用的結果要重找：上次可能是 shell 逾時才退到別的 Node，使用者也可能剛裝好新版。
+      if (hit?.supported) return hit
+      let found: string | null = null
+      for (const [file, args] of shellInvocations()) {
+        try {
+          found = pickFromOutput(await deps.run(file, args, SHELL_TIMEOUT_MS))
+          if (found) break
+        } catch { /* try the next strategy */ }
       }
-      found ??= knownLocations()[0] ?? null
+      found ??= knownLocation()
       if (!found) return null
       return remember(found, await version(found))
     },

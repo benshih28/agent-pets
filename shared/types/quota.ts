@@ -6,6 +6,8 @@ export interface QuotaWindow {
   usedPercent: number
   remainingPercent: number
   resetsAt?: string
+  /** 額度視窗的長度；來源沒有說明時省略。 */
+  windowMinutes?: number
   // The percentages are clamped to [0, 100]; this preserves the fact of the overage.
   overage?: boolean
 }

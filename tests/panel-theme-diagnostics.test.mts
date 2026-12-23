@@ -210,7 +210,6 @@ test('a deeply nested payload is rejected by the structural parse before anythin
   const userData = fs.realpathSync(tempDirectory(t, 'agent-pets-diagnostics-'))
   const runtime = new PanelThemeRuntime({
     userDataDirectory: userData,
-    pluginRoot: () => userData,
     readRegularFileWithin: async () => null,
     send: () => {},
     sendPetStatus: () => {},

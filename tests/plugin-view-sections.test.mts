@@ -12,7 +12,8 @@ import { PLUGIN_PANEL_CONTROLLER, type PluginPanelController } from '../src/comp
 Object.assign(globalThis, { localStorage: new FakeStorage() })
 installBackend(fakeElectronAPI().api as ElectronAPI)
 
-const { t } = await import('../src/i18n.ts')
+const { locale, t } = await import('../src/i18n.ts')
+const { joinNames } = await import('#shared/utils/plugin-host-data.ts')
 const { default: PluginTabContent } = await import('../src/components/status-panel/PluginTabContent.vue')
 const { default: PluginDetail } = await import('../src/components/plugin-panel/PluginDetail.vue')
 const { default: PluginInstallSheet } = await import('../src/components/plugin-panel/PluginInstallSheet.vue')
@@ -124,14 +125,14 @@ test('a confirm dialog focuses Cancel only when asked to, and marks both buttons
   }
 })
 
-function mountInstallSheet(plan: Record<string, unknown>) {
+function mountInstallSheet(plan: Record<string, unknown>, acknowledgements: string[] = []) {
   // 只提供安裝面板用到的成員。
   const controller = {
     shell: { busy: ref(false), displayFingerprint: (value?: string) => value ? `[${value}]` : '' },
     install: {
       pendingPlan: ref(null as unknown), pendingPluginName: ref('Alpha'),
       pendingPermissionSections: ref({ isUpdate: true, added: [], existing: [], existingCount: 0 }),
-      installAcknowledgements: ref([]), planKindLabel: () => '', confirmInstall: () => {},
+      installAcknowledgements: ref(acknowledgements), planKindLabel: () => '', confirmInstall: () => {},
     },
   }
   const mounted = mountComponent(PluginInstallSheet, {}, app => app.provide(PLUGIN_PANEL_CONTROLLER, controller as unknown as PluginPanelController))
@@ -147,6 +148,19 @@ test('installing over a changed signing key defaults focus to Cancel and shows b
   await nextTick()
   assert.deepEqual(await initialFocusOf(root, 'dialog'), ['[data-cancel]'])
   assert.ok(textOf(root).includes(t('pluginSignatureKeyChanged', { previous: '[old-key]', next: '[new-key]' })))
+  unmount()
+})
+
+test('installing a plugin that could send readable data out names the data and the sites, and waits for the acknowledgement', async () => {
+  const { root, unmount } = mountInstallSheet({
+    kind: 'new', developerMode: false, signatureStatus: 'valid', signatureChange: 'first-trust', addedPermissions: [],
+    dataEgress: { data: ['usage', 'stored'], hosts: ['a.example'], anySite: true },
+  }, ['data-egress'])
+  await nextTick()
+  const data = joinNames([t('plugins.dataUsage'), t('plugins.dataStored')], locale.value)
+  const hosts = joinNames(['a.example', t('plugins.egressAnySite')], locale.value)
+  assert.ok(textOf(root).includes(t('plugins.ackReasonEgress', { data, hosts })), textOf(root))
+  assert.deepEqual(findAll(root, node => 'data-confirm' in node.props).map(node => node.props.disabled), [true])
   unmount()
 })
 

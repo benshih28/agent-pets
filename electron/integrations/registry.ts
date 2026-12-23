@@ -28,7 +28,7 @@ const CONFIG_DIR_INSTALLS = {
   claude: claudeCodeInstaller,
   codex: codexInstaller,
   opencode: openCodeInstaller,
-} as const satisfies Record<AgentConfigDirKind, ConfigDirInstall>
+} as const satisfies Partial<Record<AgentConfigDirKind, ConfigDirInstall>>
 
 // The hook script (and Windows wrapper) is shared by Codex, Claude Code and Claude Desktop.
 // Remove it only when no remaining config still points at it.
@@ -139,7 +139,7 @@ export async function agentPresence(): Promise<{ codex: boolean, claude: boolean
   return { codex, claude, opencode: opencodeCli || opencodeDesktop }
 }
 
-export async function agentConfigDirStatus(kind: AgentConfigDirKind): Promise<AdapterConfigDirStatus> {
+export async function agentConfigDirStatus(kind: keyof typeof CONFIG_DIR_INSTALLS): Promise<AdapterConfigDirStatus> {
   const dir = currentAgentConfigDirs()[kind]
   const [, staleDir] = configDirLocations(dir)
   const { fileIn, isInstalled } = CONFIG_DIR_INSTALLS[kind]

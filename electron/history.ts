@@ -27,10 +27,11 @@ import {
 import { EventQueue, type HistoryQueuedEvent, type QueueCommit } from './history/queue.ts'
 import { recordQuotaSnapshot } from './history/quota.ts'
 import { HistoryRecorder } from './history/recorder.ts'
-import { clearHistory, pruneEvents, pruneExpired, pruneInBatches } from './history/retention.ts'
+import { clearHistory, pruneEvents, pruneExpired, pruneInBatches, type PruneStep } from './history/retention.ts'
 import { historySchemaSteps } from './history/schema.ts'
 import { SessionSearchIndex } from './history/search-index.ts'
 import { isHistorySessionId } from './history/session-query.ts'
+import { HOUR_MS, readUsageDayRows, readUsageHourRows, type UsageTotalsRow } from './history/usage-reads.ts'
 import { asInteger, type SqlitePragmaState, SqliteStore } from './storage/sqlite.ts'
 
 export interface HistoryStoreOptions {
@@ -39,6 +40,8 @@ export interface HistoryStoreOptions {
   /** Local UTC offset in minutes (+330 for India). */
   timezoneOffsetMinutes?: (timestamp: number) => number
   retentionDays?: number
+  /** 用量資料改變且交易提交後呼叫；一般事件與額度快照不會觸發。 */
+  onUsageChanged?: () => void
 }
 
 const MAX_RETENTION_DAYS = 3650
@@ -53,11 +56,15 @@ export class HistoryStore {
   private readonly now: () => number
   private readonly localDate: (timestamp: number) => string
   private readonly retentionDays: number
+  private readonly onUsageChanged: (() => void) | undefined
+  private usageRevision = 0
+  private usageDirty = false
 
   constructor(filePath: string, options: HistoryStoreOptions = {}) {
     this.database = new SqliteStore(filePath, { relaxedSync: true })
     this.now = options.now ?? Date.now
     this.localDate = options.localDate ?? localDateKey
+    this.onUsageChanged = options.onUsageChanged
     this.retentionDays = Math.min(MAX_RETENTION_DAYS, Math.max(1, Math.floor(options.retentionDays ?? DEFAULT_RETENTION_DAYS)))
     this.searchIndex = new SessionSearchIndex(this.database)
     const shared = { database: this.database, searchIndex: this.searchIndex, now: this.now, localDate: this.localDate }
@@ -81,7 +88,7 @@ export class HistoryStore {
       this.database.migrate(historySchemaSteps(this.database, this.searchIndex, this.localDate), this.now)
       pruneEvents(this.database, this.cutoff())
       const count = asInteger(this.database.prepare('SELECT COUNT(*) AS count FROM daily_stats').get()?.count)
-      if (count === 0) this.rebuildDailyStats()
+      if (count === 0) rebuildDailyStats(this.database, this.localDate)
     })
   }
 
@@ -103,11 +110,40 @@ export class HistoryStore {
 
   recordTokenUsage(record: HistoryTokenUsageRecord, receivedAt = this.now()): boolean {
     // Local logs describe the account, not the selected pet: a global bucket keeps token totals from dropping to zero on pet switch.
-    return this.recorder.recordTokenUsage(record, receivedAt)
+    const recorded = this.recorder.recordTokenUsage(record, receivedAt)
+    this.noteUsageChange(recorded)
+    return recorded
   }
 
   recordTokenUsageBatch(records: readonly HistoryTokenUsageRecord[], receivedAt = this.now()): number {
-    return this.recorder.recordTokenUsageBatch(records, receivedAt)
+    const imported = this.recorder.recordTokenUsageBatch(records, receivedAt)
+    this.noteUsageChange(imported > 0)
+    return imported
+  }
+
+  /** 同一個資料庫實例內，只有用量資料改變時遞增；快取要連同實例一起比對。 */
+  get usageVersion(): number {
+    return this.usageRevision
+  }
+
+  get inTransaction(): boolean {
+    return this.database.inTransaction
+  }
+
+  usageDayRows(from: string, to: string): UsageTotalsRow<string>[] {
+    return readUsageDayRows(this.database, from, to)
+  }
+
+  usageHourRows(from: number, to: number): UsageTotalsRow<number>[] {
+    return readUsageHourRows(this.database, from, to)
+  }
+
+  /**
+   * 第一個完整的 UTC 整點。匯入只收晚於界線（清除時間、保留期限取晚者）的紀錄，
+   * 修剪只刪早於保留期限的，所以嚴格晚於界線的資料都在；界線所在的那一小時不完整。
+   */
+  usageHourSince(): number {
+    return (Math.floor(this.localUsageSince(this.now()) / HOUR_MS) + 1) * HOUR_MS
   }
 
   recordQuotaSnapshot(value: unknown): boolean {
@@ -161,10 +197,13 @@ export class HistoryStore {
   clear(): void {
     this.queue.clear()
     clearHistory(this.database, this.searchIndex, this.now)
+    this.noteUsageChange(true)
   }
 
   prune(): number {
-    return pruneEvents(this.database, this.cutoff())
+    const { events, usage } = pruneEvents(this.database, this.cutoff())
+    this.noteUsageChange(usage)
+    return events
   }
 
   compact(): void {
@@ -174,6 +213,7 @@ export class HistoryStore {
 
   rebuildDailyStats(): void {
     rebuildDailyStats(this.database, this.localDate)
+    this.noteUsageChange(true)
   }
 
   quickCheck(): boolean {
@@ -186,9 +226,11 @@ export class HistoryStore {
     this.database.close()
   }
 
-  pruneBatch(limit = PRUNE_BATCH_ROWS): { events: number, sessions: number, more: boolean } {
+  pruneBatch(limit = PRUNE_BATCH_ROWS): PruneStep {
     this.flushQueued()
-    return pruneExpired(this.database, this.searchIndex, this.cutoff(), Math.max(1, Math.floor(limit)))
+    const step = pruneExpired(this.database, this.searchIndex, this.cutoff(), Math.max(1, Math.floor(limit)))
+    this.noteUsageChange(step.usage)
+    return step
   }
 
   pruneInBatches(
@@ -199,7 +241,15 @@ export class HistoryStore {
   }
 
   batch<T>(work: () => T): T {
-    return this.database.transaction(work)
+    let result: T
+    try {
+      result = this.database.transaction(work)
+    } catch (error) {
+      if (!this.database.inTransaction) this.usageDirty = false
+      throw error
+    }
+    this.noteUsageChange(false)
+    return result
   }
 
   queueEvent(event: AgentStatusEvent, petId = DEFAULT_PET_ID, onRecorded?: () => void): void {
@@ -228,6 +278,19 @@ export class HistoryStore {
       }
     })
     return { recorded, callbacks }
+  }
+
+  // 外層交易還沒提交時只記著，由 batch() 在提交後補發。
+  private noteUsageChange(changed: boolean): void {
+    this.usageDirty ||= changed
+    if (!this.usageDirty || this.database.inTransaction) return
+    this.usageDirty = false
+    this.usageRevision += 1
+    try {
+      this.onUsageChanged?.()
+    } catch (error) {
+      console.error('Usage change listener failed', error)
+    }
   }
 
   private cutoff(): number {

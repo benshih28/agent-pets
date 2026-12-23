@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { PermissionAuditRecord } from '../electron/permission-audit.ts'
+import { readRequestContent } from '../electron/permission/request-content.ts'
 import { PermissionBroker } from '../electron/permission-broker.ts'
 import { invalid } from './support/invalid.mts'
 
@@ -348,4 +349,10 @@ test('hasRecentRequestForSession covers open and just-finished requests only', (
   now += 2_000
   assert.equal(broker.hasRecentRequestForSession('claude', 's1', 10_000), false)
   broker.shutdown()
+})
+
+test('characters that hide or reorder text are shown as codes', () => {
+  const read = readRequestContent({ action: 'Bash', description: '\u202erm -rf /\u200b x', risk: 'high' }, new Set(['allow_once', 'deny']))
+  assert.ok(read.ok)
+  assert.equal(read.value.description, '<U+202E>rm -rf /<U+200B> x')
 })

@@ -1,3 +1,4 @@
+import { inheritsStoredData, newDataEgress } from '#shared/utils/plugin-host-data.ts'
 import { readClock } from './read-clock.ts'
 import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
@@ -17,9 +18,9 @@ import type { PluginInstallKind, PluginInstallPlan, PluginManifest, PluginRuntim
 import type { PluginRegistryError } from '#shared/types/ipc.ts'
 import { isPluginId, isKeyFingerprint, isSemverCore } from '#shared/types/id-patterns.ts'
 import { isRecord } from '#shared/utils/value-guards.ts'
-import { PLUGIN_STORAGE_DIRECTORY_NAMES } from './plugin-storage-directory.ts'
+import { PLUGIN_STORAGE_DIRECTORY_NAMES, pluginStorageDirectoryName } from './plugin-storage-directory.ts'
 import { grantedPermissionUnits } from '#shared/utils/plugin-permission-units.ts'
-import { isErrorCode, readRegularJson } from './storage/json-file.ts'
+import { isErrorCode, readRegularJson, setAsideCorruptFile } from './storage/json-file.ts'
 import { ensureRealDirectory, isRealDirectory, isRedirected } from './storage/directory.ts'
 import { readRegularBytes } from './storage/regular-bytes.ts'
 
@@ -40,6 +41,18 @@ export interface PluginRegistryEntry {
   signatureStatus?: 'unsigned' | 'valid' | 'unverified'
   signatureFingerprint?: string
   trustedKeyFingerprint?: string
+}
+
+/** 清單裡有這個插件，但這版看不懂它的紀錄：不能執行，也不能當成沒安裝。 */
+export interface UnreadablePluginEntry {
+  id: string
+  status: 'unreadable'
+}
+
+export type PluginInventoryItem = PluginRegistryEntry | UnreadablePluginEntry
+
+export function isReadableEntry(item: PluginInventoryItem): item is PluginRegistryEntry {
+  return item.status !== 'unreadable'
 }
 
 export type { PluginRegistryError } from '#shared/types/ipc.ts'
@@ -111,43 +124,116 @@ function atomicWriteJson(filePath: string, value: unknown): void {
   const directory = path.dirname(filePath)
   ensureDirectory(directory)
   const temporaryPath = path.join(directory, `.${path.basename(filePath)}.${process.pid}.${randomUUID()}.tmp`)
-  writeFileAtomicSync(filePath, JSON.stringify(value, null, 2), { temporaryPath, mode: 0o600 })
+  const text = JSON.stringify(value, null, 2)
+  if (Buffer.byteLength(text) > REGISTRY_MAX_BYTES) throw new RangeError('plugin registry would be too large to read back')
+  writeFileAtomicSync(filePath, text, { temporaryPath, mode: 0o600 })
 }
 
-function readRegistry(filePath: string): Record<string, PluginRegistryEntry> {
-  const read = readRegularJson(filePath, REGISTRY_MAX_BYTES)
-  if (read.status === 'missing') return {}
-  if (read.status === 'unsafe') throw read.error ?? unsafePath('unsafe plugin registry')
-  const value = read.status === 'ok' ? read.value : null
-  if (!isRecord(value) || !isRecord(value.plugins)) throw new TypeError('invalid plugin registry')
-  const entries: Record<string, PluginRegistryEntry> = {}
-  for (const [id, raw] of Object.entries(value.plugins)) {
-    if (!isPluginId(id) || !isRecord(raw) || raw.id !== id || !isSemverCore(raw.currentVersion)
-      || !Number.isSafeInteger(raw.installedAt)
-      || !isRuntimeState(raw.status)) {
-      continue
-    }
-    const signatureStatus = raw.signatureStatus === 'valid' || raw.signatureStatus === 'unverified'
-      ? raw.signatureStatus
-      : 'unsigned'
-    const signatureFingerprint = isKeyFingerprint(raw.signatureFingerprint)
-      ? raw.signatureFingerprint
-      : undefined
-    const trustedKeyFingerprint = isKeyFingerprint(raw.trustedKeyFingerprint)
-      ? raw.trustedKeyFingerprint
-      : undefined
-    entries[id] = {
-      id,
-      currentVersion: raw.currentVersion,
-      status: raw.status,
-      installedAt: raw.installedAt as number,
-      grantedPermissions: raw.grantedPermissions ?? {},
-      signatureStatus,
-      ...(signatureFingerprint ? { signatureFingerprint } : {}),
-      ...(trustedKeyFingerprint ? { trustedKeyFingerprint } : {}),
-    }
+class CorruptRegistryError extends TypeError {}
+
+interface RegistryFile {
+  /** 檔案原文。寫入只換掉一個插件的紀錄，看不懂的項目因此原樣留著。 */
+  raw: Record<string, unknown> & { plugins: Record<string, unknown> }
+  entries: Record<string, PluginRegistryEntry>
+}
+
+function parseRegistryEntry(id: string, raw: unknown): PluginRegistryEntry | null {
+  if (!isRecord(raw) || raw.id !== id || !isSemverCore(raw.currentVersion)
+    || !Number.isSafeInteger(raw.installedAt)
+    || !isRuntimeState(raw.status)) return null
+  const signatureStatus = raw.signatureStatus === 'valid' || raw.signatureStatus === 'unverified'
+    ? raw.signatureStatus
+    : 'unsigned'
+  return {
+    id,
+    currentVersion: raw.currentVersion,
+    status: raw.status,
+    installedAt: raw.installedAt as number,
+    grantedPermissions: raw.grantedPermissions ?? {},
+    signatureStatus,
+    ...(isKeyFingerprint(raw.signatureFingerprint) ? { signatureFingerprint: raw.signatureFingerprint } : {}),
+    ...(isKeyFingerprint(raw.trustedKeyFingerprint) ? { trustedKeyFingerprint: raw.trustedKeyFingerprint } : {}),
   }
-  return entries
+}
+
+// 移除途中的插件目錄；`<安裝時間>.` 是它原本屬於的那次安裝，舊版留下的沒有這段。
+const REMOVING_DIRECTORY = /^\.(.+)\.removing-(?:(\d+)\.)?[^.]+$/
+// 1.15.1 以前安裝到一半留下的目錄。
+const LEGACY_BACKUP = /^\.backup-/
+const LEGACY_LEFTOVER = /^\.(?:backup|staging)-/
+
+type PluginInstallation = Pick<PluginRegistryEntry, 'currentVersion' | 'installedAt'>
+
+const isCodeDirectory = (name: string): boolean => isSemverCore(name.replace(/-\d+$/, ''))
+
+const ownDirectory = ({ currentVersion, installedAt }: PluginInstallation): string => `${currentVersion}-${installedAt}`
+
+/**
+ * 這次安裝的程式目錄：`<版本>-<安裝時間>`，沒有就是 `<版本>`（1.15.1 以前只有這種）。
+ * 寫好之後不再更動，換成別的安裝只靠改清單。
+ */
+export function codeDirectoryOf(pluginDirectory: string, installation: PluginInstallation): string {
+  const own = path.join(pluginDirectory, ownDirectory(installation))
+  return isRealDirectory(own) ? own : path.join(pluginDirectory, installation.currentVersion)
+}
+
+/** 開一個還沒有任何清單紀錄指到的新目錄；只要重裝同版就不用 `<版本>`，因為它是目前這次安裝的位置。 */
+function createCodeDirectory(pluginDirectory: string, installation: PluginInstallation, versionIsTaken: boolean): string {
+  const own = path.join(pluginDirectory, ownDirectory(installation))
+  if (!versionIsTaken) {
+    const shared = path.join(pluginDirectory, installation.currentVersion)
+    try {
+      fs.mkdirSync(shared)
+      return shared
+    } catch {}
+  }
+  fs.mkdirSync(own)
+  return own
+}
+
+/** 清單目前記的是哪一次安裝；看不懂的紀錄是 0。 */
+function installationOf(entry: PluginRegistryEntry | undefined): string {
+  return String(entry?.installedAt ?? 0)
+}
+
+/** 磁碟上可能裝著插件的 id；空目錄沒有東西可以失去，不算。 */
+function pluginIdsOnDisk(pluginsDirectory: string): string[] {
+  let names: string[]
+  try {
+    names = fs.readdirSync(pluginsDirectory)
+  } catch (error) {
+    if (isErrorCode(error, 'ENOENT')) return []
+    throw error
+  }
+  return [...new Set(names.flatMap(name => {
+    const id = REMOVING_DIRECTORY.exec(name)?.[1] ?? name
+    const directory = path.join(pluginsDirectory, name)
+    return isPluginId(id) && isRealDirectory(directory) && fs.readdirSync(directory).length > 0 ? [id] : []
+  }))]
+}
+
+/** 讀不到、損毀，或檔案不見但磁碟上還有插件時拋錯；回傳就代表清單是完整的。 */
+function readRegistry(filePath: string): RegistryFile {
+  const read = readRegularJson(filePath, REGISTRY_MAX_BYTES)
+  if (read.status === 'missing') {
+    if (pluginIdsOnDisk(path.dirname(filePath)).length > 0) throw new CorruptRegistryError('plugin registry is missing')
+    return { raw: { plugins: {} }, entries: {} }
+  }
+  if (read.status === 'unsafe') throw read.error ?? unsafePath('unsafe plugin registry')
+  const raw = read.status === 'ok' ? read.value : null
+  if (!isRecord(raw) || !isRecord(raw.plugins)) throw new CorruptRegistryError('invalid plugin registry')
+  const entries = Object.fromEntries(Object.keys(raw.plugins).flatMap(id => {
+    const entry = isPluginId(id) ? parseRegistryEntry(id, (raw.plugins as Record<string, unknown>)[id]) : null
+    return entry ? [[id, entry]] : []
+  }))
+  return { raw: { ...raw, plugins: raw.plugins }, entries }
+}
+
+function writeRegistryEntry(filePath: string, { raw }: RegistryFile, pluginId: string, entry: PluginRegistryEntry | null): void {
+  const plugins = { ...raw.plugins }
+  if (entry) plugins[pluginId] = entry
+  else delete plugins[pluginId]
+  atomicWriteJson(filePath, { ...raw, plugins })
 }
 
 function manifestFromUnsupportedApi(value: unknown): { id?: string; name?: PluginManifest['name']; version?: string; author?: string } {
@@ -169,6 +255,7 @@ export class PluginRegistry {
   private readonly now: () => number
   private readonly createToken: () => string
   private readonly plans = new Map<string, PreparedPlan>()
+  private readonly lastInstalledAt = new Map<string, number>()
 
   constructor(userDataDirectory: string, options: { now?: () => number; createToken?: () => string } = {}) {
     if (!path.isAbsolute(userDataDirectory)) throw new TypeError('Plugin registry requires an absolute userData directory')
@@ -187,26 +274,33 @@ export class PluginRegistry {
     this.sweepLeftovers()
   }
 
-  /** 讀不到時是 null。要依「沒安裝」刪東西的地方只能用這個，`list()` 分不出沒有插件與讀不到。 */
-  read(): PluginRegistryEntry[] | null {
+  /**
+   * 讀不到、損毀或不完整時是 null；不是 null 時，沒列出的插件就確定沒有安裝。
+   * 要依「沒安裝」刪東西的地方只能用這個。
+   */
+  read(): PluginInventoryItem[] | null {
     try {
-      return Object.values(readRegistry(this.registryPath)).map(entry => ({ ...entry }))
+      const { raw, entries } = readRegistry(this.registryPath)
+      return Object.keys(raw.plugins).filter(isPluginId).map(id => (
+        Object.hasOwn(entries, id) ? { ...entries[id]! } : { id, status: 'unreadable' }
+      ))
     } catch {
       return null
     }
   }
 
+  /** 只供顯示與查詢：看不懂的項目與讀不到都不會出現在這裡。 */
   list(): PluginRegistryEntry[] {
-    return this.read() ?? []
+    return (this.read() ?? []).filter(isReadableEntry)
   }
 
   setStatus(pluginId: string, status: PluginRuntimeState): boolean {
     if (!isPluginId(pluginId) || !isRuntimeState(status)) return false
     try {
-      const entries = readRegistry(this.registryPath)
-      const current = entries[pluginId]
+      const registry = readRegistry(this.registryPath)
+      const current = registry.entries[pluginId]
       if (!current) return false
-      atomicWriteJson(this.registryPath, { plugins: { ...entries, [pluginId]: { ...current, status } } })
+      writeRegistryEntry(this.registryPath, registry, pluginId, { ...current, status })
       return true
     } catch {
       return false
@@ -328,8 +422,11 @@ export class PluginRegistry {
     }
 
     let existing: PluginRegistryEntry | undefined
+    let unknownOwner: boolean
     try {
-      existing = readRegistry(this.registryPath)[manifest.id]
+      const { raw, entries } = readRegistry(this.registryPath)
+      existing = entries[manifest.id]
+      unknownOwner = !existing && Object.hasOwn(raw.plugins, manifest.id)
     } catch {
       return { ok: false, error: 'registry_unavailable' }
     }
@@ -343,15 +440,20 @@ export class PluginRegistry {
       ? existing.grantedPermissions.units.filter((value): value is string => typeof value === 'string')
       : []
     const addedPermissions = requestedPermissions.filter(value => !grantedPermissions.includes(value))
+    const storedData = path.join(this.pluginsDirectory, manifest.id, pluginStorageDirectoryName(manifest), 'storage.json')
+    const hasStoredData = inheritsStoredData(requestedPermissions, grantedPermissions) || fs.existsSync(storedData)
+    const dataEgress = newDataEgress(requestedPermissions, grantedPermissions, hasStoredData)
     const trustedFingerprint = trustedKeyOf(existing)
     const signatureChange = developerMode
       ? 'developer-unverified'
+      // 留下的資料與授權屬於一個查不到簽章的插件，使用者要先確認才交給這個套件。
+      : unknownOwner ? signature.status === 'valid' ? 'key-changed' : 'signed-to-unsigned'
       : signature.status === 'valid'
         ? !existing ? 'first-trust'
           : !trustedFingerprint ? existing.signatureStatus === 'valid' ? 'key-changed' : 'unsigned-to-signed'
             : trustedFingerprint === signature.fingerprint ? 'unchanged' : 'key-changed'
         : existing?.signatureStatus === 'valid' || trustedFingerprint ? 'signed-to-unsigned' : 'unchanged'
-    const requiresSignatureConfirmation = signatureChange === 'key-changed' || signatureChange === 'signed-to-unsigned'
+    const requiresSignatureConfirmation = unknownOwner || signatureChange === 'key-changed' || signatureChange === 'signed-to-unsigned'
     return this.keepPlan({
       kind,
       pluginId: manifest.id,
@@ -363,6 +465,7 @@ export class PluginRegistry {
       contributes: manifest.contributes,
       addedPermissions,
       requiresReconsent: Boolean(existing && addedPermissions.length > 0),
+      ...(dataEgress ? { dataEgress } : {}),
       signatureStatus: signature.status,
       ...(signature.status === 'valid' ? { signatureFingerprint: signature.fingerprint } : {}),
       ...(trustedFingerprint ? { previousTrustedFingerprint: trustedFingerprint } : {}),
@@ -445,73 +548,58 @@ export class PluginRegistry {
     const now = readClock(this.now)
     if (now === null) return { ok: false, error: 'install_failed' }
     const pluginDirectory = path.join(this.pluginsDirectory, pluginId)
-    const versionDirectory = path.join(pluginDirectory, manifest.version)
-    const stagingDirectory = path.join(pluginDirectory, `.staging-${this.createToken()}`)
-    const backupDirectory = path.join(pluginDirectory, `.backup-${this.createToken()}`)
-    let backedUpExisting = false
-    let stagedInstalled = false
+    let created = ''
     let entry: PluginRegistryEntry
     this.sweepLeftovers()
     try {
       ensureDirectory(this.pluginsDirectory)
       assertSafeExistingDirectory(this.pluginsDirectory)
+      const registry = readRegistry(this.registryPath)
+      const previousEntry = registry.entries[pluginId]
+      // 規劃之後紀錄才變得看不懂：使用者還沒確認過要交給這個套件。
+      if (!previousEntry && Object.hasOwn(registry.raw.plugins, pluginId) && !prepared.publicPlan.requiresSignatureConfirmation) {
+        return { ok: false, error: 'plan_not_found' }
+      }
+      // 上一次移除還沒復原（檔案被占用）時裝新的，會把保留的資料留在殘留目錄裡。
+      if (this.isHalfRemoved(pluginId, previousEntry)) return { ok: false, error: 'install_failed' }
+      // 先有清單才有插件目錄：第一次安裝中斷後，才不會被看成清單遺失。
+      if (!fs.existsSync(this.registryPath)) atomicWriteJson(this.registryPath, registry.raw)
       ensureDirectory(pluginDirectory)
       assertSafeExistingDirectory(pluginDirectory)
-      const entries = readRegistry(this.registryPath)
-      const existingTarget = fs.existsSync(versionDirectory)
-      if (existingTarget) {
-        const stat = fs.lstatSync(versionDirectory)
-        if (!stat.isDirectory() || stat.isSymbolicLink()) throw unsafePath('unsafe plugin version directory')
+      const installation = { currentVersion: manifest.version, installedAt: this.nextInstalledAt(pluginId, now, previousEntry) }
+      while (fs.lstatSync(path.join(pluginDirectory, ownDirectory(installation)), { throwIfNoEntry: false })) {
+        installation.installedAt = this.nextInstalledAt(pluginId, now, previousEntry)
       }
-      ensureDirectory(stagingDirectory)
+      const versionIsTaken = previousEntry ? previousEntry.currentVersion === manifest.version : Object.hasOwn(registry.raw.plugins, pluginId)
+      const codeDirectory = createCodeDirectory(pluginDirectory, installation, versionIsTaken)
+      created = codeDirectory
       for (const [relativePath, bytes] of files) {
-        const output = path.resolve(stagingDirectory, relativePath)
-        if (!isPathInside(stagingDirectory, output)) throw unsafePath('unsafe plugin file path')
+        const output = path.resolve(codeDirectory, relativePath)
+        if (!isPathInside(codeDirectory, output)) throw unsafePath('unsafe plugin file path')
         ensureDirectory(path.dirname(output))
         fs.writeFileSync(output, bytes, { flag: 'wx', mode: 0o600 })
       }
-      if (existingTarget) {
-        renameSyncWithRetry(versionDirectory, backupDirectory)
-        backedUpExisting = true
-      }
-      renameSyncWithRetry(stagingDirectory, versionDirectory)
-      stagedInstalled = true
-      const previousEntry = entries[pluginId]
       const signatureFingerprint = prepared.publicPlan.developerMode
         ? undefined
         : prepared.publicPlan.signatureStatus === 'valid' ? prepared.publicPlan.signatureFingerprint : undefined
       const trustedKeyFingerprint = signatureFingerprint ?? trustedKeyOf(previousEntry)
       entry = {
         id: pluginId,
-        currentVersion: manifest.version,
+        ...installation,
         status: 'installed',
-        installedAt: now,
         grantedPermissions: { units: grantedPermissionUnits(manifest) },
         signatureStatus: prepared.publicPlan.developerMode ? 'unverified' : prepared.publicPlan.signatureStatus ?? 'unsigned',
         ...(signatureFingerprint ? { signatureFingerprint } : {}),
         ...(trustedKeyFingerprint ? { trustedKeyFingerprint } : {}),
       }
-      entries[pluginId] = entry
-      atomicWriteJson(this.registryPath, { plugins: entries })
+      // 唯一的提交點：在這之前清單仍指著完整的舊程式，在這之後舊程式只是垃圾。
+      writeRegistryEntry(this.registryPath, registry, pluginId, entry)
     } catch (error) {
-      try { fs.rmSync(stagingDirectory, { recursive: true, force: true }) } catch {}
-      if (stagedInstalled) {
-        try { fs.rmSync(versionDirectory, { recursive: true, force: true }) } catch {}
-      }
-      if (backedUpExisting) {
-        try { renameSyncWithRetry(backupDirectory, versionDirectory) } catch {}
-      }
+      if (created) discardDirectory(created)
       return { ok: false, error: isUnsafePathError(error) ? 'filesystem_unsafe' : 'install_failed' }
     }
     this.plans.delete(planToken)
-    if (backedUpExisting) discardDirectory(backupDirectory)
-    try {
-      for (const name of fs.readdirSync(pluginDirectory)) {
-        if (!PLUGIN_STORAGE_DIRECTORY_NAMES.includes(name) && name !== manifest.version && isSemverCore(name)) {
-          discardDirectory(path.join(pluginDirectory, name))
-        }
-      }
-    } catch {}
+    this.attempt(() => this.sweepPluginDirectory(pluginDirectory, entry))
     return { ok: true, value: { ...entry }, ...(sourceFolder ? { sourceFolder } : {}) }
   }
 
@@ -521,76 +609,159 @@ export class PluginRegistry {
 
   remove(pluginId: string, keepData: boolean): PluginRegistryResult<{ removed: true; keptData: boolean }> {
     if (!isPluginId(pluginId) || typeof keepData !== 'boolean') return { ok: false, error: 'plugin_not_found' }
-    let entries: Record<string, PluginRegistryEntry>
+    this.sweepLeftovers()
+    let registry: RegistryFile
     try {
-      entries = readRegistry(this.registryPath)
+      registry = readRegistry(this.registryPath)
     } catch {
       return { ok: false, error: 'registry_unavailable' }
     }
-    if (!entries[pluginId]) return { ok: false, error: 'plugin_not_found' }
+    if (!Object.hasOwn(registry.raw.plugins, pluginId)) return { ok: false, error: 'plugin_not_found' }
+    // 這時提交移除，要保留的資料會跟著殘留目錄一起被清掉。
+    if (keepData && this.isHalfRemoved(pluginId, registry.entries[pluginId])) return { ok: false, error: 'install_failed' }
     const pluginDirectory = path.join(this.pluginsDirectory, pluginId)
-    const removalDirectory = path.join(this.pluginsDirectory, `.${pluginId}.removing-${this.createToken()}`)
+    const removalDirectory = path.join(this.pluginsDirectory, `.${pluginId}.removing-${installationOf(registry.entries[pluginId])}.${this.createToken()}`)
     let movedPluginDirectory = false
     try {
       assertSafeExistingDirectory(this.pluginsDirectory)
+      // 目錄已經不在，就只剩清單要改。
+      if (fs.lstatSync(pluginDirectory, { throwIfNoEntry: false }) === undefined) {
+        writeRegistryEntry(this.registryPath, registry, pluginId, null)
+        return { ok: true, value: { removed: true, keptData: keepData } }
+      }
       assertSafeExistingDirectory(pluginDirectory)
       const existingDataNames = PLUGIN_STORAGE_DIRECTORY_NAMES.filter(name => fs.existsSync(path.join(pluginDirectory, name)))
       for (const name of existingDataNames) {
         const stat = fs.lstatSync(path.join(pluginDirectory, name))
         if (!stat.isDirectory() || stat.isSymbolicLink()) throw unsafePath('unsafe plugin data directory')
       }
-      const keptDataNames = keepData ? existingDataNames : []
       renameSyncWithRetry(pluginDirectory, removalDirectory)
       movedPluginDirectory = true
       if (keepData) {
         ensureDirectory(pluginDirectory)
-        for (const name of keptDataNames) renameSyncWithRetry(path.join(removalDirectory, name), path.join(pluginDirectory, name))
+        for (const name of existingDataNames) renameSyncWithRetry(path.join(removalDirectory, name), path.join(pluginDirectory, name))
       }
-      const next = { ...entries }
-      delete next[pluginId]
-      atomicWriteJson(this.registryPath, { plugins: next })
+      writeRegistryEntry(this.registryPath, registry, pluginId, null)
     } catch (error) {
-      try {
-        if (movedPluginDirectory && fs.existsSync(removalDirectory)) {
-          if (keepData) {
-            for (const name of PLUGIN_STORAGE_DIRECTORY_NAMES) {
-              if (fs.existsSync(path.join(pluginDirectory, name)) && !fs.existsSync(path.join(removalDirectory, name))) {
-                renameSyncWithRetry(path.join(pluginDirectory, name), path.join(removalDirectory, name))
-              }
-            }
-          }
-          if (fs.existsSync(pluginDirectory)) fs.rmSync(pluginDirectory, { recursive: true, force: true })
-          renameSyncWithRetry(removalDirectory, pluginDirectory)
-        }
-      } catch {}
+      if (movedPluginDirectory) {
+        try { this.undoRemoval(pluginDirectory, removalDirectory) } catch {}
+      }
       return { ok: false, error: isUnsafePathError(error) ? 'filesystem_unsafe' : 'install_failed' }
     }
     discardDirectory(removalDirectory)
     return { ok: true, value: { removed: true, keptData: keepData } }
   }
 
-  // 只清自己前綴的目錄。`.backup-` 在目前版本目錄還在時才多餘；`.removing-` 在 registry 已無該插件時才代表移除已提交。
+  /** 每次安裝都不同，即使在同一毫秒內移除再重裝；與版本一起就是這次安裝的身分。 */
+  private nextInstalledAt(pluginId: string, now: number, previous: PluginRegistryEntry | undefined): number {
+    const last = Math.max(previous?.installedAt ?? -1, this.lastInstalledAt.get(pluginId) ?? -1)
+    const installedAt = Math.max(now, last + 1)
+    this.lastInstalledAt.set(pluginId, installedAt)
+    return installedAt
+  }
+
+  /** 搬回還不在原位的內容，不覆寫任何東西。程式碼最後搬：中斷時下一次清掃仍看得出還沒搬完。 */
+  private undoRemoval(pluginDirectory: string, removalDirectory: string): void {
+    ensureDirectory(pluginDirectory)
+    const names = fs.readdirSync(removalDirectory).sort((left, right) => Number(isCodeDirectory(left)) - Number(isCodeDirectory(right)))
+    for (const name of names) {
+      if (!fs.existsSync(path.join(pluginDirectory, name))) renameSyncWithRetry(path.join(removalDirectory, name), path.join(pluginDirectory, name))
+    }
+    if (fs.readdirSync(removalDirectory).length === 0) fs.rmdirSync(removalDirectory)
+  }
+
+  /**
+   * 清單損毀或遺失時，把磁碟上的每個插件登記成「看不懂」：不會執行，也不帶任何權限，
+   * 使用者重新安裝並確認簽章後才恢復；暫時讀不到時不動。
+   */
+  private rebuildCorruptRegistry(): void {
+    try {
+      readRegistry(this.registryPath)
+    } catch (error) {
+      if (!(error instanceof CorruptRegistryError)) throw error
+      const plugins = Object.fromEntries(pluginIdsOnDisk(this.pluginsDirectory).map(id => [id, { id }]))
+      if (fs.existsSync(this.registryPath)) setAsideCorruptFile(this.registryPath)
+      atomicWriteJson(this.registryPath, { plugins })
+    }
+  }
+
+  // 只處理自己前綴的目錄，做到一半的操作以清單為準：清單已無該插件，移除就已提交，剩下的可以刪；還在就復原。
+  // 刪不掉或搬不動的留給下一次。
   private sweepLeftovers(): void {
     try {
       assertSafeExistingDirectory(this.pluginsDirectory)
-      const entries = readRegistry(this.registryPath)
-      for (const name of fs.readdirSync(this.pluginsDirectory)) {
-        const removing = /^\.(.+)\.removing-/.exec(name)?.[1]
-        if (removing !== undefined) {
-          if (isPluginId(removing) && !entries[removing]) discardDirectory(path.join(this.pluginsDirectory, name))
+      this.rebuildCorruptRegistry()
+      const { raw, entries } = readRegistry(this.registryPath)
+      const names = fs.readdirSync(this.pluginsDirectory)
+      for (const id of names) {
+        const entry = isPluginId(id) ? entries[id] : undefined
+        if (entry) this.attempt(() => this.sweepPluginDirectory(path.join(this.pluginsDirectory, id), entry))
+        // 沒提交過的安裝；移除時保留的資料不動。
+        else if (isPluginId(id) && !Object.hasOwn(raw.plugins, id)) this.attempt(() => this.discardCode(path.join(this.pluginsDirectory, id)))
+      }
+      for (const id of new Set(names.map(name => REMOVING_DIRECTORY.exec(name)?.[1]).filter(isPluginId))) {
+        const removals = this.removals(id)
+        if (!Object.hasOwn(raw.plugins, id)) {
+          for (const { directory } of removals) discardDirectory(directory)
           continue
         }
-        const pluginDirectory = path.join(this.pluginsDirectory, name)
-        if (!isPluginId(name) || !isRealDirectory(pluginDirectory)) continue
-        const current = entries[name]?.currentVersion
-        const backupIsSpare = current !== undefined && isRealDirectory(path.join(pluginDirectory, current))
-        for (const child of fs.readdirSync(pluginDirectory)) {
-          if (child.startsWith('.staging-') || (child.startsWith('.backup-') && backupIsSpare)) {
-            discardDirectory(path.join(pluginDirectory, child))
+        const entry = entries[id]
+        // 只搬回屬於現在這次安裝的，否則已刪除的資料會復活；舊版沒寫是哪一次，只有唯一一個時才認得出來。
+        const own = removals.find(removal => removal.installation === installationOf(entry))
+          ?? (entry && removals.length === 1 && removals[0]!.installation === undefined ? removals[0] : undefined)
+        if (own) this.attempt(() => {
+          const pluginDirectory = path.join(this.pluginsDirectory, id)
+          if (!this.hasCode(pluginDirectory, entry) && this.hasCode(own.directory, entry)) {
+            this.undoRemoval(pluginDirectory, own.directory)
           }
-        }
+        })
       }
     } catch {}
+  }
+
+  /** 這個插件沒做完的移除，與各自屬於哪一次安裝。 */
+  private removals(pluginId: string): { directory: string; installation: string | undefined }[] {
+    return fs.readdirSync(this.pluginsDirectory).flatMap(name => {
+      const [, id, installation] = REMOVING_DIRECTORY.exec(name) ?? []
+      return id === pluginId ? [{ directory: path.join(this.pluginsDirectory, name), installation }] : []
+    })
+  }
+
+  /** 上一次移除做到一半，而且搬不回來：這次安裝的內容還在殘留目錄裡。 */
+  private isHalfRemoved(pluginId: string, entry: PluginRegistryEntry | undefined): boolean {
+    return this.removals(pluginId).some(({ directory, installation }) => installation === installationOf(entry) && this.hasCode(directory, entry))
+  }
+
+  /** 清單指到的程式還在時，其他程式目錄都是垃圾；刪不掉也不會被執行。 */
+  private sweepPluginDirectory(pluginDirectory: string, entry: PluginRegistryEntry): void {
+    if (!isRealDirectory(pluginDirectory)) return
+    const names = fs.readdirSync(pluginDirectory)
+    const current = path.basename(codeDirectoryOf(pluginDirectory, entry))
+    if (!names.includes(current)) {
+      const backups = names.filter(name => LEGACY_BACKUP.test(name))
+      if (backups.length === 1) renameSyncWithRetry(path.join(pluginDirectory, backups[0]!), path.join(pluginDirectory, current))
+      return
+    }
+    for (const name of names) {
+      if (name !== current && (isCodeDirectory(name) || LEGACY_LEFTOVER.test(name))) discardDirectory(path.join(pluginDirectory, name))
+    }
+  }
+
+  private discardCode(pluginDirectory: string): void {
+    if (!isRealDirectory(pluginDirectory)) return
+    for (const name of fs.readdirSync(pluginDirectory)) {
+      if (isCodeDirectory(name)) discardDirectory(path.join(pluginDirectory, name))
+    }
+    if (fs.readdirSync(pluginDirectory).length === 0) fs.rmdirSync(pluginDirectory)
+  }
+
+  private hasCode(directory: string, entry: PluginRegistryEntry | undefined): boolean {
+    if (!isRealDirectory(directory)) return false
+    return entry ? isRealDirectory(codeDirectoryOf(directory, entry)) : fs.readdirSync(directory).some(isCodeDirectory)
+  }
+
+  private attempt(step: () => void): void {
+    try { step() } catch {}
   }
 
   private keepPlan(publicPlan: UnkeyedPlan, payload: PreparedPlan['payload']): PluginRegistryResult<PluginInstallPlan> {

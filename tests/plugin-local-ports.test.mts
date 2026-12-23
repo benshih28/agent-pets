@@ -237,3 +237,13 @@ test('an id is valid for 30 seconds from the list call, not from the possibly ol
   clock += 2
   assert.deepEqual(await controller.openInBrowser('plugin-a', id, true), { ok: false, error: 'entry_stale' })
 })
+
+test('a plugin that ends while its ports are being read again opens nothing', async () => {
+  const subject = setup()
+  const listed = await subject.controller.list('plugin-a')
+  assert.ok(listed.ok)
+  const opening = subject.controller.openInBrowser('plugin-a', listed.value.entries[0]!.id, true)
+  subject.controller.clearPlugin('plugin-a')
+  assert.deepEqual(await opening, { ok: false, error: 'entry_stale' })
+  assert.deepEqual(subject.opened, [])
+})

@@ -44,7 +44,6 @@ function setup(t: TestContext) {
   const petSent: PetThemeState[] = []
   const runtime = new PanelThemeRuntime({
     userDataDirectory: userData,
-    pluginRoot: (pluginId, version) => path.join(userData, 'plugins', pluginId, version),
     readRegularFileWithin: readWithin,
     send: state => { sent.push(state) },
     sendPetStatus: state => { petSent.push(state) },
@@ -55,7 +54,7 @@ function setup(t: TestContext) {
   })
   const context = (enabled = true, pluginsEnabled = true): PanelThemeRuntimeContext => ({ manifest: parsed.manifest, enabled, pluginsEnabled })
   const sync = (enabled = true, pluginsEnabled = true, installed = true) => runtime.sync({
-    registry: installed ? [{ id: 'theme-pack', currentVersion: '1.0.0', status: 'enabled' }] : [],
+    registry: installed ? [{ id: 'theme-pack', revision: '1.0.0', root: pluginRoot, status: 'enabled' }] : [],
     contexts: new Map(installed ? [['theme-pack', context(enabled, pluginsEnabled)]] : []),
     pluginsEnabled,
   })
@@ -176,7 +175,7 @@ test('an update that drops userImage prunes the stored entry and file', (t) => {
   const updated = parsePluginManifest(manifest([theme()], { version: '1.1.0' }))
   if (!updated.ok) throw new Error(updated.error)
   context.runtime.sync({
-    registry: [{ id: 'theme-pack', currentVersion: '1.1.0', status: 'enabled' }],
+    registry: [{ id: 'theme-pack', revision: '1.1.0', root: '/unused', status: 'enabled' }],
     contexts: new Map([['theme-pack', { manifest: updated.manifest, enabled: true, pluginsEnabled: true }]]),
     pluginsEnabled: true,
   })

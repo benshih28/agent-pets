@@ -1,6 +1,6 @@
 import { agentSessionKey } from '#shared/utils/session-key.ts'
-import { AGENT_STATE_POLICY, familyOfSource, type AgentFamilyKey, type AgentStatusEvent } from '#shared/types/agent.ts'
-import type { TranscriptFingerprint, TranscriptProbe } from '../transcript-turn-end.ts'
+import { AGENT_STATE_POLICY, familyOfSource, TURN_END_EVENT, type AgentFamilyKey, type AgentStatusEvent } from '#shared/types/agent.ts'
+import type { TranscriptFingerprint, TranscriptProbe, TranscriptTurnEnd } from '../transcript-turn-end.ts'
 import type { SessionSnapshotEntry } from './session-snapshot.ts'
 
 export const TURN_END_CHECK_INTERVAL_MS = 5_000
@@ -9,7 +9,6 @@ export const TURN_END_QUIET_MS = 8_000
 // hook 是另一個程序，送達可能比 agent 寫檔晚；更早的結束紀錄屬於上一個回合，不能拿來結束現在這個。
 export const TURN_END_CLOCK_SKEW_MS = 2_000
 const LOCATE_RETRY_MS = 30_000
-export const TURN_END_EVENT = 'AgentPetsTurnEnded'
 
 export interface TurnEndWatcherDeps {
   now(): number
@@ -20,6 +19,8 @@ export interface TurnEndWatcherDeps {
   hasTranscript(family: AgentFamilyKey): boolean
   locate(family: AgentFamilyKey, configDir: string, sessionId: string): Promise<string | null>
   probe(family: AgentFamilyKey, filePath: string, previous?: TranscriptFingerprint): Promise<TranscriptProbe | null>
+  /** 在 dispatch 之前呼叫；補送的事件只有 idle，結束原因與時間只在這裡。 */
+  onTurnEnd?(session: SessionSnapshotEntry, end: TranscriptTurnEnd): void
   dispatch(event: AgentStatusEvent): void
 }
 
@@ -41,19 +42,19 @@ export function createTurnEndWatcher(deps: TurnEndWatcherDeps): TurnEndWatcher {
   let running = false
   let timer: ReturnType<typeof setInterval> | null = null
 
-  async function turnEndedFor(entry: SessionSnapshotEntry, family: AgentFamilyKey, now: number): Promise<boolean> {
+  async function turnEndFor(entry: SessionSnapshotEntry, family: AgentFamilyKey, now: number): Promise<TranscriptTurnEnd | null> {
     const key = agentSessionKey(entry)
     let state = tracked.get(key)
     if (!state || (state.filePath === null && now - state.locatedAt >= LOCATE_RETRY_MS)) {
       state = { filePath: await deps.locate(family, deps.configDir(family), entry.sessionId), locatedAt: now }
       tracked.set(key, state)
     }
-    if (state.filePath === null) return false
+    if (state.filePath === null) return null
     const probe = await deps.probe(family, state.filePath, state.fingerprint)
-    if (!probe) return false
+    if (!probe) return null
     state.fingerprint = probe.fingerprint
-    if (probe.turnEnd === 'unchanged' || probe.turnEnd === null) return false
-    return probe.turnEnd.endedAt >= entry.lastSeenAt - TURN_END_CLOCK_SKEW_MS
+    if (probe.turnEnd === 'unchanged' || probe.turnEnd === null) return null
+    return probe.turnEnd.endedAt >= entry.lastSeenAt - TURN_END_CLOCK_SKEW_MS ? probe.turnEnd : null
   }
 
   async function check(): Promise<number> {
@@ -72,12 +73,13 @@ export function createTurnEndWatcher(deps: TurnEndWatcherDeps): TurnEndWatcher {
         if (quietFor < TURN_END_QUIET_MS || quietFor > AGENT_STATE_POLICY.idle.quiet.afterMs) continue
         const family = familyOfSource(entry.source)
         if (!family || !deps.hasTranscript(family)) continue
-        let ended = false
-        try { ended = await turnEndedFor(entry, family, now) } catch { ended = false }
-        if (!ended) continue
+        let turnEnd: TranscriptTurnEnd | null = null
+        try { turnEnd = await turnEndFor(entry, family, now) } catch { turnEnd = null }
+        if (!turnEnd) continue
         // 讀檔期間可能已經有新的 hook 事件進來；以新事件為準。
         const current = deps.session(entry.source, entry.sessionId)
         if (!current || current.lastSeenAt !== entry.lastSeenAt || current.state !== entry.state) continue
+        try { deps.onTurnEnd?.(current, turnEnd) } catch (error) { console.error('Turn end handling failed', error) }
         deps.dispatch({
           // 少了 adapterId，歷史會把這個事件記到備用 adapter 底下的另一筆 session。
           ...(entry.adapterId ? { adapterId: entry.adapterId } : {}),

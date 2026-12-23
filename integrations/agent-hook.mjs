@@ -60,10 +60,15 @@ function hostHints() {
   return Object.keys(present).length > 0 ? present : undefined
 }
 
-function mapCodexEvent(eventName) {
+// 壓縮後也會觸發 SessionStart，可能正在回合中，也可能晚於 PostCompact；它不代表狀態改變。
+function mapSessionStart(payload) {
+  return payload?.source === 'compact' ? null : 'idle'
+}
+
+function mapCodexEvent(eventName, payload) {
   switch (eventName) {
     case 'SessionStart':
-      return 'idle'
+      return mapSessionStart(payload)
     case 'UserPromptSubmit':
       return 'thinking'
     case 'PreToolUse':
@@ -114,7 +119,7 @@ const CLAUDE_NOTIFICATION_STATES = Object.freeze({
 function mapClaudeEvent(eventName, payload) {
   switch (eventName) {
     case 'SessionStart':
-      return 'idle'
+      return mapSessionStart(payload)
     case 'UserPromptSubmit':
       return 'thinking'
     case 'PreToolUse':
@@ -429,7 +434,7 @@ async function main() {
 
   if (source.startsWith('codex')) {
     if (isCodexInternalThread(payload?.cwd)) process.exit(0)
-    state = mapCodexEvent(eventName)
+    state = mapCodexEvent(eventName, payload)
   } else if (source.startsWith('claude')) {
     state = mapClaudeEvent(eventName, payload)
   }
@@ -451,6 +456,7 @@ async function main() {
     timestamp: Date.now(),
     toolName,
     host: hostHints(),
+    subagent: agentScope(payload) !== 'main' || undefined,
   }
 
   const isClaude = source.startsWith('claude')

@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import type { PluginInstancePreferences } from '#shared/types/plugin.ts'
 import { createPluginContexts } from '../electron/main/plugin-contexts.ts'
-import type { PluginRegistryEntry } from '../electron/plugin-registry.ts'
+import type { PluginInventoryItem, PluginRegistryEntry } from '../electron/plugin-registry.ts'
 import { pluginPreference, pluginPreferences, registryEntry, writePlugin } from './support/plugin-fixtures.mts'
 import { tempDirectory } from './support/temp-dir.mts'
 
@@ -12,20 +12,21 @@ const SKIN = { id: 'red', displayName: { 'zh-TW': '紅', 'en-US': 'Red' }, sprit
 
 function setup(t: TestContext) {
   const root = tempDirectory(t, 'plugin-contexts-')
-  const state = { entries: [] as PluginRegistryEntry[], pluginsEnabled: true, plugins: {} as Record<string, PluginInstancePreferences>, maxEnabled: 5, ready: true, dnd: false }
+  const state = { entries: [] as PluginRegistryEntry[], inventory: undefined as PluginInventoryItem[] | null | undefined, preferencesReadable: true, pluginsEnabled: true, plugins: {} as Record<string, PluginInstancePreferences>, maxEnabled: 5, ready: true, dnd: false }
   const reports: string[] = []
   const contexts = createPluginContexts({
     stores: () => (state.ready ? {
-      registry: { list: () => state.entries },
+      registry: { read: () => (state.inventory === undefined ? state.entries : state.inventory) },
       preferences: {
         get: () => {
+          if (!state.preferencesReadable) throw new Error('EBUSY')
           const base = pluginPreferences({ ...state.plugins }, { pluginsEnabled: state.pluginsEnabled })
           return { ...base, resources: { ...base.resources, maxEnabledPlugins: state.maxEnabled } }
         },
         getPlugin: () => pluginPreference({ enabled: false }),
       },
     } : null),
-    versionRoot: (id, version) => join(root, id, version),
+    codeRoot: entry => join(root, entry.id, entry.currentVersion),
     dndEnabled: () => state.dnd,
     isDevelopment: () => false,
     reportLimit: (id, source) => { reports.push(`${source}:${id}`) },
@@ -167,4 +168,78 @@ test('without plugin services the snapshot is unavailable, and clear forgets eve
   assert.equal(h.contexts.preferences(), null)
   h.state.ready = false
   assert.deepEqual(await h.contexts.panelSnapshot(), { ok: false, error: 'plugin_service_unavailable' })
+})
+
+test('a worker is told exactly the data topics its manifest declares', async t => {
+  const h = setup(t)
+  h.install('demo-one', { permissions: { turns: true, usage: true, storage: true } })
+  h.install('demo-two')
+  await h.contexts.refresh()
+  assert.deepEqual(h.contexts.hostDescriptors().map(({ id, dataTopics }) => [id, dataTopics]), [['demo-one', ['usage', 'turns']], ['demo-two', []]])
+})
+
+test('an unreadable registry keeps the last known plugins; one unreadable record stops only that plugin, but no chosen skin is lost', async t => {
+  const h = setup(t)
+  h.install('demo-one', { contributes: { skins: [SKIN] } })
+  h.install('demo-two', { contributes: { skins: [SKIN] } })
+  await h.contexts.refresh()
+  const pets = [...h.contexts.skinPetIds()]
+  const { entries } = h.state
+  for (const unreadable of [null, [entries[0], { id: 'demo-two', status: 'unreadable' as const }]]) {
+    h.state.inventory = unreadable
+    assert.deepEqual(await h.contexts.refresh(), { removedPetIds: [], catalogChanged: false })
+    assert.deepEqual([...h.contexts.skinPetIds()].sort(), pets.toSorted())
+    assert.ok(h.contexts.root('demo-one'))
+    assert.equal(h.contexts.root('demo-two') === null, unreadable !== null)
+    assert.equal(h.contexts.hostDescriptors().length, unreadable === null ? 2 : 1)
+    const snapshot = await h.contexts.panelSnapshot()
+    assert.deepEqual(snapshot.ok && snapshot.value.plugins.map(item => [item.id, item.status === 'unreadable']), [['demo-one', false], ['demo-two', unreadable !== null]])
+  }
+  h.state.inventory = [entries[0]]
+  assert.deepEqual((await h.contexts.refresh()).removedPetIds, [pets[1]], 'a complete list without the plugin does remove it')
+})
+
+test('preferences that cannot be read keep the last known plugins and skins', async t => {
+  const h = setup(t)
+  h.install('demo-one', { contributes: { skins: [SKIN] } })
+  await h.contexts.refresh()
+  h.state.preferencesReadable = false
+  assert.deepEqual(await h.contexts.refresh(), { removedPetIds: [], catalogChanged: false })
+  assert.equal(h.contexts.get('demo-one')?.enabled, true)
+})
+
+test('only a manifest that was read can withdraw a skin', async t => {
+  const h = setup(t)
+  h.install('demo-one', { contributes: { skins: [SKIN] } })
+  await h.contexts.refresh()
+  const [petId] = h.contexts.skinPetIds()
+  const manifestOf = (version: string) => join(h.root, 'demo-one', version, 'plugin.json')
+  rmSync(manifestOf('1.0.0'))
+  assert.deepEqual(await h.contexts.refresh(), { removedPetIds: [], catalogChanged: false })
+  assert.ok(h.contexts.root('demo-one'), 'the same installation still has the manifest read before')
+
+  h.state.entries[0] = registryEntry('demo-one', { currentVersion: '2.0.0', installedAt: 2 })
+  assert.deepEqual((await h.contexts.refresh()).removedPetIds, [])
+  assert.deepEqual([...h.contexts.skinPetIds()], [petId])
+  assert.equal(h.contexts.get('demo-one'), null, 'the new installation cannot run with the old manifest')
+
+  writePlugin(h.root, 'demo-one')
+  mkdirSync(join(h.root, 'demo-one', '2.0.0'))
+  writeFileSync(manifestOf('2.0.0'), readFileSync(manifestOf('1.0.0')))
+  assert.deepEqual((await h.contexts.refresh()).removedPetIds, [petId])
+})
+
+test('a refresh that started before a removal does not bring the plugin back', async t => {
+  const h = setup(t)
+  h.install('demo-one')
+  await h.contexts.refresh()
+  const refreshing = h.contexts.refresh()
+  // 讓重新整理先讀完清單、停在等 manifest 的地方。
+  await Promise.resolve()
+  await Promise.resolve()
+  h.state.entries = []
+  h.contexts.retire('demo-one')
+  assert.equal(h.contexts.get('demo-one'), null)
+  await refreshing
+  assert.equal(h.contexts.get('demo-one'), null)
 })

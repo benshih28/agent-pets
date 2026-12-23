@@ -371,6 +371,10 @@
   transition: opacity var(--transition-base), transform var(--transition-base);
 }
 
+.toast-leave-active {
+  pointer-events: none;
+}
+
 .toast-enter-from,
 .toast-leave-to {
   opacity: 0;

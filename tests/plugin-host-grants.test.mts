@@ -29,7 +29,7 @@ test('requestHost allows at most three prompts per plugin in ten minutes', () =>
   for (let index = 0; index < 3; index += 1) {
     const request = controller.begin('sample', `host${index}.example.com`, 'Read updates', [])
     assert.equal(request.ok, true)
-    if (request.ok) controller.finish('sample', request.host, true)
+    if (request.ok && !request.alreadyGranted) request.finish(true)
   }
   assert.deepEqual(controller.begin('sample', 'fourth.example.com', 'Read updates', []), {
     ok: false, error: 'rate_limited',
@@ -43,7 +43,7 @@ test('requestHost caches denial for 24 hours but does not prompt for already gra
   const controller = new PluginHostGrantController({ now: () => now })
   const first = controller.begin('sample', 'api.example.com', 'Read updates', [])
   assert.equal(first.ok, true)
-  if (first.ok) controller.finish('sample', first.host, false)
+  if (first.ok && !first.alreadyGranted) first.finish(false)
   assert.deepEqual(controller.begin('sample', 'api.example.com', 'Read updates', []), {
     ok: false, error: 'denied',
   })
@@ -121,4 +121,22 @@ test('stored host grants only apply while the manifest still declares network.us
   assert.deepEqual(effectivePluginGrantedHosts({ ...base, permissions: { network: { hosts: ['api.example.com'] } } }, stored), ['api.example.com'])
   assert.deepEqual(effectivePluginGrantedHosts({ ...base, permissions: { localPorts: { list: true } } }, stored), [])
   assert.deepEqual(effectivePluginGrantedHosts({ ...base, permissions: {} }, stored), [])
+})
+
+test('an answer from before the plugin was cleared neither ends nor refuses the next request', () => {
+  const controller = new PluginHostGrantController({ now: () => 1_000 })
+  const first = controller.begin('sample', 'api.example.com', 'why', [])
+  assert.ok(first.ok && !first.alreadyGranted)
+  controller.clearPlugin('sample')
+  const second = controller.begin('sample', 'api.example.com', 'why', [])
+  assert.ok(second.ok && !second.alreadyGranted)
+  first.finish(false)
+  assert.equal(controller.begin('sample', 'api.example.com', 'why', []).ok, false, 'the second request is still open')
+  second.finish(true)
+  assert.equal(controller.begin('sample', 'api.example.com', 'why', []).ok, true)
+})
+
+test('a host a wildcard already covers is not asked for again', () => {
+  const decision = new PluginHostGrantController({ now: () => 1_000 }).begin('sample', 'api.example.com', 'why', ['*.example.com'])
+  assert.ok(decision.ok && decision.alreadyGranted)
 })
