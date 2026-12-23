@@ -2,10 +2,12 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { IpcMainEvent, WebContents, WebFrameMain } from 'electron'
 import { DEFAULT_PLUGIN_PREFERENCES } from '../electron/plugin-preferences.ts'
-import type { PluginPanelRect } from '../electron/plugin-panel-window.ts'
-import { registerPluginPanelUiIpc, type PluginPanelUiIpcDependencies } from '../electron/ipc/plugin-panel-ui.ts'
-import { fakeBrowserWindow, fakeIpcMainEvent, fakeIpcMainInvokeEvent, fakeWebContents } from './support/fake-electron.mts'
+import { createPluginPanelUiIpc, type PluginPanelUiIpcDependencies } from '../electron/ipc/plugin-panel-ui.ts'
+import { fakeIpcMainEvent, fakeIpcMainInvokeEvent, fakeWebContents } from './support/fake-electron.mts'
 import { createFakeIpcMain } from './support/fake-ipc.mts'
+import { registerPluginViewIpc } from '../electron/ipc/plugin-view.ts'
+import { registerIpc } from '../electron/ipc/register.ts'
+import { fakeIpcSource, ipcEvent, ipcWindows } from './support/ipc-harness.mts'
 
 // WebFrameMain 只用物件身分比對（主框架 vs 子框架），不需要真的實作。
 function fakeFrame(): WebFrameMain {
@@ -15,8 +17,8 @@ function fakeFrame(): WebFrameMain {
 function createFixture() {
   const { ipcMain, handlers: handles, listeners } = createFakeIpcMain()
   const calls: string[] = []
-  const panelEvent = fakeIpcMainEvent()
-  const petEvent = fakeIpcMainEvent()
+  const panelEvent = ipcEvent('panel')
+  const petEvent = ipcEvent('pet')
   const themes = new WeakMap<WebContents, unknown>()
   const window = {
     destroyed: false,
@@ -25,7 +27,6 @@ function createFixture() {
     isVisible() { return this.visible },
     getContentBounds: () => ({ x: 0, y: 0, width: 500, height: 400 }),
   }
-  const petWindow = fakeBrowserWindow(window)
   const controller = {
     onPanelWindowHidden: () => calls.push('hidden'),
     close: (reason: string, token?: number) => calls.push(`close:${reason}:${token}`),
@@ -37,45 +38,39 @@ function createFixture() {
     initialTheme: (sender: WebContents): unknown => themes.get(sender) ?? null,
   }
   const deps: PluginPanelUiIpcDependencies = {
-    ipcMain,
-    assertPluginPanelSender: event => { if (event !== panelEvent) throw new Error('untrusted panel') },
-    isTrustedIpcSender: (event, requiredWindow) => event === petEvent && requiredWindow === petWindow,
-    isPluginPanelPluginId: (value): value is string => typeof value === 'string' && /^[a-z0-9-]{3,48}$/.test(value),
     getPluginPanelSnapshot: () => ({ ok: true, value: { preferences: DEFAULT_PLUGIN_PREFERENCES, plugins: [] } }),
-    invokePluginCommand: (pluginId, commandId) => ({ ok: true, pluginId, commandId }),
-    openSequence: { value: 0 },
-    openPluginPanelView: async (pluginId, token, frame, content) => ({ ok: true, pluginId, token, frame, content }),
-    getPetWindow: () => petWindow,
+    invokePluginCommand: (pluginId, commandId) => { calls.push(`command:${pluginId}:${commandId}`); return { ok: true, value: { accepted: true } } },
+    openPluginPanelView: async (pluginId, openToken, frame, content) => {
+      calls.push(`open:${pluginId}:${frame}:${content}`)
+      return { ok: true, value: { opened: true, openToken } }
+    },
     getPluginPanelContext: () => ({ pluginsEnabled: true, enabled: true, manifest: { contributes: { panelView: true } } }),
     enabledPluginRoot: () => '/plugin-root',
     showPanelWindow: (_view, pluginId) => { calls.push(`show:${pluginId}`) },
     getPanelWindow: () => window,
     getPluginPanelViewController: () => controller,
-    finiteNumber: value => typeof value === 'number' && Number.isFinite(value) ? value : null,
-    readPluginPanelRect: value => value as PluginPanelRect | null,
     validateBounds: (_frame, content, size) => content.x >= 0 && content.width <= size.width ? content : null,
   }
-  registerPluginPanelUiIpc(deps)
+  registerPluginViewIpc(ipcMain, () => controller)
+  registerIpc(ipcMain, ipcWindows, { pluginPanelView: createPluginPanelUiIpc(deps) })
   return { deps, handles, listeners, calls, window, controller, panelEvent, petEvent, themes }
 }
 
 test('plugin panel UI registrar checks panel senders and increments open tokens only for valid requests', async () => {
-  const { handles, deps, panelEvent } = createFixture()
+  const { handles, calls, panelEvent } = createFixture()
   const snapshot = handles.get('plugin-panel-snapshot')!
   assert.deepEqual(snapshot(panelEvent), { ok: true, value: { preferences: DEFAULT_PLUGIN_PREFERENCES, plugins: [] } })
-  assert.throws(() => snapshot(fakeIpcMainInvokeEvent()), /untrusted panel/)
+  assert.throws(() => snapshot(fakeIpcSource()), /Unauthorized/)
 
   const open = handles.get('plugin-panel-view-open')!
   assert.deepEqual(await open(panelEvent, 'bad id', {}), { ok: false, error: 'invalid_request' })
-  assert.equal(deps.openSequence.value, 0)
+  assert.deepEqual(calls, [])
   assert.deepEqual(await open(panelEvent, 'valid-plugin', { frame: 'frame', content: 'content' }), {
     ok: true,
-    pluginId: 'valid-plugin',
-    token: 1,
-    frame: 'frame',
-    content: 'content',
+    value: { opened: true, openToken: 1 },
   })
-  assert.equal(deps.openSequence.value, 1)
+  assert.deepEqual(calls, ['open:valid-plugin:frame:content'])
+  assert.deepEqual(await open(panelEvent, 'valid-plugin', {}), { ok: true, value: { opened: true, openToken: 2 } })
 })
 
 test('plugin panel view bounds hide, validate, and close through the injected controller', () => {
@@ -121,7 +116,9 @@ test('stale renderer bounds while shrinking are ignored instead of closing the p
 test('pet view requests require the pet sender and an enabled panel contribution', () => {
   const { handles, calls, petEvent } = createFixture()
   const openFromPet = handles.get('plugin-panel-view-open-from-pet')!
-  assert.equal(openFromPet(fakeIpcMainInvokeEvent(), 'valid-plugin'), false)
+  for (const event of [ipcEvent('panel'), fakeIpcSource()]) assert.throws(() => openFromPet(event, 'valid-plugin'), /Unauthorized/)
+  assert.deepEqual(calls, [])
+  assert.equal(openFromPet(petEvent, 'bad id'), false)
   assert.equal(openFromPet(petEvent, 'valid-plugin'), true)
   assert.deepEqual(calls, ['show:valid-plugin'])
 })

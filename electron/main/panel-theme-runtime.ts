@@ -10,18 +10,27 @@ import {
   PANEL_THEME_USER_IMAGE_MAX_BYTES,
   type PanelThemeSourcePlugin,
   type ResolvedPanelTheme,
-} from '../plugin-panel-themes.ts'
+} from '#shared/panel-theme/panel-themes.ts'
 import { PanelThemeStore, PANEL_THEME_USER_IMAGE_FILE } from '../panel-theme-store.ts'
-import { panelThemePluginImageDirectory, removePluginImages, sweepOrphanUserImages, deleteUserImage } from '../panel-theme-images.ts'
-import type { PluginLocalizedText, PluginManifest } from '../../src/types/plugin.ts'
-import { PET_THEME_COLOR_PROPERTIES, type PanelThemeMode, type PanelThemeState, type PetThemeModeState, type PetThemeState } from '../../src/types/panel-theme.ts'
-import type { PluginThemeSnapshot } from '../../src/types/plugin-theme.ts'
+import {
+  deleteUserImage, panelThemePluginImageDirectory, removePluginImages, storeUserImage, sweepOrphanUserImages,
+  type UserImagePrepared,
+} from '../panel-theme-images.ts'
+import { pluginPanelErrorCode } from '../plugin-panel-validation.ts'
+import type { PluginLocalizedText, PluginManifest } from '#shared/types/plugin.ts'
+import {
+  PET_THEME_COLOR_PROPERTIES,
+  type PanelThemeMode, type PanelThemeRef, type PanelThemeState, type PanelThemeStoredUserImage, type PanelThemeUserImageOptions,
+  type PetThemeModeState, type PetThemeState,
+} from '#shared/types/panel-theme.ts'
+import type { IpcErrorCode } from '#shared/types/ipc.ts'
+import type { PluginThemeSnapshot } from '#shared/types/plugin-theme.ts'
 import { buildPluginThemeSnapshot } from '../plugin-theme-tokens.ts'
 import { ContentHashCache, PanelThemeResolveCache } from './panel-theme-cache.ts'
 import { UserPanelThemeStore } from '../panel-theme-user-store.ts'
-import { parseUserPanelThemeDefinition, userPanelThemeContribution } from '../panel-theme-user.ts'
-import { userPanelThemeSchemaFailure, validateUserPanelTheme } from '../panel-theme-diagnostics.ts'
-import { USER_PANEL_THEME_MAX_COUNT, USER_PANEL_THEME_OWNER, USER_PANEL_THEME_SOURCE_NAME, type PanelThemeValidation } from '../../src/types/panel-theme-user.ts'
+import { parseUserPanelThemeDefinition, userPanelThemeContribution } from '#shared/panel-theme/user-theme.ts'
+import { userPanelThemeSchemaFailure, validateUserPanelTheme } from '#shared/panel-theme/diagnostics.ts'
+import { USER_PANEL_THEME_MAX_COUNT, USER_PANEL_THEME_OWNER, USER_PANEL_THEME_SOURCE_NAME, type PanelThemeValidation, type UserPanelThemeRecord } from '#shared/types/panel-theme-user.ts'
 
 type AssetKind = 'image' | 'font' | 'user'
 
@@ -63,6 +72,18 @@ export interface PanelThemeRuntimeOptions {
   schedulePluginTheme?: (callback: () => void) => void
   salt?: Uint8Array
   resolveCache?: PanelThemeResolveCache
+  now?: () => number
+}
+
+/** 「我的主題」；每個寫入都會重新解析並發布。 */
+export interface UserPanelThemes {
+  list(): UserPanelThemeRecord[]
+  get(id: string): UserPanelThemeRecord | null
+  create(name: unknown, definition: unknown): UserPanelThemeRecord
+  update(id: unknown, definition: unknown, name?: unknown): UserPanelThemeRecord
+  rename(id: unknown, name: unknown): UserPanelThemeRecord
+  duplicate(id: unknown, name: unknown): UserPanelThemeRecord
+  delete(id: unknown): boolean
 }
 
 export interface PanelAppearance {
@@ -79,8 +100,9 @@ function hmacHex(salt: Uint8Array, value: string): string {
 }
 
 export class PanelThemeRuntime {
-  readonly store: PanelThemeStore
-  readonly userThemes: UserPanelThemeStore
+  private readonly store: PanelThemeStore
+  private readonly userThemes: UserPanelThemeStore
+  readonly users: UserPanelThemes
   private readonly options: PanelThemeRuntimeOptions
   private readonly salt: Uint8Array
   private readonly resolvedCache: PanelThemeResolveCache
@@ -108,6 +130,7 @@ export class PanelThemeRuntime {
     this.resolvedCache = options.resolveCache ?? new PanelThemeResolveCache()
     this.store = new PanelThemeStore(options.userDataDirectory)
     this.userThemes = new UserPanelThemeStore(options.userDataDirectory, { validate: definition => this.validate(definition) })
+    this.users = this.publishingUserThemes()
     this.appearance = { mode: options.initialMode ?? 'light', forcedColors: false }
     this.pluginTheme = buildPluginThemeSnapshot(null, this.appearance.mode)
     this.pluginThemeSentHash = JSON.stringify(this.pluginTheme)
@@ -148,7 +171,88 @@ export class PanelThemeRuntime {
     return this.validationCache.lookup(parsed.value).result
   }
 
-  refreshUserThemes(): void {
+  availableMode(ref: PanelThemeRef, mode: PanelThemeMode) {
+    const source = this.sources.find(candidate => candidate.pluginId === ref.pluginId)
+    if (!source?.available) return null
+    return source.themes.find(theme => theme.id === ref.themeId)?.modes[mode] ?? null
+  }
+
+  setSlot(mode: PanelThemeMode, ref: PanelThemeRef | null): void {
+    this.store.setSlot(mode, ref)
+    this.publish()
+  }
+
+  /** 存檔、記錄並清掉不再被引用的舊圖；回傳失敗原因，成功是 null。 */
+  setUserImage(ref: PanelThemeRef, mode: PanelThemeMode, prepared: Extract<UserImagePrepared, { ok: true }>): IpcErrorCode | null {
+    const allowed = this.availableMode(ref, mode)?.userImage
+    if (!allowed) return 'theme_unavailable'
+    const previous = this.store.getUserImage(ref, mode)
+    const entry: PanelThemeStoredUserImage = {
+      file: prepared.file,
+      type: prepared.type,
+      width: prepared.width,
+      height: prepared.height,
+      bytes: prepared.bytes.byteLength,
+      fit: previous?.fit ?? allowed.fit,
+      position: previous?.position ?? 'center',
+      dim: previous && previous.dim >= allowed.minDim ? previous.dim : allowed.defaultDim,
+      blur: previous?.blur ?? 0,
+      importedAt: new Date((this.options.now ?? Date.now)()).toISOString(),
+    }
+    try {
+      storeUserImage(this.options.userDataDirectory, ref.pluginId, prepared)
+    } catch {
+      return 'write_failed'
+    }
+    let replaced: string | null
+    try {
+      replaced = this.store.setUserImage(ref, mode, entry)
+    } catch (error) {
+      this.releaseImage(ref.pluginId, prepared.file)
+      return error instanceof RangeError ? 'write_failed' : pluginPanelErrorCode(error)
+    }
+    if (replaced) this.releaseImage(ref.pluginId, replaced)
+    this.publish()
+    return null
+  }
+
+  clearUserImage(ref: PanelThemeRef, mode: PanelThemeMode): void {
+    const file = this.store.clearUserImage(ref, mode)
+    if (file) this.releaseImage(ref.pluginId, file)
+    this.publish()
+  }
+
+  /** 沒有圖片可套用時回傳 false。 */
+  setUserImageOptions(ref: PanelThemeRef, mode: PanelThemeMode, options: PanelThemeUserImageOptions): boolean {
+    if (!this.store.updateUserImageOptions(ref, mode, options)) return false
+    this.publish()
+    return true
+  }
+
+  // 同一張圖（以內容雜湊命名）可能被多個插槽共用，最後一個引用消失才刪檔。
+  private releaseImage(pluginId: string, file: string): void {
+    if (this.store.referencedFiles().has(`${pluginId}/${file}`)) return
+    deleteUserImage(this.options.userDataDirectory, pluginId, file)
+  }
+
+  private publishingUserThemes(): UserPanelThemes {
+    const changed = <T>(value: T): T => {
+      this.refreshUserThemes()
+      return value
+    }
+    return {
+      list: () => this.userThemes.list(),
+      get: id => this.userThemes.get(id),
+      create: (name, definition) => changed(this.userThemes.create(name, definition)),
+      update: (id, definition, name) => changed(this.userThemes.update(id, definition, name)),
+      rename: (id, name) => changed(this.userThemes.rename(id, name)),
+      duplicate: (id, name) => changed(this.userThemes.duplicate(id, name)),
+      // 重新解析時的修剪會清掉指向它的插槽與背景圖。
+      delete: id => this.userThemes.delete(id) && changed(true),
+    }
+  }
+
+  private refreshUserThemes(): void {
     this.sources = [...this.pluginSources, this.userSource()]
     this.prune()
     this.publish()
@@ -208,7 +312,7 @@ export class PanelThemeRuntime {
     this.refreshUserThemes()
   }
 
-  publish(): void {
+  private publish(): void {
     const tokens = new Map<string, TokenAsset>()
     const imagesRoot = this.options.userDataDirectory
     const record = (token: string, asset: TokenAsset) => {
@@ -283,11 +387,14 @@ export class PanelThemeRuntime {
   }
 
   removePlugin(pluginId: string): void {
-    try { this.store.removePlugin(pluginId) } catch {}
+    let changed = false
+    try { changed = this.store.removePlugin(pluginId) } catch {}
     removePluginImages(this.options.userDataDirectory, pluginId)
+    if (changed) this.publish()
   }
 
   sweep(): number {
+    if (this.store.mayMissReferences()) return 0
     return sweepOrphanUserImages(this.options.userDataDirectory, this.store.referencedFiles())
   }
 
@@ -304,7 +411,7 @@ export class PanelThemeRuntime {
     }
     for (const entry of removed) {
       const separator = entry.indexOf('/')
-      deleteUserImage(this.options.userDataDirectory, entry.slice(0, separator), entry.slice(separator + 1))
+      this.releaseImage(entry.slice(0, separator), entry.slice(separator + 1))
     }
   }
 

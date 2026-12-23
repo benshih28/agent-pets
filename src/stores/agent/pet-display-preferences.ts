@@ -1,7 +1,7 @@
 import { ref } from 'vue'
-import { readStored, safeStorageReader, writeStored } from '@/utils/local-storage'
-import { readPetFeedbackDefaults } from '@/utils/pet-defaults'
-import { STORAGE_KEYS } from '@/utils/storage-keys'
+import { readStored, safeStorageReader, writeStored } from '#src/utils/local-storage.ts'
+import { readPetFeedbackDefaults } from '#src/utils/pet-defaults.ts'
+import { STORAGE_KEYS } from '#src/utils/storage-keys.ts'
 
 export function usePetDisplayPreferences() {
   const petScale = ref(readStored(STORAGE_KEYS.petScale))

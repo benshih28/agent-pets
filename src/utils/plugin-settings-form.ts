@@ -1,4 +1,4 @@
-import type { PluginSettingDefinition, PluginSettingScalar } from '../types/plugin'
+import type { PluginSettingDefinition, PluginSettingScalar } from '#shared/types/plugin.ts'
 
 type Properties = Record<string, PluginSettingDefinition>
 type Values = Record<string, PluginSettingScalar>

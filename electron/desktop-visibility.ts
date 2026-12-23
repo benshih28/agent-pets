@@ -1,5 +1,5 @@
-import type { DesktopVisibilityCapabilities } from '../src/types/desktop-visibility.ts'
-import { UNSUPPORTED_DESKTOP_VISIBILITY_CAPABILITIES } from '../src/types/desktop-visibility.ts'
+import type { DesktopVisibilityCapabilities } from '#shared/types/desktop-visibility.ts'
+import { UNSUPPORTED_DESKTOP_VISIBILITY_CAPABILITIES } from '#shared/types/desktop-visibility.ts'
 
 // macOS sharing exclusion is best-effort (newer ScreenCaptureKit clients may ignore it); Linux is not advertised until it has a tested equivalent.
 export function desktopVisibilityCapabilitiesForPlatform(

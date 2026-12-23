@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { STORAGE_KEYS, DEFAULT_PET_ID, MOOD_BASELINE, MOOD_SYSTEM_VERSION, type StorageKeyDefinition, type StorageKeyName } from '../src/utils/storage-keys.ts'
 import { listenStorageSync, readStored, safeStorageReader, syncOn, writeStored } from '../src/utils/local-storage.ts'
-import { isAgentFamilyKey } from '../src/types/agent.ts'
-import { isAppLocale } from '../src/types/locale.ts'
+import { isAgentFamilyKey } from '#shared/types/agent.ts'
+import { isAppLocale } from '#shared/types/locale.ts'
 import { isSettingsGroupId } from '../src/utils/settingsRegistry.ts'
 import { parseStoredDashboardTab } from '../src/utils/plugin-tabs.ts'
 
@@ -38,7 +38,7 @@ const EXPECTED_KEYS: Record<StorageKeyName, string> = {
 }
 
 const EXPECTED_SYNCED = [
-  'agent-pet-scale', 'agent-pet-id', 'agent-pet-family-map', 'agent-pet-sound', 'agent-pet-multi',
+  'agent-pet-scale', 'agent-pet-id', 'agent-pet-family-map', 'agent-pet-multi',
   'agent-pet-fx', 'agent-pet-bubble', 'agent-pet-ambient', 'agent-pet-activity', 'agent-pet-mood',
   'agent-pet-mood-visuals', 'agent-pet-locale', 'agent-pet-theme', 'agent-pet-pet-theme',
 ]

@@ -1,11 +1,11 @@
 <script setup lang="ts">
 // data-pet-hit-target 與 DOM 階層是點擊穿透命中測試的依據，不要改動。
 import { computed } from 'vue'
-import type { AgentState } from '@/types/agent'
-import { tPlural } from '@/i18n'
-import type { PluginBadgeView } from '@/types/plugin'
-import { AGENT_STATE_PRESENTATION, stateLineLabel } from '@/utils/agent-state-presentation'
-import type { StatusLineView } from '@/composables/usePetStatusLines'
+import type { AgentState } from '#shared/types/agent.ts'
+import { tPlural } from '#src/i18n.ts'
+import type { PluginBadgeView } from '#shared/types/plugin.ts'
+import { AGENT_STATE_PRESENTATION, stateLineLabel } from '#src/utils/agent-state-presentation.ts'
+import type { StatusLineView } from '#src/composables/usePetStatusLines.ts'
 
 const props = defineProps<{
   line: { label: string; state: AgentState }
@@ -85,4 +85,4 @@ const stateColor = computed(() => AGENT_STATE_PRESENTATION[props.line.state].col
   </div>
 </template>
 
-<style scoped src="@/components/desktop-pet/PetStatusLine.css"></style>
+<style scoped src="#src/components/desktop-pet/PetStatusLine.css"></style>

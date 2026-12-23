@@ -26,9 +26,14 @@ assert.ok(Number.isInteger(portBase) && portBase >= 1024 && portBase <= 65533 &&
 const realHome = os.homedir()
 assert.ok(home && fs.existsSync(path.join(home, '.desktop-pet', 'event-token')) && !home.startsWith(realHome + path.sep) && home !== realHome, 'isolated HOME required')
 
+const { evaluateIn } = await import('./lib/cdp.mjs')
+const { guard, startLauncher } = await import('./lib/isolated-app.mjs')
 const { configureSetupEnvironment } = await import(pathToFileURL(path.join(repoRoot, 'electron/setup-environment.ts')).href)
 const { hookStartupMarkerName } = await import(pathToFileURL(path.join(repoRoot, 'electron/main/hook-startup-marker.ts')).href)
-const setup = await import(pathToFileURL(path.join(repoRoot, 'electron/setup.ts')).href)
+const load = (file: string) => import(pathToFileURL(path.join(repoRoot, 'electron/integrations', file)).href)
+const { claudeCodeSettingsPath } = await load('claude.ts')
+const { hookScriptPath } = await load('paths.ts')
+const { installIntegration } = await load('registry.ts')
 // 不帶本機的 CLAUDE_CONFIG_DIR 等變數；--agent-config-dirs 時只用隔離 HOME 內、與啟動器相同的位置。
 const agentConfigEnv = process.argv.includes('--agent-config-dirs')
   ? { CLAUDE_CONFIG_DIR: path.join(home, 'moved', 'claude'), CODEX_HOME: path.join(home, 'moved', 'codex'), XDG_CONFIG_HOME: path.join(home, 'moved', 'xdg') }
@@ -42,12 +47,12 @@ configureSetupEnvironment({
   integrationsDir: () => path.join(repoRoot, 'integrations'),
   nodePath: () => process.execPath,
 })
-const settingsPath: string = setup.claudeCodeSettingsPath()
-const hookPath: string = setup.hookScriptPath()
+const settingsPath: string = claudeCodeSettingsPath()
+const hookPath: string = hookScriptPath()
 for (const target of [settingsPath, hookPath]) {
   assert.ok(target.startsWith(home + path.sep), `refusing to write outside the isolated HOME: ${target}`)
 }
-await setup.installIntegration('claudeCode')
+await installIntegration('claudeCode')
 
 // 已安裝的腳本寫死 17373/17374；隔離 app 聽在 portBase，只改這兩個網址。
 const deployed = fs.readFileSync(hookPath, 'utf8')
@@ -61,21 +66,8 @@ const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'))
 const eventsInSettings = Object.keys(settings.hooks)
 console.log(JSON.stringify({ settingsPath: settingsPath.replace(home, '<HOME>'), events: eventsInSettings }))
 
-async function cdp(expression: string): Promise<unknown> {
-  const targets = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json() as Array<{ type: string; url: string; webSocketDebuggerUrl: string }>
-  const target = targets.find(t => t.type === 'page' && t.url.endsWith('index.html'))!
-  const ws = new WebSocket(target.webSocketDebuggerUrl)
-  await new Promise(resolve => ws.addEventListener('open', resolve))
-  return new Promise(resolve => {
-    ws.addEventListener('message', event => {
-      const data = JSON.parse(String(event.data))
-      if (data.id !== 1) return
-      ws.close()
-      resolve(data.result?.result?.value)
-    })
-    ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }))
-  })
-}
+const cdp = (expression: string): Promise<unknown> => evaluateIn(Number(cdpPort),
+  (t: { type: string; url: string }) => t.type === 'page' && t.url.endsWith('index.html'), expression, 30_000)
 
 // Windows 的 os.homedir() 讀 USERPROFILE，只給 HOME 時 hook 會去讀真實家目錄的 token。
 const hookEnv = {
@@ -128,10 +120,9 @@ async function runColdStart(): Promise<void> {
   const args = (entry.args ?? []).map((value: string) => swap(value))
   assert.ok([command, ...args].some(value => value.includes(coldHook)), 'hook path not found in the Stop command')
 
-  const launcher = spawn(process.execPath, [path.join(repoRoot, 'scripts/e2e-isolated-electron.mjs'),
-    '--reuse-root', path.dirname(home!), '--hook-port-base', String(portBase), '--debug-port', cdpPort!, '--inspect-port', String(Number(cdpPort) + 1)], {
-    cwd: repoRoot, stdio: ['ignore', 'pipe', 'pipe'],
-  })
+  const run = startLauncher(['--reuse-root', path.dirname(home!), '--hook-port-base', String(portBase), '--debug-port', cdpPort!, '--inspect-port', String(Number(cdpPort) + 1)], { cwd: repoRoot })
+  // --reuse-root 是呼叫端的資料，只結束程序、不刪目錄。
+  guard(() => run.kill())
   const startedAt = performance.now()
   // 啟動器自己產生測試用插件的時間也算在各階段時間點裡，正式版沒有這段。
   const marks: Record<string, number | null> = { electronSpawned: null, mainLoading: null, markerWritten: null, listening: null }
@@ -142,7 +133,7 @@ async function runColdStart(): Promise<void> {
   }, 5)
   let log = ''
   const seen = (key: string, text: string) => { if (marks[key] === null && log.includes(text)) marks[key] = performance.now() - startedAt }
-  for (const stream of [launcher.stdout, launcher.stderr]) {
+  for (const stream of [run.child.stdout, run.child.stderr]) {
     stream.on('data', chunk => {
       log += chunk
       seen('electronSpawned', '"pid":')
@@ -150,13 +141,16 @@ async function runColdStart(): Promise<void> {
       seen('listening', `listening on http://127.0.0.1:${portBase}/v1/events`)
     })
   }
-  const launcherExited = new Promise(resolve => launcher.once('exit', resolve))
   try {
     await measureColdStart(startedAt, marks, markerPoll, command, args)
   } finally {
     clearInterval(markerPoll)
-    launcher.kill('SIGTERM')
-    await launcherExited
+    // 先讓 app 正常退出，逾時才強制結束整棵程序樹。
+    run.child.kill('SIGTERM')
+    const forced = setTimeout(() => run.kill(), 10_000)
+    await run.exited
+    clearTimeout(forced)
+    run.kill()
   }
 }
 

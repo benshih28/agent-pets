@@ -2,15 +2,15 @@ import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 import {
   createAgentStoreHarness,
-  START_TIME,
   type AgentStoreHarness,
 } from './support/agent-store-harness.mts'
+import { START_TIME } from './support/tracked-timers.mts'
 import { t } from '../src/i18n.ts'
-import type { AgentSource, AgentState, AgentStatusEvent } from '../src/types/agent.ts'
-import type { DesktopPreferences } from '../src/types/desktop.ts'
-import type { PermissionRequestView } from '../src/types/permission.ts'
+import type { AgentSource, AgentState, AgentStatusEvent } from '#shared/types/agent.ts'
+import type { DesktopPreferences } from '#shared/types/desktop.ts'
+import type { PermissionRequestView } from '#shared/types/permission.ts'
 import { TOAST_ERROR_MS, TOAST_SUCCESS_MS, TOAST_WAITING_MS, WAITING_INPUT_DELAY_MS } from '../src/utils/pet-toast.ts'
-import { SESSION_REMOVE_MS, SESSION_STALE_MS } from '../src/utils/session-lifecycle.ts'
+import { SESSION_REMOVE_MS, SESSION_STALE_MS } from '#shared/utils/session-lifecycle.ts'
 import { PERMISSION_FAILURE_VISIBLE_MS, PERMISSION_OUTCOME_VISIBLE_MS } from '../src/utils/permission-view.ts'
 
 let harness: AgentStoreHarness | null = null
@@ -101,18 +101,18 @@ function permissionRequest(requestId: string, patch: Partial<PermissionRequestVi
 
 const EXPECTED_ACTIONS = [
   'addProjectPet', 'applyDesktopPreferences', 'backToSessions', 'canSwitchToSessionApp', 'cleanupStale',
-  'clearOfflineSessions', 'clearPresentation', 'clearUnreadResults', 'closePanel', 'closeProjectMcpPanel',
+  'clearOfflineSessions', 'clearUnreadResults', 'closePanel', 'closeProjectMcpPanel',
   'closeSetupWizard', 'completePluginFeed', 'decidePermission', 'dismissPermissionNotice', 'dismissPermissionOutcome',
-  'dismissToast', 'getPetForFamily', 'getPresentationStatus', 'handleAchievementUnlocked', 'handleEvent',
+  'dismissToast', 'getPresentationStatus', 'handleAchievementUnlocked', 'handleEvent',
   'handlePanelOpened', 'handlePluginFeedItem', 'handlePluginSkinsChanged', 'handlePresentationIntent',
-  'handleProgressionAwarded', 'handleSuccessTimeout', 'initializeAchievements', 'initializeDesktopPreferences',
-  'initializePermissionRequests', 'initializePetWindowMode', 'initializeProgression', 'loadPets', 'markPetInteraction',
+  'handleProgressionAwarded', 'initializeAchievements', 'initializeDesktopPreferences',
+  'initializePermissionRequests', 'initializePetWindowMode', 'initializeProgression', 'loadPets', 'markPetInteraction', 'onCue',
   'openLoginItemsSettings', 'openPluginFeedLink', 'openProjectMcpPanel', 'openSettings', 'openSetupWizard', 'patPet',
   'pauseToast', 'quotaForecast', 'refreshProjectPets', 'refreshQuota', 'removePet', 'removeProjectPet', 'removeSession', 'renamePet',
-  'resetMood', 'resizePetWindow', 'restoreSessionSnapshot', 'resumeToast', 'runSessionJump', 'sessionByKey',
+  'resetMood', 'restoreSessionSnapshot', 'resumeToast', 'runSessionJump', 'sessionByKey',
   'setAchievementsEnabled', 'setAchievementsSnapshot', 'setActivityBubbleEnabled', 'setAmbientEnabled',
   'setBubbleEnabled', 'setCaptureExclusionEnabled', 'setClaudePermissionRespondEnabled',
-  'setClaudePermissionWaitSeconds', 'setCompletionMarkersEnabled', 'setCueSink', 'setDndEnabled',
+  'setClaudePermissionWaitSeconds', 'setCompletionMarkersEnabled', 'setDndEnabled',
   'setEdgeModeEnabled', 'setFamilyPet', 'setFullscreenAutoHideEnabled', 'setLaunchAtStartup', 'setLocalePreference',
   'setMoodVisualsEnabled', 'setMultiPetEnabled', 'setNotificationsEnabled', 'setPanelModalLock', 'setPanelPinned',
   'setPermissionBubbleEnabled', 'setPermissionRequests', 'setPet', 'setPetMode', 'setPetWindowModeState',
@@ -126,16 +126,16 @@ const EXPECTED_STATE = [
   'achievementUnlock', 'achievements', 'achievementsEnabled', 'activePetId', 'activeSessions', 'activityBubbleActive',
   'activityBubbleEnabled', 'activityText', 'ambientActive', 'ambientEnabled', 'bubbleActive', 'bubbleEnabled',
   'captureExclusionEnabled', 'claudePermissionRespondEnabled', 'claudePermissionWaitSeconds',
-  'completionMarkersEnabled', 'currentFamilyKey', 'currentSource', 'currentState', 'defaultPetId',
+  'completionMarkersEnabled', 'currentState', 'defaultPetId',
   'desktopPreferencesReady', 'desktopVisibilityCapabilities', 'dndEnabled', 'edgeModeEnabled', 'familyLines',
   'familyPetIds', 'fullscreenAutoHideEnabled', 'hasQuotaCapableSessions', 'hasSuccessSessions',
   'highestPrioritySession', 'isDragging', 'isMultiPet', 'launchAtStartup', 'launchAtStartupStatus',
   'launchAtStartupSupported', 'levelUpEvent', 'mood', 'moodVisualsEnabled', 'multiPetEnabled', 'notificationsEnabled',
-  'panelOpenCount', 'panelPinned', 'panelRoute', 'panelView', 'permissionBubbleActive', 'permissionBubbleEnabled',
+  'panelOpenCount', 'panelPinned', 'panelView', 'permissionBubbleActive', 'permissionBubbleEnabled',
   'permissionNotice', 'permissionOutcome', 'permissionRequest', 'permissionRequests', 'petScale', 'petWindowMode',
   'pets', 'petsLoaded', 'pluginFeedItem', 'pluginFeedUnreadCount', 'presentationMcpEnabled', 'presentationReaction',
   'presentationSay', 'progression', 'projectPets', 'projectPetsEnabled', 'projectPetsError', 'projectPetsLoading',
-  'quotaByFamily', 'quotaCheckedAt', 'quotaError', 'quotaLoading', 'quotaRefreshMs', 'quotaSettleDelayMs',
+  'quotaByFamily', 'quotaError', 'quotaLoading', 'quotaRefreshMs', 'quotaSettleDelayMs',
   'quotaSettleMinIntervalMs', 'quotaStaleSignal', 'quotaThrottleSec', 'quotaUsage', 'reactionsActive',
   'reactionsEnabled', 'recentAwards', 'rightClickHideEnabled', 'scaledH', 'scaledW', 'selectedPet',
   'sessionJumpEnabled', 'sessionJumpSwitchAppEnabled', 'sessionList', 'sessions', 'shimejiEnabled',
@@ -342,8 +342,7 @@ test('sessions are created, updated in place, ranked and removed by the integrat
   store.handleEvent(event('two', 'waiting-permission', { source: 'codex' }))
   assert.equal(store.sessionList.length, 2)
   assert.equal(store.currentState, 'waiting-permission')
-  assert.equal(store.currentSource, 'codex')
-  assert.equal(store.currentFamilyKey, 'codex')
+  assert.equal(store.highestPrioritySession?.source, 'codex')
 
   store.handleEvent(event('one', 'tool-running', { toolName: 'Read' }))
   const one = store.sessionByKey('claude:one')
@@ -375,8 +374,9 @@ test('the session list sorts by priority, then recency, then source label', () =
 test('at 200 sessions the oldest offline session is evicted first, then the oldest live one', () => {
   const { store } = open()
   const at = Date.now()
-  store.handleEvent(event('gone', 'offline', { timestamp: at + 500 }))
   for (let index = 0; index < 199; index += 1) {
+    // offline 的刻意不是最早插入、也不是時間最舊的。
+    if (index === 1) store.handleEvent(event('gone', 'offline', { timestamp: at + 500 }))
     store.handleEvent(event(`s${index}`, 'idle', { timestamp: at + index }))
   }
   assert.equal(store.sessionList.length, 200)
@@ -419,7 +419,10 @@ test('a turn whose end never arrives settles to idle quietly, and the next real 
 
   store.handleEvent(event('stuck', 'tool-running'))
   assert.equal(store.sessionByKey('claude:stuck')?.state, 'tool-running')
-  assert.equal(store.handleEvent(event('stuck', 'success')), 'success')
+  const cues: string[] = []
+  store.onCue(cue => cues.push(cue))
+  store.handleEvent(event('stuck', 'success'))
+  assert.deepEqual(cues, ['success'])
   assert.ok(store.toast)
 })
 
@@ -431,7 +434,7 @@ test('the two sweep entry points are the same sweep', () => {
   store.cleanupStale()
   assert.equal(store.sessionByKey('claude:done')?.state, 'idle')
   tick(SESSION_STALE_MS)
-  store.handleSuccessTimeout()
+  store.cleanupStale()
   assert.equal(store.sessionByKey('claude:quiet')?.state, 'offline')
   assert.equal(store.sessionByKey('claude:done')?.state, 'offline')
 })
@@ -439,10 +442,10 @@ test('the two sweep entry points are the same sweep', () => {
 test('success turns idle after the display window, and a restored snapshot never overwrites live data', () => {
   const { store, tick } = open()
   store.handleEvent(event('done', 'success'))
-  store.handleSuccessTimeout()
+  store.cleanupStale()
   assert.equal(store.sessionByKey('claude:done')?.state, 'success')
   tick(60_000)
-  store.handleSuccessTimeout()
+  store.cleanupStale()
   assert.equal(store.sessionByKey('claude:done')?.state, 'idle')
 
   const now = Date.now()
@@ -504,18 +507,44 @@ test('a restored snapshot keeps stateChangedAt, or falls back to lastSeenAt', ()
   assert.equal(store.sessionByKey('codex:bad')?.stateChangedAt, now - 3_000)
 })
 
-test('handleEvent returns the sound cue for new terminal and permission states only', () => {
+test('each status event sounds exactly once or not at all', () => {
   const { store, tick } = open()
-  assert.equal(store.handleEvent(event('a', 'waiting-permission')), 'waiting-permission')
-  assert.equal(store.handleEvent(event('a', 'waiting-permission')), null)
-  assert.equal(store.handleEvent(event('a', 'error')), 'error')
-  assert.equal(store.handleEvent(event('a', 'error')), null)
-  store.handleEvent(event('quick', 'thinking'))
-  assert.equal(store.handleEvent(event('quick', 'success')), null)
-  store.handleEvent(event('long', 'thinking'))
+  const cues: string[] = []
+  store.onCue(cue => cues.push(cue))
+  const sounds = (key: string, state: AgentState) => {
+    cues.length = 0
+    store.handleEvent(event(key, state))
+    return [...cues]
+  }
+  assert.deepEqual(sounds('a', 'waiting-permission'), ['waiting-permission'])
+  assert.deepEqual(sounds('a', 'waiting-permission'), [])
+  assert.deepEqual(sounds('a', 'error'), ['error'])
+  assert.deepEqual(sounds('a', 'error'), [])
+  assert.deepEqual(sounds('quick', 'thinking'), [])
+  assert.deepEqual(sounds('quick', 'success'), [])
+  sounds('long', 'thinking')
   tick(15_000)
-  assert.equal(store.handleEvent(event('long', 'success')), 'success')
-  assert.equal(store.handleEvent(event('x', 'thinking')), null)
+  assert.deepEqual(sounds('long', 'success'), ['success'])
+  assert.deepEqual(sounds('x', 'thinking'), [])
+  for (const state of ['idle', 'tool-running', 'waiting-input', 'offline'] as const) assert.deepEqual(sounds('y', state), [], state)
+})
+
+test('each new permission request batch sounds once, and a repeated or shrinking list stays silent', () => {
+  const { store } = open()
+  const cues: string[] = []
+  const off = store.onCue(cue => cues.push(cue))
+  const sounds = (...ids: string[]) => {
+    cues.length = 0
+    store.setPermissionRequests(ids.map(id => permissionRequest(id)))
+    return [...cues]
+  }
+  assert.deepEqual(sounds('r1'), ['waiting-permission'])
+  assert.deepEqual(sounds('r1'), [])
+  assert.deepEqual(sounds('r1', 'r2', 'r3'), ['waiting-permission'])
+  assert.deepEqual(sounds('r3'), [])
+  assert.deepEqual(sounds(), [])
+  off()
+  assert.deepEqual(sounds('r4'), [])
 })
 
 test('a finished quota-capable session bumps the stale signal', () => {
@@ -547,7 +576,6 @@ test('the active pet follows a known routed pet, then the family override (visib
   assert.equal(store.activePetId, 'cat')
   store.handleEvent(event('c1', 'idle', { source: 'codex' }))
   store.handleEvent(event('k1', 'error'))
-  assert.equal(store.getPetForFamily('claude'), 'aang-airbender')
   assert.equal(store.activePetId, 'aang-airbender')
   assert.deepEqual(store.familyLines.map(line => [line.key, line.petId]), [['codex', 'cat'], ['claude', 'aang-airbender']])
   assert.deepEqual(store.getPresentationStatus().activePets.map(pet => pet.name), ['Cat', 'Aang'])
@@ -568,7 +596,7 @@ test('a success toast merges with the previous success and closes after its TTL'
   assert.equal(store.toast?.count, 1)
   assert.equal(store.toast?.meta, 'Claude CLI · alpha')
   assert.equal(store.toast?.detail, t('pet.toastElapsed', { time: '20s' }))
-  assert.equal(store.toast?.countdown.durationMs, TOAST_SUCCESS_MS)
+  assert.equal(store.toast?.durationMs, TOAST_SUCCESS_MS)
   const firstId = store.toast?.id
 
   store.handleEvent(event('b', 'success'))
@@ -620,14 +648,14 @@ test('hover pauses the countdown and resume continues from what was left', () =>
 test('an unanswered prompt shows the waiting toast after the grace period and asks for its cue', () => {
   const { store, tick } = open()
   const cues: string[] = []
-  store.setCueSink(cue => cues.push(cue))
+  store.onCue(cue => cues.push(cue))
   store.handleEvent(event('w', 'waiting-input'))
   tick(WAITING_INPUT_DELAY_MS - 1)
   assert.equal(peek(() => store.toast), null)
   tick(1)
   assert.equal(store.toast?.tone, 'waiting')
   assert.equal(store.toast?.title, t('pet.toastWaiting'))
-  assert.equal(store.toast?.countdown.durationMs, TOAST_WAITING_MS)
+  assert.equal(store.toast?.durationMs, TOAST_WAITING_MS)
   assert.deepEqual(cues, ['waiting-input'])
 
   store.dismissToast()
@@ -635,6 +663,14 @@ test('an unanswered prompt shows the waiting toast after the grace period and as
   store.handleEvent(event('w2', 'thinking'))
   tick(WAITING_INPUT_DELAY_MS)
   assert.equal(peek(() => store.toast), null)
+})
+
+test('no unread marker is counted while completion markers are off', () => {
+  const { store, tick } = open()
+  store.applyDesktopPreferences(preferences({ completionMarkersEnabled: false }))
+  tick(45_000)
+  store.handleEvent(event('a', 'error'))
+  assert.deepEqual(store.unreadResults, { count: 0, hasError: false })
 })
 
 test('results that finish while you are away become unread markers', () => {

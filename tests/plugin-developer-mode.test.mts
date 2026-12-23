@@ -1,17 +1,16 @@
 import assert from 'node:assert/strict'
 import * as fs from 'node:fs'
-import * as os from 'node:os'
 import * as path from 'node:path'
 import test from 'node:test'
 import { PluginDeveloperModeWatcher } from '../electron/plugin-developer-mode.ts'
 import { linkDirectory } from './support/fs-capabilities.mts'
-import { removeTempTree } from './support/temp-dir.mts'
+import { tempDirectory } from './support/temp-dir.mts'
 
 // 高負載下 fs.watch 事件的送達間隔會拉長，debounce 取 1 秒才不會把連續寫入拆成兩次 reload。
 const COALESCE_DEBOUNCE_MS = 1_000
 
-test('developer folder watcher coalesces edits and closes its subscriptions', async () => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-plugin-watch-'))
+test('developer folder watcher coalesces edits and closes its subscriptions', async (t) => {
+  const directory = tempDirectory(t, 'agent-pets-plugin-watch-')
   const source = path.join(directory, 'plugin')
   fs.mkdirSync(path.join(source, 'dist'), { recursive: true })
   const entry = path.join(source, 'dist', 'main.js')
@@ -35,12 +34,11 @@ test('developer folder watcher coalesces edits and closes its subscriptions', as
     assert.equal(watcher.isWatching('sample-plugin'), false)
   } finally {
     watcher.destroy()
-    removeTempTree(directory)
   }
 })
 
-test('developer folder watcher rejects a symlink root and invalid plugin id', () => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-plugin-watch-'))
+test('developer folder watcher rejects a symlink root and invalid plugin id', (t) => {
+  const directory = tempDirectory(t, 'agent-pets-plugin-watch-')
   const source = path.join(directory, 'plugin')
   const linked = path.join(directory, 'linked')
   fs.mkdirSync(source)
@@ -51,12 +49,11 @@ test('developer folder watcher rejects a symlink root and invalid plugin id', ()
     assert.equal(watcher.watch('../outside', source, () => {}), false)
   } finally {
     watcher.destroy()
-    removeTempTree(directory)
   }
 })
 
-test('developer reload failures are reported and no timer outlives destroy()', async () => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-plugin-watch-'))
+test('developer reload failures are reported and no timer outlives destroy()', async (t) => {
+  const directory = tempDirectory(t, 'agent-pets-plugin-watch-')
   const source = path.join(directory, 'plugin')
   fs.mkdirSync(source, { recursive: true })
   fs.writeFileSync(path.join(source, 'a.js'), 'w')
@@ -77,6 +74,5 @@ test('developer reload failures are reported and no timer outlives destroy()', a
     assert.equal(errors.length, seen)
   } finally {
     watcher.destroy()
-    removeTempTree(directory)
   }
 })

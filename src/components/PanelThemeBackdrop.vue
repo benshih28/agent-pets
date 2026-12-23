@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch, type CSSProperties } from 'vue'
-import type { PanelThemeBackdropView } from '@/composables/usePanelTheme'
-import { isPanelThemeAssetUrl, panelThemePositionCss } from '@/utils/panel-theme-css'
+import type { PanelThemeBackdropView } from '#src/composables/usePanelTheme.ts'
+import { isPanelThemeAssetUrl, panelThemePositionCss } from '#src/utils/panel-theme-css.ts'
 
 const props = defineProps<{ backdrop: PanelThemeBackdropView | null }>()
 

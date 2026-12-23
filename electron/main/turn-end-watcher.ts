@@ -1,4 +1,5 @@
-import { AGENT_STATE_POLICY, familyOfSource, type AgentFamilyKey, type AgentStatusEvent } from '../../src/types/agent.ts'
+import { agentSessionKey } from '#shared/utils/session-key.ts'
+import { AGENT_STATE_POLICY, familyOfSource, type AgentFamilyKey, type AgentStatusEvent } from '#shared/types/agent.ts'
 import type { TranscriptFingerprint, TranscriptProbe } from '../transcript-turn-end.ts'
 import type { SessionSnapshotEntry } from './session-snapshot.ts'
 
@@ -40,10 +41,8 @@ export function createTurnEndWatcher(deps: TurnEndWatcherDeps): TurnEndWatcher {
   let running = false
   let timer: ReturnType<typeof setInterval> | null = null
 
-  const keyOf = (entry: Pick<SessionSnapshotEntry, 'source' | 'sessionId'>) => `${entry.source}:${entry.sessionId}`
-
   async function turnEndedFor(entry: SessionSnapshotEntry, family: AgentFamilyKey, now: number): Promise<boolean> {
-    const key = keyOf(entry)
+    const key = agentSessionKey(entry)
     let state = tracked.get(key)
     if (!state || (state.filePath === null && now - state.locatedAt >= LOCATE_RETRY_MS)) {
       state = { filePath: await deps.locate(family, deps.configDir(family), entry.sessionId), locatedAt: now }
@@ -64,7 +63,7 @@ export function createTurnEndWatcher(deps: TurnEndWatcherDeps): TurnEndWatcher {
     try {
       const now = deps.now()
       const sessions = deps.sessions()
-      const live = new Set(sessions.map(keyOf))
+      const live = new Set(sessions.map(agentSessionKey))
       for (const key of tracked.keys()) if (!live.has(key)) tracked.delete(key)
 
       for (const entry of sessions) {

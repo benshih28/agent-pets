@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { agentDisplayName } from '../src/utils/agent-label.ts'
 import { getLocale, setLocale, t } from '../src/i18n.ts'
-import { AGENT_ADAPTER_REGISTRY } from '../src/types/agent-adapter.ts'
+import { AGENT_ADAPTER_REGISTRY } from '#shared/types/agent-adapter.ts'
 
 const HISTORY_IDS = {
   codex: 'Codex',

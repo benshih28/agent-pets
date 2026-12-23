@@ -1,4 +1,4 @@
-import type { EvolutionStage } from '../types/progression.ts'
+import type { EvolutionStage } from '#shared/types/progression.ts'
 
 export interface CelebrationLevel {
   from: number

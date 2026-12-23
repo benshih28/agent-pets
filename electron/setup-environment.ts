@@ -1,6 +1,8 @@
 import * as os from 'node:os'
 import * as path from 'node:path'
-import type { AgentConfigEnv } from './agent-config-dirs.ts'
+import type { AgentConfigDirVariable } from '#shared/types/agent-adapter.ts'
+
+export type AgentConfigEnv = Readonly<Partial<Record<AgentConfigDirVariable, string>>>
 
 export interface SetupEnvironment {
   homeDir(): string

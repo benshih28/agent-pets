@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { locale } from '@/i18n'
-import { useRelativeTime } from '@/composables/useRelativeTime'
-import { formatDateTimeFull, type RelativeTimeOptions } from '@/utils/intl-format'
+import { locale } from '#src/i18n.ts'
+import { useRelativeTime } from '#src/composables/useRelativeTime.ts'
+import { formatDateTimeFull, type RelativeTimeOptions } from '#src/utils/intl-format.ts'
 
 const props = defineProps<{ at: number; options?: RelativeTimeOptions }>()
 const label = useRelativeTime(() => props.at, () => props.options)

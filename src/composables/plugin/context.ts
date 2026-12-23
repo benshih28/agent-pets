@@ -1,5 +1,5 @@
 import { inject, type InjectionKey } from 'vue'
-import type { usePluginPanelController } from '@/composables/usePluginPanelController'
+import type { usePluginPanelController } from '#src/composables/usePluginPanelController.ts'
 
 export type PluginPanelController = ReturnType<typeof usePluginPanelController>
 

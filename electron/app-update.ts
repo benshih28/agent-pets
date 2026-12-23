@@ -1,5 +1,5 @@
 import { comparePluginSemver } from './plugin-catalog.ts'
-import { isRecord } from './value-guards.ts'
+import { isRecord } from '#shared/utils/value-guards.ts'
 
 // 網址一律由這裡的常數決定；renderer 與任何設定都不能改。
 

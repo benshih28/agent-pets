@@ -1,10 +1,9 @@
-import type { LocalPortEntry, LocalPortSnapshot, PortInventoryEntry, PortInventorySnapshot } from '../src/types/local-ports.ts'
-import type { PluginErrorCode } from '../src/types/plugin.ts'
+import type { LocalPortEntry, LocalPortSnapshot, PortInventoryEntry, PortInventorySnapshot } from '#shared/types/local-ports.ts'
+import type { PluginErrorCode } from '#shared/types/plugin-errors.ts'
 import { PORT_INVENTORY_CACHE_TTL_MS, type PortInventoryListOptions } from './port-inventory.ts'
 import { createLocalPortTokenSigner, type LocalPortTokenSigner } from './plugin-local-ports-token.ts'
-import type { SlidingWindowLimiter } from './sliding-window-limiter.ts'
+import { KeyedLimiter } from './keyed-limiter.ts'
 import {
-  consumeWindow,
   findExactEntry,
   localPortsGateError,
   type LocalPortsPermission,
@@ -41,8 +40,8 @@ export type PluginLocalPortsResult<T> =
 export class PluginLocalPortsController {
   private readonly options: PluginLocalPortsControllerOptions
   private readonly signer: LocalPortTokenSigner
-  private readonly listLimiters = new Map<string, SlidingWindowLimiter>()
-  private readonly openLimiters = new Map<string, SlidingWindowLimiter>()
+  private readonly listLimiters = new KeyedLimiter(PLUGIN_LOCAL_PORTS_WINDOW_MS, PLUGIN_LOCAL_PORTS_LIST_PER_WINDOW)
+  private readonly openLimiters = new KeyedLimiter(PLUGIN_LOCAL_PORTS_WINDOW_MS, PLUGIN_LOCAL_PORTS_OPEN_PER_WINDOW)
   private readonly terminator: PluginLocalPortTerminator | null
 
   constructor(options: PluginLocalPortsControllerOptions) {
@@ -65,7 +64,7 @@ export class PluginLocalPortsController {
     const gateError = this.gate(pluginId, 'list')
     if (gateError) return { ok: false, error: gateError }
     const issuedAt = this.now()
-    if (!consumeWindow(this.listLimiters, pluginId, PLUGIN_LOCAL_PORTS_WINDOW_MS, PLUGIN_LOCAL_PORTS_LIST_PER_WINDOW, issuedAt)) return { ok: false, error: 'rate_limited' }
+    if (!this.listLimiters.consume(pluginId, issuedAt)) return { ok: false, error: 'rate_limited' }
     const snapshot = await this.captureSnapshot()
     if (!snapshot) return { ok: false, error: 'port_inventory_unavailable' }
     return {
@@ -90,7 +89,7 @@ export class PluginLocalPortsController {
     const entry = findExactEntry(snapshot, verified.claim)
     if (!entry) return { ok: false, error: 'entry_stale' }
     if (!this.isOpenable(entry)) return { ok: false, error: 'not_openable' }
-    if (!consumeWindow(this.openLimiters, pluginId, PLUGIN_LOCAL_PORTS_WINDOW_MS, PLUGIN_LOCAL_PORTS_OPEN_PER_WINDOW, this.now())) return { ok: false, error: 'rate_limited' }
+    if (!this.openLimiters.consume(pluginId, this.now())) return { ok: false, error: 'rate_limited' }
     try {
       await this.options.openExternal(entry.ipv4 === true ? `http://127.0.0.1:${entry.port}/` : `http://[::1]:${entry.port}/`)
       return { ok: true, value: { opened: true } }
@@ -104,8 +103,8 @@ export class PluginLocalPortsController {
   }
 
   clearPlugin(pluginId: string): void {
-    this.listLimiters.delete(pluginId)
-    this.openLimiters.delete(pluginId)
+    this.listLimiters.forget(pluginId)
+    this.openLimiters.forget(pluginId)
     this.terminator?.clearPlugin(pluginId)
   }
 

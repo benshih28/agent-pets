@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { withAnswerableClaudeNotice } from '../electron/claude-permission-notice.ts'
-import type { AdapterNormalizeResult } from '../src/types/agent-adapter.ts'
-import type { AgentSource } from '../src/types/agent.ts'
+import type { AdapterNormalizeResult } from '#shared/types/agent-adapter.ts'
+import type { AgentSource } from '#shared/types/agent.ts'
 
 function waiting(source: AgentSource, sessionId = 's1'): AdapterNormalizeResult {
   return {

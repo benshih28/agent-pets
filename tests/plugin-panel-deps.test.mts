@@ -1,17 +1,10 @@
-import './support/src-alias.mts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-const { createBusyScopes, createCoalescedRefresh, createLatestRequest, createPluginPanelFeedback, createQueuedRefresh, pluginScope } =
-  await import('../src/composables/plugin/panel-deps.ts')
+const { createBusyScopes, createPluginActionRunner, createPluginPanelFeedback, pluginScope } = await import('../src/composables/plugin/panel-deps.ts')
+const { createCoalescedRefresh, createLatestRequest, createQueuedRefresh } = await import('../src/utils/async-refresh.ts')
 
 const settle = () => new Promise<void>(resolve => setImmediate(resolve))
-
-function deferred() {
-  let resolve!: () => void
-  const promise = new Promise<void>(yes => { resolve = yes })
-  return { promise, resolve }
-}
 
 test('busy scopes count nested work and global work locks every plugin', () => {
   const scopes = createBusyScopes()
@@ -30,9 +23,9 @@ test('busy scopes count nested work and global work locks every plugin', () => {
 })
 
 test('a queued refresh returns at once and runs one trailing pass with the trailing options', async () => {
-  const runs: Array<{ options: unknown; gate: ReturnType<typeof deferred> }> = []
+  const runs: Array<{ options: unknown; gate: PromiseWithResolvers<void> }> = []
   const refresh = createQueuedRefresh<{ silent?: boolean }>(options => {
-    const gate = deferred()
+    const gate = Promise.withResolvers<void>()
     runs.push({ options, gate })
     return gate.promise
   }, { silent: true })
@@ -48,10 +41,10 @@ test('a queued refresh returns at once and runs one trailing pass with the trail
 })
 
 test('coalesced refreshes keep one request in flight and resolve callers after the newest run', async () => {
-  const gates: Array<ReturnType<typeof deferred>> = []
+  const gates: Array<PromiseWithResolvers<void>> = []
   const order: string[] = []
   const refresh = createCoalescedRefresh(async () => {
-    const gate = deferred()
+    const gate = Promise.withResolvers<void>()
     gates.push(gate)
     await gate.promise
     order.push(`run-${gates.length}`)
@@ -108,4 +101,18 @@ test('errors carry only the code and an optional sanitized hint, never other inp
   assert.match((sent[1] as { text: string }).text, /7/)
   assert.ok((sent[1] as { action?: unknown }).action)
   assert.equal(feedback.localizedError('__proto__'), feedback.localizedError('unknown_code'))
+})
+
+test('runPluginAction releases the busy scope and sends every failure to one exit', async () => {
+  const scopes = createBusyScopes()
+  const codes: string[] = []
+  const run = createPluginActionRunner(scopes.setBusy, code => codes.push(code))
+  const values: unknown[] = []
+  await run('a', () => Promise.resolve({ ok: true as const, value: 1 }), value => values.push(value))
+  await run('a', () => Promise.resolve({ ok: false as const, error: 'disabled' }), value => values.push(value))
+  await run('a', () => undefined, value => values.push(value))
+  await run('a', () => Promise.reject(new Error('boom')), value => values.push(value))
+  assert.deepEqual(values, [1])
+  assert.deepEqual(codes, ['disabled', 'plugin_service_unavailable', 'plugin_action_failed'])
+  assert.equal(scopes.isBusy('a'), false)
 })

@@ -1,6 +1,7 @@
 import type { MenuItemConstructorOptions } from 'electron'
-import type { AppLocale } from '../src/types/locale.ts'
-import type { PluginLocalizedText } from '../src/types/plugin.ts'
+import type { AppLocale } from '#shared/types/locale.ts'
+import type { PluginLocalizedText } from '#shared/types/plugin.ts'
+import { singleLineText } from '#shared/utils/plain-text.ts'
 
 export interface PluginTrayCommandItem {
   pluginId: string
@@ -19,7 +20,7 @@ const MAX_PLUGIN_TRAY_COMMANDS = 30
 const MAX_TRAY_LABEL_CHARACTERS = 32
 
 function truncateLabel(value: string): string {
-  const characters = Array.from(value.normalize('NFKC').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim())
+  const characters = Array.from(singleLineText(value))
   if (characters.length <= MAX_TRAY_LABEL_CHARACTERS) return characters.join('')
   return `${characters.slice(0, MAX_TRAY_LABEL_CHARACTERS - 1).join('')}…`
 }

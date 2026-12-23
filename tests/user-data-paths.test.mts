@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { createUserDataPaths, memoizeUserDataPaths, USER_DATA_ENTRIES } from '../electron/main/user-data-paths.ts'
@@ -47,7 +47,8 @@ test('the memoized table resolves the root once', () => {
 })
 
 test('main process sources build userData paths only through the table', () => {
-  for (const file of ['electron/main.ts', 'electron/main/runtime.ts', 'electron/diagnostics/main-log.ts']) {
+  const services = readdirSync('electron/main').filter(file => file.endsWith('.ts') && file !== 'user-data-paths.ts').map(file => `electron/main/${file}`)
+  for (const file of ['electron/main.ts', ...services, 'electron/diagnostics/main-log.ts']) {
     const source = readFileSync(file, 'utf8')
     assert.doesNotMatch(source, /(?:join|resolve)\(\s*app\.getPath\('userData'\)/, file)
     assert.doesNotMatch(source, /'(?:panel-size\.json|history\.sqlite|progression\.sqlite|achievements\.sqlite|permission-audit\.jsonl?)'/, file)

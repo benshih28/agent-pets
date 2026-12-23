@@ -1,9 +1,10 @@
-// revision 計數避免「初次 get 的回應」蓋掉較新的推送。
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { useAgentStore } from '@/stores/agentStore'
-import { locale, t } from '@/i18n'
-import type { PluginBadgeView } from '@/types/plugin'
-import { summarizePluginBadgesForPet } from '@/utils/plugin-badges'
+import { backend } from '#src/backend.ts'
+import { useAgentStore } from '#src/stores/agentStore.ts'
+import { locale, t } from '#src/i18n.ts'
+import type { PluginBadgeView } from '#shared/types/plugin.ts'
+import { summarizePluginBadgesForPet } from '#shared/utils/plugin-badges.ts'
+import { followBackend } from '#src/utils/async-refresh.ts'
 
 export type PluginBadgeSummary = ReturnType<typeof summarizePluginBadgesForPet>
 
@@ -13,8 +14,7 @@ export function usePetPluginBadges(feedTargetPetId: () => string) {
   const store = useAgentStore()
   const badges = ref<PluginBadgeView[]>([])
   const documentVisible = ref(true)
-  let cleanupListener: (() => void) | null = null
-  let revision = 0
+  let stopFollowing: (() => void) | null = null
 
   const visible = computed(() => documentVisible.value && store.petWindowMode.mode === 'normal')
 
@@ -34,22 +34,15 @@ export function usePetPluginBadges(feedTargetPetId: () => string) {
   onMounted(() => {
     documentVisible.value = document.visibilityState === 'visible'
     document.addEventListener('visibilitychange', onVisibilityChange)
-    cleanupListener = window.electronAPI?.onPluginBadgesChanged?.((next) => {
-      revision += 1
-      badges.value = next
-    }) ?? null
-    const getPluginBadges = window.electronAPI?.getPluginBadges
-    if (getPluginBadges) {
-      const startedAt = revision
-      void getPluginBadges().then((next) => {
-        if (revision === startedAt) badges.value = next
-      }).catch(() => {})
-    }
+    stopFollowing = followBackend({
+      subscribe: apply => backend()?.onPluginBadgesChanged(apply),
+      load: () => backend()?.getPluginBadges(),
+      apply: next => { badges.value = next },
+    })
   })
 
   onBeforeUnmount(() => {
-    cleanupListener?.()
-    cleanupListener = null
+    stopFollowing?.()
     document.removeEventListener('visibilitychange', onVisibilityChange)
   })
 

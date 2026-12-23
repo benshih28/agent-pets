@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import * as fs from 'node:fs'
-import * as os from 'node:os'
 import * as path from 'node:path'
 import test from 'node:test'
 import { PluginBroker, PLUGIN_LOG_MAX_ENTRIES, PLUGIN_RPC_MAX_BYTES } from '../electron/plugin-broker.ts'
 import { PluginFeedController } from '../electron/plugin-feed.ts'
-import type { PluginManifest } from '../src/types/plugin.ts'
+import type { PluginManifest } from '#shared/types/plugin.ts'
 import { SKIP_WITHOUT_FILE_SYMLINKS } from './support/fs-capabilities.mts'
-import { removeTempTree } from './support/temp-dir.mts'
+import { tempDirectory } from './support/temp-dir.mts'
+import type { TestContext } from 'node:test'
 
 const PLUGIN_NAME = { 'zh-TW': '測試插件', 'en-US': 'Test Plugin' }
 
@@ -25,7 +25,7 @@ function manifest(overrides: Partial<PluginManifest> = {}): PluginManifest {
   }
 }
 
-function createHarness(options: {
+function createHarness(t: TestContext, options: {
   pluginManifest?: PluginManifest
   pluginRateLimit?: number
   storageBytesPerPlugin?: number
@@ -35,7 +35,7 @@ function createHarness(options: {
   onAgentEmit?: (pluginId: string, event: unknown) => unknown
   onBadgeSet?: (pluginId: string, badge: unknown) => unknown
 } = {}) {
-  const userDataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-broker-'))
+  const userDataDirectory = tempDirectory(t, 'plugin-broker-')
   fs.mkdirSync(path.join(userDataDirectory, 'plugins', 'sample'), { recursive: true })
   let now = 1_000_000
   let dndEnabled = false
@@ -80,10 +80,7 @@ function createHarness(options: {
     userDataDirectory,
     setDnd: (value: boolean) => { dndEnabled = value; context.dndEnabled = value },
     setNow: (value: number) => { now = value },
-    cleanup: () => {
-      broker.destroy()
-      removeTempTree(userDataDirectory)
-    },
+    cleanup: () => broker.destroy(),
   }
 }
 
@@ -91,8 +88,8 @@ function request(id: string, method: string, args: unknown[] = []) {
   return { id, method, args }
 }
 
-test('PluginBroker rejects unknown methods and RPC payloads over 256 KB', () => {
-  const harness = createHarness()
+test('PluginBroker rejects unknown methods and RPC payloads over 256 KB', (t) => {
+  const harness = createHarness(t)
   try {
     assert.deepEqual(harness.broker.handle('sample', request('u1', 'network.fetch')), {
       id: 'u1', ok: false, error: 'invalid_request',
@@ -105,8 +102,8 @@ test('PluginBroker rejects unknown methods and RPC payloads over 256 KB', () => 
   }
 })
 
-test('PluginBroker rejects self-asserted plugin identity and ungranted APIs', () => {
-  const harness = createHarness({
+test('PluginBroker rejects self-asserted plugin identity and ungranted APIs', (t) => {
+  const harness = createHarness(t, {
     pluginManifest: manifest({ permissions: {}, contributes: {} }),
   })
   try {
@@ -128,9 +125,9 @@ test('PluginBroker rejects self-asserted plugin identity and ungranted APIs', ()
   }
 })
 
-test('PluginBroker requires contributes.badge and unwraps badge.set success values', () => {
+test('PluginBroker requires contributes.badge and unwraps badge.set success values', (t) => {
   const calls: unknown[] = []
-  const harness = createHarness({
+  const harness = createHarness(t, {
     pluginManifest: manifest({ contributes: { badge: true } }),
     onBadgeSet: (pluginId, badge) => { calls.push({ pluginId, badge }); return { set: true } },
   })
@@ -144,8 +141,8 @@ test('PluginBroker requires contributes.badge and unwraps badge.set success valu
   }
 })
 
-test('PluginBroker validates reactions, applies DND, and shares feed rate limits', () => {
-  const harness = createHarness({ pluginRateLimit: 1 })
+test('PluginBroker validates reactions, applies DND, and shares feed rate limits', (t) => {
+  const harness = createHarness(t, { pluginRateLimit: 1 })
   try {
     const accepted = harness.broker.handle('sample', request('react-1', 'pet.react', ['happy', { ttlMs: 2_000 }]))
     assert.deepEqual(accepted, { id: 'react-1', ok: true, value: { accepted: true } })
@@ -168,8 +165,8 @@ test('PluginBroker validates reactions, applies DND, and shares feed rate limits
   }
 })
 
-test('PluginBroker returns clean feed results and records host startup diagnostics', () => {
-  const harness = createHarness()
+test('PluginBroker returns clean feed results and records host startup diagnostics', (t) => {
+  const harness = createHarness(t)
   try {
     assert.deepEqual(harness.broker.handle('sample', request('feed-ok', 'feed.notify', [{ title: 'Ready', body: 'Storage is available.' }])), {
       id: 'feed-ok',
@@ -187,8 +184,23 @@ test('PluginBroker returns clean feed results and records host startup diagnosti
   }
 })
 
-test('PluginBroker persists storage atomically and rejects values over the configured limit', () => {
-  const harness = createHarness({ storageBytesPerPlugin: 64 * 1024 })
+test('removing data is still persisted after the storage limit drops below current usage', (t) => {
+  const harness = createHarness(t)
+  try {
+    harness.broker.handle('sample', request('big', 'storage.set', ['big', 'x'.repeat(100 * 1024)]))
+    harness.broker.handle('sample', request('small', 'storage.set', ['small', 1]))
+    assert.equal(harness.broker.flushStorage('sample'), true)
+    harness.context.storageBytesPerPlugin = 64 * 1024
+    assert.deepEqual(harness.broker.handle('sample', request('remove', 'storage.remove', ['small'])), { id: 'remove', ok: true, value: { removed: true } })
+    assert.equal(harness.broker.flushStorage('sample'), true)
+    assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(storageFile(harness), 'utf8'))), ['big'])
+  } finally {
+    harness.cleanup()
+  }
+})
+
+test('PluginBroker persists storage atomically and rejects values over the configured limit', (t) => {
+  const harness = createHarness(t, { storageBytesPerPlugin: 64 * 1024 })
   try {
     assert.deepEqual(harness.broker.handle('sample', request('set', 'storage.set', ['profile', { level: 3 }])), {
       id: 'set', ok: true, value: { stored: true },
@@ -208,8 +220,8 @@ test('PluginBroker persists storage atomically and rejects values over the confi
   }
 })
 
-test('PluginBroker returns declared secrets and non-secret settings directly with coded failures', () => {
-  const harness = createHarness({
+test('PluginBroker returns declared secrets and non-secret settings directly with coded failures', (t) => {
+  const harness = createHarness(t, {
     pluginManifest: manifest({
       permissions: { secrets: ['apiToken', 'missingToken'] },
       contributes: { settings: { type: 'object', properties: {
@@ -236,12 +248,12 @@ test('PluginBroker returns declared secrets and non-secret settings directly wit
   } finally { harness.cleanup() }
 })
 
-test('pet.status requires agentStatus permission and returns the sanitized projection directly', () => {
+test('pet.status requires agentStatus permission and returns the sanitized projection directly', (t) => {
   const status = [{
     petId: 'pet-main', name: 'Main Pet', agentFamily: 'claude-code',
     previousState: 'thinking', visibleState: 'tool-running', dnd: false, at: 1_000_000,
   }]
-  const harness = createHarness({
+  const harness = createHarness(t, {
     pluginManifest: manifest({ permissions: { agentStatus: true } }),
     onAgentStatusGet: () => status,
   })
@@ -254,7 +266,7 @@ test('pet.status requires agentStatus permission and returns the sanitized proje
     })
   } finally { harness.cleanup() }
 
-  const denied = createHarness({ pluginManifest: manifest({ permissions: {} }) })
+  const denied = createHarness(t, { pluginManifest: manifest({ permissions: {} }) })
   try {
     assert.deepEqual(denied.broker.handle('sample', request('denied', 'pet.status')), {
       id: 'denied', ok: false, error: 'not_permitted',
@@ -262,8 +274,8 @@ test('pet.status requires agentStatus permission and returns the sanitized proje
   } finally { denied.cleanup() }
 })
 
-test('PluginBroker fails closed for symlinked plugin storage', { skip: SKIP_WITHOUT_FILE_SYMLINKS }, () => {
-  const harness = createHarness()
+test('PluginBroker fails closed for symlinked plugin storage', { skip: SKIP_WITHOUT_FILE_SYMLINKS }, (t) => {
+  const harness = createHarness(t)
   const outsidePath = path.join(harness.userDataDirectory, 'outside')
   fs.mkdirSync(outsidePath)
   try {
@@ -277,8 +289,8 @@ test('PluginBroker fails closed for symlinked plugin storage', { skip: SKIP_WITH
   }
 })
 
-test('PluginBroker keeps only the latest 200 bounded plain-text log messages', () => {
-  const harness = createHarness()
+test('PluginBroker keeps only the latest 200 bounded plain-text log messages', (t) => {
+  const harness = createHarness(t)
   try {
     for (let index = 0; index < PLUGIN_LOG_MAX_ENTRIES + 5; index += 1) {
       assert.deepEqual(harness.broker.handle('sample', request(`log-${index}`, 'log.info', [[`<message ${index}>`]])), {
@@ -295,7 +307,7 @@ test('PluginBroker keeps only the latest 200 bounded plain-text log messages', (
   }
 })
 
-test('agent.emit reaches only the observe-only event source callback', () => {
+test('agent.emit reaches only the observe-only event source callback', (t) => {
   const calls = new Map<string, number>()
   const hit = (name: string) => calls.set(name, (calls.get(name) ?? 0) + 1)
   const hostCapabilityCalls = {
@@ -306,7 +318,7 @@ test('agent.emit reaches only the observe-only event source callback', () => {
     settings: 0,
     badge: 0,
   }
-  const harness = createHarness({
+  const harness = createHarness(t, {
     pluginManifest: manifest({ contributes: {
       eventSource: { family: 'build-watch', displayName: { 'zh-TW': '建置狀態', 'en-US': 'Build state' } },
     } }),
@@ -358,12 +370,12 @@ function seededRandom(seed: number): () => number {
   }
 }
 
-test('storage size accounting matches a full re-serialization across random set/remove sequences', () => {
+test('storage size accounting matches a full re-serialization across random set/remove sequences', (t) => {
   const keys = ['a', 'b', '1', '10', '鍵', 'emoji🐾', 'quote"key', 'back\\slash', 'k'.repeat(128)]
   // 單獨的代理字元會被 JSON.stringify 跳脫成 6 個位元組，用來確認容量是照序列化結果計算。
   const fragments = ['x', '中', '🐾', '"', '\\', '\n', String.fromCharCode(0xd800), 'é']
   for (const seed of [1, 7, 42]) {
-    const harness = createHarness({ storageBytesPerPlugin: STORAGE_LIMIT })
+    const harness = createHarness(t, { storageBytesPerPlugin: STORAGE_LIMIT })
     try {
       const random = seededRandom(seed)
       const pick = <T,>(items: readonly T[]): T => items[Math.floor(random() * items.length)] as T
@@ -413,8 +425,8 @@ test('storage size accounting matches a full re-serialization across random set/
   }
 })
 
-test('storage accepts a write that lands exactly on the limit and rejects one byte more, including data loaded from disk', () => {
-  const harness = createHarness({ storageBytesPerPlugin: STORAGE_LIMIT })
+test('storage accepts a write that lands exactly on the limit and rejects one byte more, including data loaded from disk', (t) => {
+  const harness = createHarness(t, { storageBytesPerPlugin: STORAGE_LIMIT })
   try {
     const initial = { '既有': '中文🐾', list: [1, 2, 3] }
     fs.mkdirSync(path.dirname(storageFile(harness)), { recursive: true })
@@ -449,8 +461,26 @@ test('storage accepts a write that lands exactly on the limit and rejects one by
   }
 })
 
-test('storage.get never reads inherited Object.prototype members after writes', () => {
-  const harness = createHarness({ storageBytesPerPlugin: STORAGE_LIMIT })
+test('storage filled up to the limit is readable again after a restart, whatever its shape or a later lower limit', (t) => {
+  const harness = createHarness(t, { storageBytesPerPlugin: 2 * STORAGE_LIMIT })
+  try {
+    // 小元素多的陣列縮排後會大上好幾倍。
+    const value = Array.from({ length: Math.floor((2 * STORAGE_LIMIT - 100) / 3) }, () => [])
+    assert.equal((harness.broker.handle('sample', request('set', 'storage.set', ['list', value])) as { ok: boolean }).ok, true)
+    assert.equal(harness.broker.flushStorage('sample'), true)
+    assert.equal(fs.statSync(storageFile(harness)).size <= 2 * STORAGE_LIMIT, true)
+    harness.context.storageBytesPerPlugin = STORAGE_LIMIT
+    harness.broker.removePlugin('sample', true)
+    assert.deepEqual(harness.broker.handle('sample', request('get', 'storage.get', ['list'])), {
+      id: 'get', ok: true, value: { found: true, value },
+    })
+  } finally {
+    harness.cleanup()
+  }
+})
+
+test('storage.get never reads inherited Object.prototype members after writes', (t) => {
+  const harness = createHarness(t, { storageBytesPerPlugin: STORAGE_LIMIT })
   try {
     assert.deepEqual(harness.broker.handle('sample', request('set', 'storage.set', ['a', 1])), {
       id: 'set', ok: true, value: { stored: true },

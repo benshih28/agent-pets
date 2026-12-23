@@ -1,4 +1,4 @@
-import { nextTabId, type TabOrientation } from '../utils/tab-navigation.ts'
+import { nextTabId, type TabOrientation } from '#src/utils/tab-navigation.ts'
 
 export type RovingOrientation = TabOrientation
 

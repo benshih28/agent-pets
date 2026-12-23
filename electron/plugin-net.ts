@@ -1,9 +1,11 @@
+import { readClock } from './read-clock.ts'
 import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
-import type { PluginErrorCode } from '../src/types/plugin.ts'
+import type { PluginErrorCode } from '#shared/types/plugin-errors.ts'
 import { isValidPluginNetworkHost } from './plugin-manifest.ts'
-import { SlidingWindowLimiter } from './sliding-window-limiter.ts'
-import { isRecord } from './value-guards.ts'
+import { KeyedLimiter } from './keyed-limiter.ts'
+import { PLUGIN_RESOURCE_BOUNDS } from '#shared/types/plugin-resources.ts'
+import { isRecord } from '#shared/utils/value-guards.ts'
 
 export const PLUGIN_NET_MAX_REDIRECTS = 3
 export const PLUGIN_NET_MAX_REQUEST_BYTES = 256 * 1024
@@ -142,22 +144,10 @@ export async function isPublicPluginNetworkHost(
   host: string,
   lookupAll: PluginNetDependencies['lookupAll'] = async value => lookup(value, { all: true, verbatim: true }),
 ): Promise<boolean> {
-  if (!isValidHostnameForRequest(host)) return false
+  if (!isValidPluginNetworkHost(host, false)) return false
   try {
     const addresses = await lookupAll(host)
     return addresses.length > 0 && addresses.every(item => !isPluginNetIpBlocked(item.address))
-  } catch {
-    return false
-  }
-}
-
-function isValidHostnameForRequest(host: string): boolean {
-  if (typeof host !== 'string' || isIP(host) !== 0 || !isValidPluginNetworkHost(host, false)) return false
-  try {
-    const url = new URL(`https://${host}`)
-    return url.hostname === host.toLowerCase() && url.username === '' && url.password === ''
-      && !host.includes('*') && host === host.trim() && host.length <= 253
-      && host.split('.').length >= 2 && !/[\s/@?#:]/.test(host)
   } catch {
     return false
   }
@@ -256,7 +246,7 @@ async function readResponse(response: Response, maxBytes: number): Promise<Plugi
 
 export class PluginNetworkClient {
   private readonly dependencies: PluginNetDependencies
-  private readonly requestTimes = new Map<string, SlidingWindowLimiter>()
+  private readonly requests = new KeyedLimiter(60_000, PLUGIN_RESOURCE_BOUNDS.netRequestsPerMinute.default)
 
   constructor(dependencies: Partial<PluginNetDependencies> = {}) {
     this.dependencies = {
@@ -264,6 +254,10 @@ export class PluginNetworkClient {
       request: dependencies.request ?? (async () => { throw new Error('Plugin network transport unavailable') }),
       now: dependencies.now ?? Date.now,
     }
+  }
+
+  clearPlugin(pluginId: string): void {
+    this.requests.forget(pluginId)
   }
 
   async fetch(
@@ -282,14 +276,9 @@ export class PluginNetworkClient {
       || !Number.isSafeInteger(limits.requestsPerMinute) || limits.requestsPerMinute < 1) {
       return { ok: false, error: 'disabled' }
     }
-    const now = this.safeNow()
+    const now = readClock(this.dependencies.now)
     if (now === null) return { ok: false, error: 'disabled' }
-    let limiter = this.requestTimes.get(pluginId)
-    if (!limiter) {
-      limiter = new SlidingWindowLimiter(60_000, limits.requestsPerMinute)
-      this.requestTimes.set(pluginId, limiter)
-    }
-    if (!limiter.consume(now, limits.requestsPerMinute).allowed) return { ok: false, error: 'rate_limited' }
+    if (!this.requests.consume(pluginId, now, limits.requestsPerMinute)) return { ok: false, error: 'rate_limited' }
 
     let currentUrl = firstUrl
     const headers = new Headers(request.headers)
@@ -339,22 +328,16 @@ export class PluginNetworkClient {
           currentUrl = nextUrl
           continue
         }
-        const body = await Promise.race([readResponse(response, limits.maxResponseBytes), timeoutPromise])
+        let body: Awaited<ReturnType<typeof readResponse>>
+        try { body = await Promise.race([readResponse(response, limits.maxResponseBytes), timeoutPromise]) } catch {
+          return { ok: false, error: controller.signal.aborted ? 'timeout' : 'invalid_request' }
+        }
         return typeof body === 'string' ? { ok: false, error: body } : { ok: true, value: body }
       }
       return { ok: false, error: 'too_many_redirects' }
     } finally {
       clearTimeout(timeout)
       controller.signal.removeEventListener('abort', onAbort)
-    }
-  }
-
-  private safeNow(): number | null {
-    try {
-      const value = this.dependencies.now()
-      return Number.isSafeInteger(value) && value >= 0 ? value : null
-    } catch {
-      return null
     }
   }
 }

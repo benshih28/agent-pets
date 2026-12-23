@@ -1,6 +1,6 @@
 // 讀寫都不丟例外：沒有 localStorage（隱私模式、配額滿、Node 測試）時，讀取回退 fallback，寫入回傳 false。
 // Node 測試會直接載入本檔，所以執行期 import 只用相對路徑。
-import type { StorageKeyDefinition } from './storage-keys.ts'
+import type { StorageKeyDefinition } from '#src/utils/storage-keys.ts'
 
 // 某些環境光是讀 `localStorage` 這個屬性就會丟 SecurityError，所以取用本身也要包在 try 裡。
 function storageOrNull(): Storage | null {

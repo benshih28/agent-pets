@@ -1,16 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { IPC_CHANNELS } from '../electron/ipc/channels.ts'
-import { registerDesktopIpc } from '../electron/ipc/desktop.ts'
-import type { DesktopPreferencesStore } from '../electron/desktop-preferences.ts'
-import type { DesktopTrayController } from '../electron/desktop-tray.ts'
-import type { DesktopPreferences } from '../src/types/desktop.ts'
-import type { PetWindowModeState } from '../src/types/pet-window.ts'
-import { UNSUPPORTED_DESKTOP_VISIBILITY_CAPABILITIES } from '../src/types/desktop-visibility.ts'
-import { SOUND_DEFAULTS } from '../src/types/sound.ts'
-import { fakeBrowserWindow, fakeIpcMainInvokeEvent } from './support/fake-electron.mts'
-import { fakeService } from './support/fake-service.mts'
+import { IPC } from '#shared/ipc/contract.ts'
+import { createDesktopIpc } from '../electron/ipc/desktop.ts'
+import type { DesktopPreferences } from '#shared/types/desktop.ts'
+import type { PetWindowModeState } from '#shared/types/pet-window.ts'
+import { UNSUPPORTED_DESKTOP_VISIBILITY_CAPABILITIES } from '#shared/types/desktop-visibility.ts'
+import { SOUND_DEFAULTS } from '#shared/types/sound.ts'
 import { createFakeIpcMain } from './support/fake-ipc.mts'
+import { registerIpc } from '../electron/ipc/register.ts'
+import { ipcWindows, trustedIpcEvent } from './support/ipc-harness.mts'
 
 const basePreferences: DesktopPreferences = {
   dndEnabled: false,
@@ -39,53 +37,40 @@ const basePreferences: DesktopPreferences = {
 
 test('desktop IPC uses injected stores and keeps mode and preference contracts', async () => {
   const { ipcMain, handlers } = createFakeIpcMain()
-  const trusted: Array<{ event: unknown; requiredWindow: unknown }> = []
   const setModes: string[] = []
   const legacyFlags: boolean[] = []
-  const broadcasts: unknown[] = []
   const updates: unknown[] = []
-  const panelWindow = fakeBrowserWindow()
-  const preferencesStore = { initializeLegacySound: (enabled: boolean): DesktopPreferences => { legacyFlags.push(enabled); return { ...basePreferences, soundEnabled: enabled } } } satisfies Pick<DesktopPreferencesStore, 'initializeLegacySound'>
-  const tray = { rebuild: () => undefined } satisfies Pick<DesktopTrayController, 'rebuild'>
   const updatedPreferences: DesktopPreferences = { ...basePreferences, soundEnabled: false }
   const mode: PetWindowModeState = { mode: 'normal' }
   const opened: string[] = []
 
-  registerDesktopIpc({
-    ipcMain,
-    assertTrustedIpcSender: (event: unknown, requiredWindow: unknown) => { trusted.push({ event, requiredWindow }) },
-    getPanelWindow: () => panelWindow,
-    getDesktopPreferences: () => fakeService<DesktopPreferencesStore>(preferencesStore),
-    getDesktopTray: () => fakeService<DesktopTrayController>(tray),
-    broadcastDesktopPreferences: value => broadcasts.push(value),
+  registerIpc(ipcMain, ipcWindows, { desktop: createDesktopIpc({
+    adoptLegacySound: enabled => { legacyFlags.push(enabled); return { ...basePreferences, soundEnabled: enabled } },
     updateDesktopPreferences: patch => { updates.push(patch); return updatedPreferences },
     currentPowerSaveState: () => true,
     petModeState: () => mode,
     setPetWindowMode: value => setModes.push(value),
     openLoginItemsSettings: async () => { opened.push('x'); return true },
-  })
-  const invoke = (channel: string, ...args: unknown[]) => handlers.get(channel)?.(fakeIpcMainInvokeEvent(), ...args)
+  }) })
+  const invoke = (channel: string, ...args: unknown[]) => handlers.get(channel)?.(trustedIpcEvent(channel), ...args)
 
   assert.deepEqual([...handlers.keys()], [
-    IPC_CHANNELS.petWindowModeSet,
-    IPC_CHANNELS.petWindowModeInit,
-    IPC_CHANNELS.desktopPreferencesInit,
-    IPC_CHANNELS.desktopPreferencesSet,
-    IPC_CHANNELS.desktopOpenLoginItemsSettings,
-    IPC_CHANNELS.powerSaveState,
+    IPC.desktop.setPetWindowMode.channel,
+    IPC.desktop.initializePetWindowMode.channel,
+    IPC.desktop.initializeDesktopPreferences.channel,
+    IPC.desktop.setDesktopPreferences.channel,
+    IPC.desktop.openLoginItemsSettings.channel,
+    IPC.desktop.getPowerSaveState.channel,
   ])
-  assert.equal(await invoke(IPC_CHANNELS.petWindowModeSet, 'unknown'), mode)
-  assert.equal(await invoke(IPC_CHANNELS.petWindowModeSet, 'mini'), mode)
+  assert.equal(await invoke(IPC.desktop.setPetWindowMode.channel, 'unknown'), mode)
+  assert.equal(await invoke(IPC.desktop.setPetWindowMode.channel, 'mini'), mode)
   assert.deepEqual(setModes, ['mini'])
-  assert.deepEqual(await invoke(IPC_CHANNELS.petWindowModeInit), mode)
-  assert.deepEqual(await invoke(IPC_CHANNELS.desktopPreferencesInit, true), { ...basePreferences, soundEnabled: true })
+  assert.deepEqual(await invoke(IPC.desktop.initializePetWindowMode.channel), mode)
+  assert.deepEqual(await invoke(IPC.desktop.initializeDesktopPreferences.channel, true), { ...basePreferences, soundEnabled: true })
   assert.deepEqual(legacyFlags, [true])
-  assert.deepEqual(broadcasts, [{ ...basePreferences, soundEnabled: true }])
-  assert.deepEqual(await invoke(IPC_CHANNELS.desktopPreferencesSet, { soundEnabled: false }), updatedPreferences)
+  assert.deepEqual(await invoke(IPC.desktop.setDesktopPreferences.channel, { soundEnabled: false }), updatedPreferences)
   assert.deepEqual(updates, [{ soundEnabled: false }])
-  assert.equal(await invoke(IPC_CHANNELS.desktopOpenLoginItemsSettings, 'https://evil.example'), true)
+  assert.equal(await invoke(IPC.desktop.openLoginItemsSettings.channel, 'https://evil.example'), true)
   assert.deepEqual(opened, ['x'])
-  assert.equal(await invoke(IPC_CHANNELS.powerSaveState), true)
-  assert.equal(trusted.filter(item => item.requiredWindow === panelWindow).length, 2)
-  assert.equal(trusted.length, 7)
+  assert.equal(await invoke(IPC.desktop.getPowerSaveState.channel), true)
 })

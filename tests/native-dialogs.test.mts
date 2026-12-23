@@ -6,21 +6,14 @@ import { fakeService } from './support/fake-service.mts'
 
 type Dialog = Parameters<typeof createNativeDialogs>[0]
 
-function deferred<T>() {
-  let resolve!: (value: T) => void
-  let reject!: (error: unknown) => void
-  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
-  return { promise, resolve, reject }
-}
-
 function fixture() {
   const calls: Array<{ kind: string; parent: unknown; options: unknown }> = []
-  const pending: Array<ReturnType<typeof deferred<unknown>>> = []
+  const pending: Array<PromiseWithResolvers<unknown>> = []
   const show = (kind: string) => (...args: unknown[]) => {
     const [first, second] = args
     const parented = args.length === 2
     calls.push({ kind, parent: parented ? first : null, options: parented ? second : first })
-    const next = deferred<unknown>()
+    const next = Promise.withResolvers<unknown>()
     pending.push(next)
     return next.promise
   }

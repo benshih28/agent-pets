@@ -1,20 +1,19 @@
 import assert from 'node:assert/strict'
 import { createHash, generateKeyPairSync, sign as cryptoSign } from 'node:crypto'
 import * as fs from 'node:fs'
-import * as os from 'node:os'
 import * as path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { strToU8, unzipSync, zipSync } from 'fflate'
 import {
   createPluginSignaturePayload,
-  formatPluginKeyFingerprint,
   parsePluginSignatureFile,
   pluginPublicKeyFingerprint,
   verifyPluginSignature,
 } from '../electron/plugin-signature.ts'
 import { PluginRegistry } from '../electron/plugin-registry.ts'
-import { removeTempTree } from './support/temp-dir.mts'
+import { tempDirectory } from './support/temp-dir.mts'
+import { testManifest } from './support/plugin-fixtures.mts'
 
 function createTestKeyPair() {
   const pair = generateKeyPairSync('ed25519')
@@ -45,30 +44,17 @@ function signedFiles(pair: ReturnType<typeof createTestKeyPair>): Map<string, Ui
 
 function makeArchive(version: string, pair?: ReturnType<typeof createTestKeyPair>): Uint8Array {
   const files = new Map<string, Uint8Array>([
-    ['plugin.json', strToU8(JSON.stringify({
+    ['plugin.json', strToU8(JSON.stringify(testManifest({
       id: 'sample-plugin',
       name: { 'zh-TW': '測試插件', 'en-US': 'Sample Plugin' },
       version,
-      apiVersion: '1',
       author: 'Test Author',
       entry: 'dist/main.js',
-      permissions: {},
-      contributes: {},
-    }))],
+    })))],
     ['dist/main.js', strToU8('export default { activate() {} }')],
   ])
   if (pair) files.set('signature.json', signatureBytes(files, pair))
   return zipSync(Object.fromEntries(files), { level: 6 })
-}
-
-function withUserData(run: (directory: string) => void): void {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-plugin-signature-'))
-  try { run(directory) } finally { removeTempTree(directory) }
-}
-
-async function withUserDataAsync(run: (directory: string) => Promise<void> | void): Promise<void> {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-plugin-signature-'))
-  try { await run(directory) } finally { removeTempTree(directory) }
 }
 
 function successfulPlan(registry: PluginRegistry, archive: Uint8Array) {
@@ -106,7 +92,6 @@ test('valid Ed25519 signatures verify and expose the raw-key fingerprint', () =>
   const expectedFingerprint = createHash('sha256').update(pair.publicKey).digest('hex').slice(0, 16)
   assert.equal(verified.fingerprint, expectedFingerprint)
   assert.equal(pluginPublicKeyFingerprint(pair.publicKey), expectedFingerprint)
-  assert.equal(formatPluginKeyFingerprint(expectedFingerprint), expectedFingerprint.match(/.{4}/g)?.join(' '))
 })
 
 test('changing any signed file, including plugin.json, invalidates the signature', () => {
@@ -171,139 +156,115 @@ test('signature parser rejects bad lengths, non-canonical base64, unknown algori
   assert.equal(parsePluginSignatureFile({ ...valid, signature: `${valid.signature}\n` }), null)
   assert.equal(verifyPluginSignature(new Map([['signature.json', Buffer.alloc(4 * 1024 + 1)]] as const)).status, 'invalid')
   assert.equal(verifyPluginSignature(new Map()).status, 'unsigned')
-  assert.equal(formatPluginKeyFingerprint('z'.repeat(16)), null)
 })
 
-test('registry records first trust, keeps same-key updates, and gates key rotation', () => {
-  withUserData((userData) => {
-    const registry = new PluginRegistry(userData)
-    const firstPair = createTestKeyPair()
-    const first = successfulPlan(registry, makeArchive('1.0.0', firstPair))
-    assert.equal(first.signatureStatus, 'valid')
-    assert.equal(first.signatureChange, 'first-trust')
-    assert.equal(first.requiresSignatureConfirmation, false)
-    assert.equal(install(registry, first.token).ok, true)
-    const trusted = registry.list()[0]?.trustedKeyFingerprint
-    assert.equal(trusted, createHash('sha256').update(firstPair.publicKey).digest('hex').slice(0, 16))
-    assert.equal(new PluginRegistry(userData).list()[0]?.trustedKeyFingerprint, trusted)
+test('registry records first trust, keeps same-key updates, and gates key rotation', (t) => {
+  const userData = tempDirectory(t, 'agent-pets-plugin-signature-')
+  const registry = new PluginRegistry(userData)
+  const firstPair = createTestKeyPair()
+  const first = successfulPlan(registry, makeArchive('1.0.0', firstPair))
+  assert.equal(first.signatureStatus, 'valid')
+  assert.equal(first.signatureChange, 'first-trust')
+  assert.equal(first.requiresSignatureConfirmation, false)
+  assert.equal(install(registry, first.token).ok, true)
+  const trusted = registry.list()[0]?.trustedKeyFingerprint
+  assert.equal(trusted, createHash('sha256').update(firstPair.publicKey).digest('hex').slice(0, 16))
+  assert.equal(new PluginRegistry(userData).list()[0]?.trustedKeyFingerprint, trusted)
 
-    const sameKey = successfulPlan(registry, makeArchive('1.1.0', firstPair))
-    assert.equal(sameKey.signatureChange, 'unchanged')
-    assert.equal(sameKey.requiresSignatureConfirmation, false)
-    assert.equal(install(registry, sameKey.token).ok, true)
-    assert.equal(registry.list()[0]?.trustedKeyFingerprint, trusted)
+  const sameKey = successfulPlan(registry, makeArchive('1.1.0', firstPair))
+  assert.equal(sameKey.signatureChange, 'unchanged')
+  assert.equal(sameKey.requiresSignatureConfirmation, false)
+  assert.equal(install(registry, sameKey.token).ok, true)
+  assert.equal(registry.list()[0]?.trustedKeyFingerprint, trusted)
 
-    const rotatedPair = createTestKeyPair()
-    const rotated = successfulPlan(registry, makeArchive('1.2.0', rotatedPair))
-    assert.equal(rotated.signatureChange, 'key-changed')
-    assert.equal(rotated.requiresSignatureConfirmation, true)
-    assert.equal(rotated.previousTrustedFingerprint, trusted)
-    assert.deepEqual(install(registry, rotated.token), { ok: false, error: 'signature_confirmation_required' })
-    assert.equal(install(registry, rotated.token, true).ok, true)
-    assert.equal(registry.list()[0]?.trustedKeyFingerprint,
-      createHash('sha256').update(rotatedPair.publicKey).digest('hex').slice(0, 16))
-  })
+  const rotatedPair = createTestKeyPair()
+  const rotated = successfulPlan(registry, makeArchive('1.2.0', rotatedPair))
+  assert.equal(rotated.signatureChange, 'key-changed')
+  assert.equal(rotated.requiresSignatureConfirmation, true)
+  assert.equal(rotated.previousTrustedFingerprint, trusted)
+  assert.deepEqual(install(registry, rotated.token), { ok: false, error: 'signature_confirmation_required' })
+  assert.equal(install(registry, rotated.token, true).ok, true)
+  assert.equal(registry.list()[0]?.trustedKeyFingerprint,
+    createHash('sha256').update(rotatedPair.publicKey).digest('hex').slice(0, 16))
 })
 
-test('missing persisted fingerprint on a previously signed plugin fails closed as a key change', () => {
-  withUserData((userData) => {
-    const registry = new PluginRegistry(userData)
-    const originalPair = createTestKeyPair()
-    const initial = successfulPlan(registry, makeArchive('1.0.0', originalPair))
-    assert.equal(install(registry, initial.token).ok, true)
-    const registryPath = path.join(userData, 'plugins', 'registry.json')
-    const raw = JSON.parse(fs.readFileSync(registryPath, 'utf8')) as { plugins: Record<string, Record<string, unknown>> }
-    raw.plugins['sample-plugin']!.signatureFingerprint = 'invalid'
-    raw.plugins['sample-plugin']!.trustedKeyFingerprint = 'invalid'
-    fs.writeFileSync(registryPath, JSON.stringify(raw))
+test('missing persisted fingerprint on a previously signed plugin fails closed as a key change', (t) => {
+  const userData = tempDirectory(t, 'agent-pets-plugin-signature-')
+  const registry = new PluginRegistry(userData)
+  const originalPair = createTestKeyPair()
+  const initial = successfulPlan(registry, makeArchive('1.0.0', originalPair))
+  assert.equal(install(registry, initial.token).ok, true)
+  const registryPath = path.join(userData, 'plugins', 'registry.json')
+  const raw = JSON.parse(fs.readFileSync(registryPath, 'utf8')) as { plugins: Record<string, Record<string, unknown>> }
+  raw.plugins['sample-plugin']!.signatureFingerprint = 'invalid'
+  raw.plugins['sample-plugin']!.trustedKeyFingerprint = 'invalid'
+  fs.writeFileSync(registryPath, JSON.stringify(raw))
 
-    const rotated = successfulPlan(new PluginRegistry(userData), makeArchive('1.1.0', createTestKeyPair()))
-    assert.equal(rotated.signatureChange, 'key-changed')
-    assert.equal(rotated.requiresSignatureConfirmation, true)
-    assert.equal(rotated.previousTrustedFingerprint, undefined)
-  })
+  const rotated = successfulPlan(new PluginRegistry(userData), makeArchive('1.1.0', createTestKeyPair()))
+  assert.equal(rotated.signatureChange, 'key-changed')
+  assert.equal(rotated.requiresSignatureConfirmation, true)
+  assert.equal(rotated.previousTrustedFingerprint, undefined)
 })
 
-test('signed-to-unsigned updates require confirmation and preserve the previous trusted key', () => {
-  withUserData((userData) => {
-    const registry = new PluginRegistry(userData)
-    const pair = createTestKeyPair()
-    const signed = successfulPlan(registry, makeArchive('1.0.0', pair))
-    assert.equal(install(registry, signed.token).ok, true)
-    const unsigned = successfulPlan(registry, makeArchive('1.1.0'))
-    assert.equal(unsigned.signatureChange, 'signed-to-unsigned')
-    assert.equal(unsigned.requiresSignatureConfirmation, true)
-    assert.deepEqual(install(registry, unsigned.token), { ok: false, error: 'signature_confirmation_required' })
-    assert.equal(install(registry, unsigned.token, true).ok, true)
-    assert.equal(registry.list()[0]?.signatureStatus, 'unsigned')
-    assert.equal(registry.list()[0]?.trustedKeyFingerprint,
-      createHash('sha256').update(pair.publicKey).digest('hex').slice(0, 16))
-  })
+test('signed-to-unsigned updates require confirmation and preserve the previous trusted key', (t) => {
+  const userData = tempDirectory(t, 'agent-pets-plugin-signature-')
+  const registry = new PluginRegistry(userData)
+  const pair = createTestKeyPair()
+  const signed = successfulPlan(registry, makeArchive('1.0.0', pair))
+  assert.equal(install(registry, signed.token).ok, true)
+  const unsigned = successfulPlan(registry, makeArchive('1.1.0'))
+  assert.equal(unsigned.signatureChange, 'signed-to-unsigned')
+  assert.equal(unsigned.requiresSignatureConfirmation, true)
+  assert.deepEqual(install(registry, unsigned.token), { ok: false, error: 'signature_confirmation_required' })
+  assert.equal(install(registry, unsigned.token, true).ok, true)
+  assert.equal(registry.list()[0]?.signatureStatus, 'unsigned')
+  assert.equal(registry.list()[0]?.trustedKeyFingerprint,
+    createHash('sha256').update(pair.publicKey).digest('hex').slice(0, 16))
 })
 
-test('unsigned-to-signed updates notify once and record the new trust key', () => {
-  withUserData((userData) => {
-    const registry = new PluginRegistry(userData)
-    const unsigned = successfulPlan(registry, makeArchive('1.0.0'))
-    assert.equal(install(registry, unsigned.token).ok, true)
-    const pair = createTestKeyPair()
-    const signed = successfulPlan(registry, makeArchive('1.1.0', pair))
-    assert.equal(signed.signatureChange, 'unsigned-to-signed')
-    assert.equal(signed.requiresSignatureConfirmation, false)
-    assert.equal(install(registry, signed.token).ok, true)
-    assert.equal(registry.list()[0]?.trustedKeyFingerprint,
-      createHash('sha256').update(pair.publicKey).digest('hex').slice(0, 16))
-  })
+test('unsigned-to-signed updates notify once and record the new trust key', (t) => {
+  const userData = tempDirectory(t, 'agent-pets-plugin-signature-')
+  const registry = new PluginRegistry(userData)
+  const unsigned = successfulPlan(registry, makeArchive('1.0.0'))
+  assert.equal(install(registry, unsigned.token).ok, true)
+  const pair = createTestKeyPair()
+  const signed = successfulPlan(registry, makeArchive('1.1.0', pair))
+  assert.equal(signed.signatureChange, 'unsigned-to-signed')
+  assert.equal(signed.requiresSignatureConfirmation, false)
+  assert.equal(install(registry, signed.token).ok, true)
+  assert.equal(registry.list()[0]?.trustedKeyFingerprint,
+    createHash('sha256').update(pair.publicKey).digest('hex').slice(0, 16))
 })
 
-test('developer folder plans skip signatures and mark the installed package unverified', async () => {
-  await withUserDataAsync(async (userData) => {
-    const source = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-plugin-dev-signature-'))
-    try {
-      fs.mkdirSync(path.join(source, 'dist'), { recursive: true })
-      fs.writeFileSync(path.join(source, 'plugin.json'), JSON.stringify({
-        id: 'sample-plugin', name: { 'zh-TW': '測試插件', 'en-US': 'Sample Plugin' }, version: '1.0.0',
-        apiVersion: '1', author: 'Test Author', entry: 'dist/main.js', permissions: {}, contributes: {},
-      }))
-      fs.writeFileSync(path.join(source, 'dist', 'main.js'), 'export default { activate() {} }')
-      fs.writeFileSync(path.join(source, 'signature.json'), '{invalid signature}')
-      const registry = new PluginRegistry(userData)
-      const planned = await registry.planInstallDirectory(source)
-      assert.equal(planned.ok, true)
-      if (!planned.ok) return
-      assert.equal(planned.value.developerMode, true)
-      assert.equal(planned.value.signatureStatus, 'unsigned')
-      assert.equal(install(registry, planned.value.token).ok, true)
-      assert.equal(registry.list()[0]?.signatureStatus, 'unverified')
-    } finally {
-      removeTempTree(source)
-    }
-  })
+test('developer folder plans skip signatures and mark the installed package unverified', async (t) => {
+  const userData = tempDirectory(t, 'agent-pets-plugin-signature-')
+  const source = tempDirectory(t, 'agent-pets-plugin-dev-signature-')
+  fs.mkdirSync(path.join(source, 'dist'), { recursive: true })
+  fs.writeFileSync(path.join(source, 'plugin.json'), JSON.stringify({
+    id: 'sample-plugin', name: { 'zh-TW': '測試插件', 'en-US': 'Sample Plugin' }, version: '1.0.0',
+    apiVersion: '1', author: 'Test Author', entry: 'dist/main.js', permissions: {}, contributes: {},
+  }))
+  fs.writeFileSync(path.join(source, 'dist', 'main.js'), 'export default { activate() {} }')
+  fs.writeFileSync(path.join(source, 'signature.json'), '{invalid signature}')
+  const registry = new PluginRegistry(userData)
+  const planned = await registry.planInstallDirectory(source)
+  assert.equal(planned.ok, true)
+  if (!planned.ok) return
+  assert.equal(planned.value.developerMode, true)
+  assert.equal(planned.value.signatureStatus, 'unsigned')
+  assert.equal(install(registry, planned.value.token).ok, true)
+  assert.equal(registry.list()[0]?.signatureStatus, 'unverified')
 })
 
-test('registry rejects an archive with an invalid signature before creating an install plan', () => {
-  withUserData((userData) => {
-    const registry = new PluginRegistry(userData)
-    const pair = createTestKeyPair()
-    const entries = unzipSync(makeArchive('1.0.0', pair))
-    entries['signature.json'] = strToU8(JSON.stringify({
-      alg: 'ed25519',
-      publicKey: Buffer.from(pair.publicKey).toString('base64'),
-      signature: Buffer.alloc(64).toString('base64'),
-    }))
-    assert.deepEqual(registry.planInstall(zipSync(entries)), { ok: false, error: 'signature_invalid' })
-  })
-})
-
-test('signature-risk confirmation defaults focus to Cancel and shows key fingerprints', () => {
-  const dialog = fs.readFileSync(new URL('../src/components/ui/ConfirmDialog.vue', import.meta.url), 'utf8')
-  const panel = fs.readFileSync(new URL('../src/components/plugin-panel/PluginDetail.vue', import.meta.url), 'utf8')
-  const dialogs = fs.readFileSync(new URL('../src/components/plugin-panel/PluginInstallSheet.vue', import.meta.url), 'utf8')
-  assert.match(dialog, /focusCancel \? '\[data-cancel\]' : '\[data-confirm\]'/)
-  assert.match(dialog, /data-cancel/)
-  assert.match(dialogs, /shouldFocusCancelOnInstall\(plan\.value\) \? '\[data-cancel\]' : '\[data-confirm\]'/)
-  assert.match(dialogs, /pluginSignatureKeyChanged/)
-  assert.match(panel, /plugin\.signatureStatus === 'valid'/)
-  assert.match(panel, /plugin\.signatureFingerprint/)
-  assert.match(dialogs, /displayFingerprint\(plan\.previousTrustedFingerprint\)/)
+test('registry rejects an archive with an invalid signature before creating an install plan', (t) => {
+  const userData = tempDirectory(t, 'agent-pets-plugin-signature-')
+  const registry = new PluginRegistry(userData)
+  const pair = createTestKeyPair()
+  const entries = unzipSync(makeArchive('1.0.0', pair))
+  entries['signature.json'] = strToU8(JSON.stringify({
+    alg: 'ed25519',
+    publicKey: Buffer.from(pair.publicKey).toString('base64'),
+    signature: Buffer.alloc(64).toString('base64'),
+  }))
+  assert.deepEqual(registry.planInstall(zipSync(entries)), { ok: false, error: 'signature_invalid' })
 })

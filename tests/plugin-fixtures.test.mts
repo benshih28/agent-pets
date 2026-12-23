@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import * as fs from 'node:fs'
-import * as os from 'node:os'
 import * as path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -10,9 +9,9 @@ import { PluginFeedController, type PluginFeedPluginState } from '../electron/pl
 import { PLUGIN_ARCHIVE_MAX_FILES, PLUGIN_ARCHIVE_SKIN_IMAGE_MAX_BYTES, PluginRegistry } from '../electron/plugin-registry.ts'
 import { PLUGIN_CONTENT_SECURITY_POLICY } from '../electron/plugin-protocol.ts'
 import { parsePluginManifest } from '../electron/plugin-manifest.ts'
-import { pluginHostAssets } from '../electron/plugin-host-assets.ts'
-import type { PluginManifest } from '../src/types/plugin.ts'
-import { removeTempTree } from './support/temp-dir.mts'
+import { pluginHostAssets, PLUGIN_HOST_WORKER_SOURCE } from '../electron/plugin-host-assets.ts'
+import type { PluginManifest } from '#shared/types/plugin.ts'
+import { tempDirectory } from './support/temp-dir.mts'
 
 const fixtureRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'plugins')
 const FIXTURE_IDS = ['ok-notify', 'ok-panel', 'ok-skin', 'ok-commands', 'ok-event-source', 'evil-event-source', 'ok-signed', 'ok-signed-rotated', 'evil-signed-tampered', 'evil-fetch', 'evil-loop', 'evil-spam', 'evil-xss', 'evil-spoof', 'evil-zip', 'evil-escape', 'evil-network', 'evil-panel', 'evil-badge', 'evil-skin'] as const
@@ -152,24 +151,20 @@ test('evil-badge probes overlong text and attempts updates every 10 milliseconds
   assert.match(source, /api\.log\.info/)
 })
 
-test('evil-skin uses a forged WebP and an oversized sheet is rejected during planning', () => {
+test('evil-skin uses a forged WebP and an oversized sheet is rejected during planning', (t) => {
   const { manifest, files } = readFixture('evil-skin')
   assert.equal(manifest.entry, undefined)
   assert.equal(manifest.contributes.skins?.[0]?.spritesheet, 'skins/not-an-image.webp')
   assert.notEqual(Buffer.from(files['skins/not-an-image.webp']!.subarray(8, 12)).toString('ascii'), 'WEBP')
 
-  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-plugin-evil-skin-'))
-  try {
-    const registry = new PluginRegistry(userData)
-    assert.deepEqual(registry.planInstall(packFixture('evil-skin')), { ok: false, error: 'invalid_manifest' })
-    const oversized = new Uint8Array(PLUGIN_ARCHIVE_SKIN_IMAGE_MAX_BYTES + 1)
-    assert.deepEqual(registry.planInstall(packFixture('evil-skin', { 'skins/not-an-image.webp': oversized })), {
-      ok: false,
-      error: 'invalid_archive',
-    })
-  } finally {
-    removeTempTree(userData)
-  }
+  const userData = tempDirectory(t, 'agent-pets-plugin-evil-skin-')
+  const registry = new PluginRegistry(userData)
+  assert.deepEqual(registry.planInstall(packFixture('evil-skin')), { ok: false, error: 'invalid_manifest' })
+  const oversized = new Uint8Array(PLUGIN_ARCHIVE_SKIN_IMAGE_MAX_BYTES + 1)
+  assert.deepEqual(registry.planInstall(packFixture('evil-skin', { 'skins/not-an-image.webp': oversized })), {
+    ok: false,
+    error: 'invalid_archive',
+  })
 })
 
 test('every evil fixture records a host log entry for its runtime probe', () => {
@@ -224,46 +219,38 @@ test('evil-network exercises a successful declared public host and each forbidde
   ]) assert.ok(source.includes(marker), `missing network rejection probe: ${marker}`)
 })
 
-test('all source fixtures can be packed and installed by PluginRegistry', () => {
-  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-plugin-fixtures-'))
-  try {
-    const registry = new PluginRegistry(userData)
-    for (const pluginId of FIXTURE_IDS) {
-      const planned = registry.planInstall(packFixture(pluginId))
-      if (pluginId === 'evil-skin') {
-        assert.deepEqual(planned, { ok: false, error: 'invalid_manifest' }, 'forged skin must not install')
-        continue
-      }
-      assert.equal(planned.ok, true, `${pluginId} should produce a valid base install plan`)
-      if (!planned.ok) continue
-      assert.equal(registry.install(planned.value.token).ok, true, `${pluginId} base fixture should install`)
+test('all source fixtures can be packed and installed by PluginRegistry', (t) => {
+  const userData = tempDirectory(t, 'agent-pets-plugin-fixtures-')
+  const registry = new PluginRegistry(userData)
+  for (const pluginId of FIXTURE_IDS) {
+    const planned = registry.planInstall(packFixture(pluginId))
+    if (pluginId === 'evil-skin') {
+      assert.deepEqual(planned, { ok: false, error: 'invalid_manifest' }, 'forged skin must not install')
+      continue
     }
-    assert.equal(registry.list().length, new Set(FIXTURE_IDS.map(pluginId => readFixture(pluginId).manifest.id)).size - 1)
-  } finally {
-    removeTempTree(userData)
+    assert.equal(planned.ok, true, `${pluginId} should produce a valid base install plan`)
+    if (!planned.ok) continue
+    assert.equal(registry.install(planned.value.token).ok, true, `${pluginId} base fixture should install`)
   }
+  assert.equal(registry.list().length, new Set(FIXTURE_IDS.map(pluginId => readFixture(pluginId).manifest.id)).size - 1)
 })
 
-test('evil-zip path traversal and excess entries are rejected during planning', () => {
-  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-plugin-evil-zip-'))
-  try {
-    const registry = new PluginRegistry(userData)
-    assert.deepEqual(registry.planInstall(packFixture('evil-zip', { '../escape.txt': strToU8('outside') })), {
-      ok: false,
-      error: 'invalid_archive',
-    })
+test('evil-zip path traversal and excess entries are rejected during planning', (t) => {
+  const userData = tempDirectory(t, 'agent-pets-plugin-evil-zip-')
+  const registry = new PluginRegistry(userData)
+  assert.deepEqual(registry.planInstall(packFixture('evil-zip', { '../escape.txt': strToU8('outside') })), {
+    ok: false,
+    error: 'invalid_archive',
+  })
 
-    const overflow: Record<string, Uint8Array> = {}
-    for (let index = 0; index <= PLUGIN_ARCHIVE_MAX_FILES; index += 1) {
-      overflow[`extra/${index}.txt`] = strToU8('x')
-    }
-    assert.deepEqual(registry.planInstall(packFixture('evil-zip', overflow)), {
-      ok: false,
-      error: 'invalid_archive',
-    })
-  } finally {
-    removeTempTree(userData)
+  const overflow: Record<string, Uint8Array> = {}
+  for (let index = 0; index <= PLUGIN_ARCHIVE_MAX_FILES; index += 1) {
+    overflow[`extra/${index}.txt`] = strToU8('x')
   }
+  assert.deepEqual(registry.planInstall(packFixture('evil-zip', overflow)), {
+    ok: false,
+    error: 'invalid_archive',
+  })
 })
 
 test('evil-fetch source targets forbidden network APIs and host CSP denies connections', () => {
@@ -277,7 +264,7 @@ test('evil-fetch source targets forbidden network APIs and host CSP denies conne
 test('evil-loop source contains a blocking loop for manual Worker termination checks', () => {
   const source = Buffer.from(readFixture('evil-loop').files['dist/main.js']!).toString('utf8')
   assert.match(source, /while\s*\(true\)/)
-  assert.match(pluginHostAssets['worker-bootstrap.js'] ?? '', /postToHost\(\{ type: 'pong'/)
+  assert.match(PLUGIN_HOST_WORKER_SOURCE, /postToHost\(\{ type: 'pong'/)
 })
 
 test('evil-spam is rate limited and the excess notifications stay out of bubbles', () => {
@@ -306,41 +293,37 @@ test('evil-xss notification data is reduced to inert plain text', () => {
   assert.ok(!emitted[0]?.body.includes('<'))
 })
 
-test('evil-spoof cannot claim another plugin id or call an undeclared capability', () => {
+test('evil-spoof cannot claim another plugin id or call an undeclared capability', (t) => {
   const { manifest } = readFixture('evil-spoof')
-  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-plugin-evil-spoof-'))
+  const userData = tempDirectory(t, 'agent-pets-plugin-evil-spoof-')
   const { feed } = createFeed('evil-spoof', manifest)
-  try {
-    const source = Buffer.from(readFixture('evil-spoof').files['dist/main.js']!).toString('utf8')
-    assert.match(source, /DedicatedWorkerGlobalScope\.prototype\.postMessage/)
-    assert.match(source, /api\.log\.info\(JSON\.stringify\(results\)\)/)
-    const broker = new PluginBroker({
-      userDataDirectory: userData,
-      getContext: pluginId => pluginId === 'evil-spoof'
-        ? { manifest, enabled: true, pluginsEnabled: true, dndEnabled: false, storageBytesPerPlugin: 1024 * 1024 }
-        : null,
-      feed,
-      onReaction: () => ({ ok: true }),
-    })
-    assert.deepEqual(broker.handle('evil-spoof', {
-      id: 'spoof-1',
-      pluginId: 'ok-notify',
-      method: 'pet.react',
-      args: ['jump'],
-    }), { id: 'spoof-1', ok: false, error: 'invalid_request' })
-    assert.deepEqual(broker.handle('evil-spoof', {
-      id: 'spoof-2',
-      method: 'pet.react',
-      args: ['jump'],
-    }), { id: 'spoof-2', ok: false, error: 'not_permitted' })
-    assert.deepEqual(broker.handle('ok-notify', {
-      id: 'spoof-3',
-      method: 'feed.notify',
-      args: [{ title: 'spoof', body: 'spoof' }],
-    }), { id: 'spoof-3', ok: false, error: 'disabled' })
-  } finally {
-    removeTempTree(userData)
-  }
+  const source = Buffer.from(readFixture('evil-spoof').files['dist/main.js']!).toString('utf8')
+  assert.match(source, /DedicatedWorkerGlobalScope\.prototype\.postMessage/)
+  assert.match(source, /api\.log\.info\(JSON\.stringify\(results\)\)/)
+  const broker = new PluginBroker({
+    userDataDirectory: userData,
+    getContext: pluginId => pluginId === 'evil-spoof'
+      ? { manifest, enabled: true, pluginsEnabled: true, dndEnabled: false, storageBytesPerPlugin: 1024 * 1024 }
+      : null,
+    feed,
+    onReaction: () => ({ ok: true }),
+  })
+  assert.deepEqual(broker.handle('evil-spoof', {
+    id: 'spoof-1',
+    pluginId: 'ok-notify',
+    method: 'pet.react',
+    args: ['jump'],
+  }), { id: 'spoof-1', ok: false, error: 'invalid_request' })
+  assert.deepEqual(broker.handle('evil-spoof', {
+    id: 'spoof-2',
+    method: 'pet.react',
+    args: ['jump'],
+  }), { id: 'spoof-2', ok: false, error: 'not_permitted' })
+  assert.deepEqual(broker.handle('ok-notify', {
+    id: 'spoof-3',
+    method: 'feed.notify',
+    args: [{ title: 'spoof', body: 'spoof' }],
+  }), { id: 'spoof-3', ok: false, error: 'disabled' })
 })
 
 test('evil-escape logs isolation probes and Host API results are unwrapped', () => {
@@ -351,7 +334,7 @@ test('evil-escape logs isolation probes and Host API results are unwrapped', () 
     'nested worker', 'BroadcastChannel', 'indexedDB', 'raw rpc via prototype', 'storage round-trip',
   ]) assert.ok(source.includes(probe))
   assert.match(source, /api\.log\.info\(JSON\.stringify\(results\)\)/)
-  const bootstrap = pluginHostAssets['worker-bootstrap.js'] ?? ''
+  const bootstrap = PLUGIN_HOST_WORKER_SOURCE
   for (const api of ['indexedDB', 'caches', 'BroadcastChannel', 'Worker', 'SharedWorker', 'WebSocket', 'EventSource', 'XMLHttpRequest', 'fetch']) {
     assert.ok(bootstrap.includes(`'${api}'`), `${api} is removed before plugin import`)
   }
@@ -367,7 +350,7 @@ test('evil-escape logs isolation probes and Host API results are unwrapped', () 
 })
 
 test('optional Host API arguments are omitted from RPC instead of serializing undefined', () => {
-  const bootstrap = pluginHostAssets['worker-bootstrap.js'] ?? ''
+  const bootstrap = PLUGIN_HOST_WORKER_SOURCE
   assert.ok(bootstrap.includes("react: (reaction, options) => rpc('pet.react', options === undefined ? [reaction] : [reaction, options])"))
   assert.ok(bootstrap.includes("fetch: (url, options) => rpc('net.fetch', options === undefined ? [url] : [url, options])"))
 })

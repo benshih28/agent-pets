@@ -1,4 +1,4 @@
-import type { PermissionRequestView } from '../../src/types/permission.ts'
+import type { PermissionRequestView } from '#shared/types/permission.ts'
 
 export function makePermissionRequestView(overrides: Partial<PermissionRequestView> = {}): PermissionRequestView {
   return {

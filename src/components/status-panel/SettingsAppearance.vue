@@ -1,18 +1,20 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { t, type TranslationKey } from '@/i18n'
-import { useAgentStore } from '@/stores/agentStore'
-import SegmentedControl from '@/components/ui/SegmentedControl.vue'
-import Button from '@/components/ui/Button.vue'
-import Card from '@/components/ui/Card.vue'
-import Select from '@/components/ui/Select.vue'
-import ToggleRow from '@/components/ui/ToggleRow.vue'
-import SettingsPanelTheme from '@/components/status-panel/SettingsPanelTheme.vue'
-import MyPanelThemes from '@/components/panel-theme/MyPanelThemes.vue'
-import { type PetThemePreference, PET_THEME_PREFERENCES, THEME_PREFERENCES, petThemePreference, setPetThemePreference, setThemePreference, themePreference } from '@/composables/useTheme'
+import { backend } from '#src/backend.ts'
+import { t } from '#src/i18n.ts'
+import type { TranslationKey } from '#shared/i18n.ts'
+import { useAgentStore } from '#src/stores/agentStore.ts'
+import SegmentedControl from '#src/components/ui/SegmentedControl.vue'
+import Button from '#src/components/ui/Button.vue'
+import Card from '#src/components/ui/Card.vue'
+import Select from '#src/components/ui/Select.vue'
+import ToggleRow from '#src/components/ui/ToggleRow.vue'
+import SettingsPanelTheme from '#src/components/status-panel/SettingsPanelTheme.vue'
+import MyPanelThemes from '#src/components/panel-theme/MyPanelThemes.vue'
+import { type PetThemePreference, PET_THEME_PREFERENCES, THEME_PREFERENCES, petThemePreference, setPetThemePreference, setThemePreference, themePreference } from '#src/composables/useTheme.ts'
 
 const store = useAgentStore()
-const resetPanelSize = () => window.electronAPI?.resetPanelSize?.()
+const resetPanelSize = () => backend()?.resetPanelSize()
 const PET_LABEL: Record<PetThemePreference, TranslationKey> = { light: 'design.theme.petLight', follow: 'design.theme.petFollow', dark: 'design.theme.petDark' }
 const petLabel = (option: PetThemePreference) => t(PET_LABEL[option])
 const SCALES = [

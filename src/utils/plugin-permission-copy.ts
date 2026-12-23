@@ -1,7 +1,8 @@
 // 授權與重新同意一律由主程序判定，這裡只負責顯示。
-import { t, tPlural, type TranslationKey, type TranslationParams } from '@/i18n'
-import { groupPermissionUnits, parsePermissionUnit, type PermissionGroupId, type PermissionRisk } from '@/utils/plugin-permissions'
-import { lookupOwn } from '@/utils/own-lookup'
+import { t, tPlural } from '#src/i18n.ts'
+import type { TranslationKey, TranslationParams } from '#shared/i18n.ts'
+import { groupPermissionUnits, parsePermissionUnit, type PermissionGroupId, type PermissionRisk } from '#src/utils/plugin-permissions.ts'
+import { lookupOwn } from '#src/utils/own-lookup.ts'
 
 export interface PermissionEntryView {
   unit: string

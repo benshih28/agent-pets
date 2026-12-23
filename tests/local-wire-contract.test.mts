@@ -10,11 +10,11 @@ import {
   LOCAL_WIRE_HEADERS,
   LOCAL_WIRE_HOST,
   LOCAL_WIRE_PATHS,
-} from '../src/types/local-wire.ts'
+} from '#shared/types/local-wire.ts'
 import { hookStartupMarkerName } from '../electron/main/hook-startup-marker.ts'
 import { isAgentPetsHook } from '../electron/hook-config.ts'
 import { redactText } from '../electron/diagnostics/redact.ts'
-import { openCodePluginContent } from '../electron/setup.ts'
+import { openCodePluginContent } from '../electron/integrations/opencode-plugin.ts'
 
 // 已部署的 hook、OpenCode plugin 與 presentation MCP 腳本會一直用這些值連線；改了契約卻沒有遷移方案，這個測試就會失敗。
 test('the local wire contract keeps the values deployed integrations rely on', () => {

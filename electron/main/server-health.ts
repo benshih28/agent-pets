@@ -1,7 +1,7 @@
 import { request } from 'node:http'
-import type { LocalServerHealth, LocalServerHealthSnapshot, LocalServerId } from '../../src/types/reliability.ts'
+import type { LocalServerHealth, LocalServerHealthSnapshot, LocalServerId } from '#shared/types/reliability.ts'
 import type { LocalServerListenHandle, LocalServerListenStatus } from '../local-server-listen.ts'
-import { LOCAL_WIRE_HEADERS, LOCAL_WIRE_HOST, LOCAL_WIRE_PATHS } from '../../src/types/local-wire.ts'
+import { LOCAL_WIRE_HEADERS, LOCAL_WIRE_HOST, LOCAL_WIRE_PATHS } from '#shared/types/local-wire.ts'
 
 export const AGENT_PETS_SERVER_HEADER = LOCAL_WIRE_HEADERS.server
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { PluginCommandController } from '../electron/plugin-commands.ts'
-import { pluginHostAssets } from '../electron/plugin-host-assets.ts'
+import { pluginHostAssets, PLUGIN_HOST_WORKER_SOURCE } from '../electron/plugin-host-assets.ts'
 
 function setup() {
   let now = 1_000
@@ -56,7 +56,7 @@ test('a declared command returns host_unavailable when its worker is not ready',
 
 
 test('worker command API only subscribes to host-delivered user commands', () => {
-  const worker = pluginHostAssets['worker-bootstrap.js']
+  const worker = PLUGIN_HOST_WORKER_SOURCE
   const host = pluginHostAssets['host.js']
   assert.match(worker, /commands: Object\.freeze\([\s\S]*?onInvoke:/)
   assert.match(worker, /command-invoke[\s\S]*?commandListeners/)

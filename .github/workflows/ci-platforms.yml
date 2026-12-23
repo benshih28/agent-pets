@@ -6,20 +6,29 @@ on:
   schedule:
     - cron: '0 3 * * 1'
   workflow_dispatch:
-  # 只在改到這個 workflow、冒煙腳本或埠清單（有平台專屬的真實工具測試）時才跑；一般 PR 仍不觸發矩陣
+  # 只在改到這個 workflow、冒煙腳本、埠清單或安裝器與 hook（都有平台專屬行為）時才跑；一般 PR 仍不觸發矩陣
   pull_request:
     paths:
       - '.github/workflows/ci-platforms.yml'
       - 'scripts/ci-smoke-electron.mjs'
       - 'scripts/e2e-isolated-electron.mjs'
+      - 'scripts/lib/**'
       - 'electron/port-inventory*.ts'
+      - 'electron/port-inventory/**'
+      - 'electron/integrations/**'
+      - 'electron/hook-*.ts'
+      - 'integrations/**'
       - 'electron/plugin-local-ports*.ts'
       - 'electron/plugin-storage-directory.ts'
       - 'electron/plugin-session-egress.ts'
+      - 'electron/plugin-isolation.ts'
+      - 'electron/windows-*.ts'
+      - 'electron/load-koffi.ts'
       - 'electron/plugin-panel-view.ts'
+      - 'electron/plugin-panel/**'
       - 'electron/plugin-host-assets.ts'
       - 'electron/plugin-protocol.ts'
-      - 'src/types/local-ports.ts'
+      - 'shared/types/local-ports.ts'
       - 'tests/port-inventory*.test.mts'
       - 'tests/plugin-local-ports*.test.mts'
       - 'tests/plugin-storage-directory.test.mts'

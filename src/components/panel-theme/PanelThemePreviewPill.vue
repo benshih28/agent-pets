@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { t } from '@/i18n'
+import { t } from '#src/i18n.ts'
 
 defineProps<{ themed: boolean }>()
 </script>

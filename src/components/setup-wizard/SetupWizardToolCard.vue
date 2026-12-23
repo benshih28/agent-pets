@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { locale, t } from '@/i18n'
-import { SOURCE_LABELS } from '@/types/agent'
-import Button from '@/components/ui/Button.vue'
-import Card from '@/components/ui/Card.vue'
-import Icon from '@/components/ui/Icon.vue'
-import { formatTimeFull } from '@/utils/intl-format'
+import { locale, t } from '#src/i18n.ts'
+import { SOURCE_LABELS } from '#shared/types/agent.ts'
+import Button from '#src/components/ui/Button.vue'
+import Card from '#src/components/ui/Card.vue'
+import Icon from '#src/components/ui/Icon.vue'
+import { formatTimeFull } from '#src/utils/intl-format.ts'
 import {
   buildConfigDirNotes,
   capabilityRows,
@@ -16,7 +16,7 @@ import {
   RESTART_KEYS,
   summaryText,
   type ToolStatus,
-} from '@/components/setup-wizard/setup-wizard-text'
+} from '#src/components/setup-wizard/setup-wizard-text.ts'
 
 const props = defineProps<{
   tool: ToolStatus
@@ -169,4 +169,4 @@ const diagnosisRows = computed(() => (props.tool.diagnosis?.checks ?? []).map(ch
   </Card>
 </template>
 
-<style scoped src="@/components/setup-wizard/SetupWizardToolCard.css"></style>
+<style scoped src="#src/components/setup-wizard/SetupWizardToolCard.css"></style>

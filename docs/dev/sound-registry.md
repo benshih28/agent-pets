@@ -5,7 +5,7 @@
 | 資料 | 位置 |
 |---|---|
 | 哪個 Agent 狀態對應哪個 cue | `src/utils/agent-state-presentation.ts` 的 `AGENT_STATE_PRESENTATION[state].cue` |
-| 每個 cue 的音形、開關、試聽按鈕 | `src/types/sound.ts` 的 `SOUND_CUE_REGISTRY` |
+| 每個 cue 的音形、開關、試聽按鈕 | `shared/types/sound.ts` 的 `SOUND_CUE_REGISTRY` |
 | 包絡（起音 0.01 秒、停止前多留 0.02 秒、增益倍率 1.6） | `SOUND_ENVELOPE` |
 | 同一個 cue 3 秒內只播一次；任務跑不到 15 秒就完成時不播成功音 | `SOUND_POLICY` |
 | 音量 0–100、滑桿步進 5 | `SOUND_VOLUME` |
@@ -20,7 +20,7 @@
 3. 在 `AGENT_STATE_PRESENTATION` 把狀態指到新的 cue，再到 store 決定在哪個狀態轉換時回傳它。
 4. `tests/sound-registry.test.mts` 會要求每個 cue 至少有一個狀態用到，而且峰值在音量 100% 時不能超過 1（否則會削波）。
 
-`src/types/sound.ts` 會被主程序和 Node 測試直接載入，所以檔內不能有執行期 import（見 agent-pets-conventions §1）。
+`shared/types/sound.ts` 會被主程序和 Node 測試直接載入，所以檔內不能有執行期 import（見 agent-pets-conventions §1）。
 
 ## 改音形或策略之前
 

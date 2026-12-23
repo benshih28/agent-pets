@@ -14,12 +14,6 @@ export function setCachedTint(key: string, tint: string): void {
   tints.set(key, tint)
 }
 
-export function invalidatePetSprite(keyPrefix: string): void {
-  for (const key of [...images.keys()]) if (key.startsWith(keyPrefix)) images.delete(key)
-  for (const key of [...tints.keys()]) if (key.startsWith(keyPrefix)) tints.delete(key)
-  for (const key of [...pending.keys()]) if (key.startsWith(keyPrefix)) pending.delete(key)
-}
-
 export function loadPetSprite(key: string, src: string): Promise<HTMLImageElement | null> {
   const cached = images.get(key)
   if (cached) return Promise.resolve(cached)

@@ -1,20 +1,19 @@
 <script setup lang="ts">
-import { t } from '@/i18n'
-import Button from '@/components/ui/Button.vue'
-import Checkbox from '@/components/ui/Checkbox.vue'
-import Chip from '@/components/ui/Chip.vue'
-import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
-import Input from '@/components/ui/Input.vue'
-import NumberField from '@/components/ui/NumberField.vue'
-import Select from '@/components/ui/Select.vue'
-import { usePluginController } from '@/composables/plugin/context'
-import type { SettingErrorCode } from '@/utils/plugin-settings-form'
+import { t } from '#src/i18n.ts'
+import Button from '#src/components/ui/Button.vue'
+import Checkbox from '#src/components/ui/Checkbox.vue'
+import Chip from '#src/components/ui/Chip.vue'
+import ConfirmDialog from '#src/components/ui/ConfirmDialog.vue'
+import Input from '#src/components/ui/Input.vue'
+import NumberField from '#src/components/ui/NumberField.vue'
+import Select from '#src/components/ui/Select.vue'
+import { usePluginController } from '#src/composables/plugin/context.ts'
+import type { SettingErrorCode } from '#src/utils/plugin-settings-form.ts'
 
-const {
-  loading, isBusy, selectedPluginId, selectedPlugin, pluginSettings, settingsDraft, secretDrafts, settingsErrors,
-  settingsDirty, pendingSecretRemoveKey, settingTitle, settingValue, updateSetting, savePluginSettings,
-  savePluginSecret, removePluginSecret, resetSettingsDraft, resetSettingsToDefaults,
-} = usePluginController()
+const controller = usePluginController()
+const { loading, isBusy } = controller.shell
+const { selectedPluginId, selectedPlugin } = controller.list
+const { pluginSettings, settingsDraft, secretDrafts, settingsErrors, settingsDirty, pendingSecretRemoveKey, settingTitle, settingValue, updateSetting, savePluginSettings, savePluginSecret, removePluginSecret, resetSettingsDraft, resetSettingsToDefaults } = controller.settings
 
 const errorKeys = {
   required: 'plugins.settingErrorRequired',

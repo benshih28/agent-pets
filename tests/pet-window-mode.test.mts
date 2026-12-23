@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { normalizePetWindowModeState } from '#shared/types/pet-window.ts'
 import {
   EDGE_DWELL_MS,
   EDGE_HANDLE_LENGTH_PX,
@@ -47,9 +48,9 @@ test('the bottom edge never docks by default but can be opted in', () => {
   assert.equal(nearestEdge(bottom, workArea, 24, ['bottom']), 'bottom')
 })
 
-import { EDGE_HOVER_EXPAND_MS as RENDERER_HOVER_MS } from '../src/utils/pet-edge.ts'
-import { EDGE_HOVER_EXPAND_MS as MAIN_HOVER_MS } from '../electron/pet-window-mode.ts'
-
-test('renderer and main agree on the edge hover delay', () => {
-  assert.equal(RENDERER_HOVER_MS, MAIN_HOVER_MS)
+test('a mode state has an edge exactly when the pet is docked', () => {
+  assert.deepEqual(normalizePetWindowModeState({ mode: 'edge', edge: 'left' }), { mode: 'edge', edge: 'left' })
+  assert.deepEqual(normalizePetWindowModeState({ mode: 'edge' }), { mode: 'normal' })
+  assert.deepEqual(normalizePetWindowModeState({ mode: 'edge', edge: 'middle' }), { mode: 'normal' })
+  assert.deepEqual(normalizePetWindowModeState({ mode: 'mini', edge: 'left' }), { mode: 'mini' })
 })

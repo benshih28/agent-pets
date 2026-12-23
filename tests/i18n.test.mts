@@ -49,7 +49,7 @@ test('permission surfaces use translated labels and the removed keys stay remove
   assert.doesNotMatch(ui, />\s*(Deny|Allow once)\s*</)
   assert.doesNotMatch(ui, /label: 'Presentation MCP'/)
   for (const locale of ['zh-TW', 'en-US']) {
-    const catalog = JSON.parse(read(`../src/locales/${locale}.json`)) as Record<string, string>
+    const catalog = JSON.parse(read(`../shared/locales/${locale}.json`)) as Record<string, string>
     for (const key of ['permissionNeeded', 'checkUpdates', 'trayTooltip', 'needsAttention', 'noPendingAttention', 'pendingCount']) {
       assert.ok(!(key in catalog), `${key} should stay removed`)
     }
@@ -70,10 +70,11 @@ test('every permission-domain key is referenced by the app', async () => {
       else if (/\.(ts|vue)$/.test(name)) files.push(full)
     }
   }
+  walk(join(root, 'shared'))
   walk(join(root, 'src'))
   walk(join(root, 'electron'))
   const source = files.map((file) => readFileSync(file, 'utf8')).join('\n')
-  const keys = Object.keys(JSON.parse(readFileSync(join(root, 'src/locales/permission/zh-TW.json'), 'utf8')) as object)
+  const keys = Object.keys(JSON.parse(readFileSync(join(root, 'shared/locales/permission/zh-TW.json'), 'utf8')) as object)
   // tPlural 以基底 key 取用 `.one`／`.other`，所以複數 key 以基底名稱比對。
   for (const key of keys) assert.ok(source.includes(`'${key.replace(/\.(?:one|other)$/, '')}'`), `unused locale key ${key}`)
 })

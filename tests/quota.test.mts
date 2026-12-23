@@ -1,10 +1,34 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { parseClaudeCliUsage, parseClaudeResetTime, type QuotaErrorKind, type QuotaProvider } from '../electron/quota.ts'
-import { setLocale, translateBackendError } from '../src/i18n.ts'
+import { parseClaudeCliUsage, parseClaudeResetTime, parseClaudeUsage } from '../electron/quota/claude-parse.ts'
+import { parseCodexUsage } from '../electron/quota/codex.ts'
+import { classifyQuotaError, httpErrorKind, QuotaDisplayError } from '../electron/quota/errors.ts'
+import { clampedUsage } from '../electron/quota/fields.ts'
+import { createQuotaService, nextQuotaCacheTtl } from '../electron/quota/service.ts'
+import type { QuotaErrorKind, QuotaProvider } from '#shared/types/quota.ts'
+import { setLocale, translateBackendError } from '../electron/i18n.ts'
 
 const HOUR = 60 * 60_000
 const DAY = 24 * HOUR
+
+// 假來源：每次重新抓取時回傳 next() 給的那一批。
+function fakeService(count: number) {
+  let batch: Promise<QuotaProvider[]>
+  let next: () => Promise<QuotaProvider[]>
+  const service = createQuotaService({
+    sources: Array.from({ length: count }, (_, index) => ({
+      fetch: async () => {
+        if (index === 0) batch = next()
+        return (await batch)[index]!
+      },
+    })),
+    now: () => Date.now(),
+  })
+  return (force: boolean, fetchProviders: () => Promise<QuotaProvider[]>) => {
+    next = fetchProviders
+    return service.getUsage(force)
+  }
+}
 
 test('Claude Code /usage windows map to the canonical session and weekly ids', () => {
   const now = Date.parse('2026-10-23T03:00:00Z')
@@ -62,8 +86,7 @@ test('a CLI without a subscription sign-in asks the user to run /login', () => {
   })
 })
 
-test('over-quota readings are clamped to [0, 100] with an overage flag instead of being dropped', async () => {
-  const { clampedUsage, parseClaudeUsage, parseCodexUsage } = await import('../electron/quota.ts')
+test('over-quota readings are clamped to [0, 100] with an overage flag instead of being dropped', () => {
   assert.deepEqual(clampedUsage(105), { usedPercent: 100, remainingPercent: 0, overage: true })
   assert.deepEqual(clampedUsage(-3), { usedPercent: 0, remainingPercent: 100 })
   assert.deepEqual(clampedUsage('42'), { usedPercent: 42, remainingPercent: 58 })
@@ -84,33 +107,31 @@ test('over-quota readings are clamped to [0, 100] with an overage flag instead o
 })
 
 test('quota errors are classified, failures keep the last good reading, and failures are not cached for long', async () => {
-  const quota = await import('../electron/quota.ts')
-  quota.resetQuotaCacheForTests()
-  const ok = (): Promise<import('../electron/quota.ts').QuotaProvider[]> => Promise.resolve([
+  const read = fakeService(2)
+  const ok = (): Promise<QuotaProvider[]> => Promise.resolve([
     { id: 'codex', name: 'Codex', windows: [{ id: 'main-0', label: 'Session', usedPercent: 36, remainingPercent: 64 }] },
     { id: 'claude', name: 'Claude Code', windows: [] , error: 'x', errorKind: 'not-signed-in' },
   ])
-  const first = await quota.getQuotaUsage(false, ok)
+  const first = await read(false, ok)
   const codexFirst = first.providers.find(p => p.id === 'codex')!
   assert.ok(codexFirst.fetchedAt && !codexFirst.stale)
   assert.equal(first.providers.find(p => p.id === 'claude')!.fetchedAt, undefined)
 
-  const throttled = await quota.getQuotaUsage(true, ok)
+  const throttled = await read(true, ok)
   assert.ok(throttled.throttled && throttled.throttled.retryInSec >= 1 && throttled.throttled.retryInSec <= 10)
   assert.equal(throttled.updatedAt, first.updatedAt)
 })
 
 test('a failing provider keeps its previous windows marked stale and failures expire after a back-off', async (t) => {
-  const quota = await import('../electron/quota.ts')
-  quota.resetQuotaCacheForTests()
+  const read = fakeService(1)
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-10-23T03:00:00Z') })
-  const good = await quota.getQuotaUsage(false, async () => [
+  const good = await read(false, async () => [
     { id: 'codex', name: 'Codex', plan: 'Plus', windows: [{ id: 'm', label: 'Session', usedPercent: 36, remainingPercent: 64 }] },
   ])
   assert.equal(good.providers[0].stale, undefined)
 
   t.mock.timers.tick(100_000)
-  const failed = await quota.getQuotaUsage(false, async () => [
+  const failed = await read(false, async () => [
     { id: 'codex', name: 'Codex', windows: [], error: 'Expired', errorKind: 'expired' },
   ])
   const provider = failed.providers[0]
@@ -121,37 +142,36 @@ test('a failing provider keeps its previous windows marked stale and failures ex
   assert.equal(provider.fetchedAt, good.providers[0].fetchedAt)
 
   t.mock.timers.tick(30_000)
-  const stillCached = await quota.getQuotaUsage(false, async () => { throw new Error('should not refetch') })
+  const stillCached = await read(false, async () => { throw new Error('should not refetch') })
   assert.equal(stillCached.providers[0].errorKind, 'expired')
   t.mock.timers.tick(31_000)
-  const recovered = await quota.getQuotaUsage(false, async () => [
+  const recovered = await read(false, async () => [
     { id: 'codex', name: 'Codex', windows: [{ id: 'm', label: 'Session', usedPercent: 10, remainingPercent: 90 }] },
   ])
   assert.equal(recovered.providers[0].stale, undefined)
   assert.equal(recovered.providers[0].windows[0].remainingPercent, 90)
 })
 
-test('quota error kinds are derived from the sanitized failure', async () => {
-  const { classifyQuotaError, QuotaDisplayError } = await import('../electron/quota.ts')
-  const kind = (message: string) => classifyQuotaError(new QuotaDisplayError(message))
-  assert.equal(kind('No existing Codex CLI subscription session was found. Agent Pets never asks for credentials.'), 'not-signed-in')
-  assert.equal(kind('The existing Codex CLI session expired. Re-authenticate in Codex CLI.'), 'expired')
-  assert.equal(kind('Claude quota is rate limited. Wait a minute and retry.'), 'rate-limited')
-  assert.equal(kind('Request timed out. Try again.'), 'timeout')
-  assert.equal(kind('Codex usage request failed (500).'), 'unavailable')
+test('a quota failure keeps the kind it was thrown with, whatever its message says', () => {
+  assert.equal(classifyQuotaError(new QuotaDisplayError('expired', 'rate limited')), 'expired')
+  assert.equal(httpErrorKind(429), 'rate-limited')
+  assert.equal(httpErrorKind(500), 'unavailable')
+  assert.equal(classifyQuotaError(new Error('expired')), 'unavailable')
   const abort = new Error('x'); abort.name = 'AbortError'
   assert.equal(classifyQuotaError(abort), 'timeout')
 })
 
-test('failing providers back off exponentially and a success resets the ladder', async () => {
-  const quota = await import('../electron/quota.ts')
-  quota.resetQuotaCacheForTests()
+test('failing providers back off exponentially and a success resets the ladder', () => {
   const provider = (errorKind?: QuotaErrorKind): QuotaProvider => ({ id: 'claude', name: 'Claude', windows: [], ...(errorKind ? { error: 'x', errorKind } : {}) })
-  const ttl = (...providers: QuotaProvider[]) => quota.nextQuotaCacheTtl(providers)
+  let failures = 0
+  const ttl = (...providers: QuotaProvider[]) => {
+    const next = nextQuotaCacheTtl(providers, failures)
+    failures = next.failures
+    return next.ttlMs
+  }
   assert.deepEqual([1, 2, 3].map(() => ttl(provider('timeout'))), [10_000, 20_000, 40_000])
   assert.equal(ttl(provider()), 90_000)
   assert.deepEqual([1, 2, 3].map(() => ttl(provider('rate-limited'))), [60_000, 120_000, 240_000])
   for (let i = 0; i < 10; i += 1) ttl(provider('expired'))
   assert.equal(ttl(provider('not-signed-in')), 15 * 60_000)
-  quota.resetQuotaCacheForTests()
 })

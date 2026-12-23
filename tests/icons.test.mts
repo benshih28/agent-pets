@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { FILLED_ICONS, ICON_PATHS } from '../src/components/ui/icons.ts'
 
 test('icon set contains the glyph replacements and every path is well-formed', () => {
-  for (const name of ['close', 'sparkle', 'wrench', 'alert', 'plugin', 'external-link', 'check', 'info', 'search']) {
+  for (const name of ['close', 'sparkle', 'alert', 'plugin', 'external-link', 'check', 'info', 'search']) {
     assert.ok(ICON_PATHS[name], `missing icon ${name}`)
   }
   for (const [name, d] of Object.entries(ICON_PATHS)) {

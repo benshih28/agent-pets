@@ -1,7 +1,24 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import type { PermissionAuditRecord } from './permission-broker'
-import { renameSyncWithRetry } from './fs-rename.ts'
+import type { PermissionDecisionSource, PermissionDecisionValue, PermissionRequestStatus, PermissionRisk } from '#shared/types/permission.ts'
+import { renameSyncWithRetry } from './storage/fs-rename.ts'
+
+export interface PermissionAuditRecord {
+  requestId: string
+  adapterId: string
+  agentId: string
+  sessionId: string
+  generation: number
+  receivedAt: number
+  resolvedAt: number
+  status: PermissionRequestStatus
+  decision?: PermissionDecisionValue
+  decidedBy?: PermissionDecisionSource
+  terminalReason: string
+  /** Never the description or arguments. */
+  action?: string
+  risk?: PermissionRisk
+}
 
 // permission-broker 的記憶體稽核清單也用這個上限，兩邊筆數不該各自漂移。
 export const MAX_AUDIT_RECORDS = 500

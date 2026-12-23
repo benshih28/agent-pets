@@ -1,11 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {
-  createWindowsFullscreenDetector,
-  isExternalFullscreenWindow,
-  nativeWindowHandleToPointer,
-  type WindowsFullscreenWindowSnapshot,
-} from '../electron/windows-fullscreen-detector.ts'
+import { createWindowsFullscreenDetector } from '../electron/windows-fullscreen-detector.ts'
+import { isExternalFullscreenWindow, type WindowsFullscreenWindowSnapshot } from '../electron/windows-fullscreen-rule.ts'
+import { nativeWindowHandleToPointer } from '../electron/windows-fullscreen-win32.ts'
 
 function fullscreenSnapshot(
   overrides: Partial<WindowsFullscreenWindowSnapshot> = {},

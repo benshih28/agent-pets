@@ -1,12 +1,14 @@
 // 只決定「寵物現在要不要演一下」；不能執行命令、讀檔、決定權限或改 XP。
 import { computed, onScopeDispose, ref } from 'vue'
-import { STATE_PRIORITY, type AgentState } from '@/types/agent'
+import { STATE_PRIORITY, type AgentState } from '#shared/types/agent.ts'
 import {
+  PRESENTATION_MAX_MESSAGE_LENGTH,
   PRESENTATION_REACTIONS,
   type PresentationIntent,
   type PresentationReaction,
-} from '@/types/presentation'
-import { isValidPetId } from '@/utils/pet-id'
+} from '#shared/types/presentation.ts'
+import { isValidPetId } from '#shared/utils/pet-id.ts'
+import { normalizePlainText } from '#shared/utils/plain-text.ts'
 
 const PRESENTATION_MAX_QUEUE = 8
 const PRESENTATION_HIGH_PRIORITY = STATE_PRIORITY['waiting-input']
@@ -59,14 +61,8 @@ export function normalizePresentationIntent(value: unknown, now = Date.now()): P
     }
   }
 
-  if (typeof raw.message !== 'string') return null
-  const message = raw.message
-    .normalize('NFKC')
-    .replace(/[\u0000-\u001f\u007f]/g, ' ')
-    .replace(/[<>]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-  if (message.length === 0 || message.length > 240) return null
+  const message = normalizePlainText(raw.message, PRESENTATION_MAX_MESSAGE_LENGTH)
+  if (!message) return null
   return {
     id: raw.id.slice(0, 80),
     kind: 'say',
@@ -80,11 +76,15 @@ export function normalizePresentationIntent(value: unknown, now = Date.now()): P
 export function usePresentationQueue(gate: PresentationGate) {
   const presentationQueue = ref<PresentationIntent[]>([])
   const presentationActive = ref<PresentationIntent | null>(null)
-  const presentationReaction = ref<{
-    id: string
-    reaction: PresentationReaction
-    petId?: string
-  } | null>(null)
+  const presentationReaction = computed(() => {
+    const active = presentationActive.value
+    if (active?.kind !== 'react' || !active.reaction) return null
+    return {
+      id: active.id,
+      reaction: active.reaction,
+      ...(active.petId ? { petId: active.petId } : {}),
+    }
+  })
   let presentationTimer: ReturnType<typeof setTimeout> | null = null
 
   const presentationSay = computed(() => (
@@ -105,16 +105,12 @@ export function usePresentationQueue(gate: PresentationGate) {
     clearPresentationTimer()
     presentationQueue.value = []
     presentationActive.value = null
-    presentationReaction.value = null
   }
 
   function clearMcpPresentation(): void {
     clearPresentationTimer()
     presentationQueue.value = presentationQueue.value.filter(intent => intent.source === 'plugin')
-    if (presentationActive.value?.source !== 'plugin') {
-      presentationActive.value = null
-      presentationReaction.value = null
-    }
+    if (presentationActive.value?.source !== 'plugin') presentationActive.value = null
     pumpPresentation()
   }
 
@@ -144,16 +140,8 @@ export function usePresentationQueue(gate: PresentationGate) {
     }
     const next = presentationQueue.value.shift() ?? null
     presentationActive.value = next
-    presentationReaction.value = null
     if (!next) return
 
-    if (next.kind === 'react' && next.reaction) {
-      presentationReaction.value = {
-        id: next.id,
-        reaction: next.reaction,
-        ...(next.petId ? { petId: next.petId } : {}),
-      }
-    }
     presentationTimer = setTimeout(pumpPresentation, Math.max(1, next.expiresAt - now))
   }
 

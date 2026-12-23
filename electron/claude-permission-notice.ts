@@ -1,5 +1,5 @@
-import type { AdapterNormalizeResult } from '../src/types/agent-adapter'
-import { familySourceSet } from '../src/types/agent.ts'
+import type { AdapterNormalizeResult } from '#shared/types/agent-adapter.ts'
+import { familySourceSet } from '#shared/types/agent.ts'
 
 const CLAUDE_SOURCES = familySourceSet('claude')
 

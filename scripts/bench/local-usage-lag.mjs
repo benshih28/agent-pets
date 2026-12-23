@@ -62,7 +62,7 @@ async function runChild(modeName, home) {
     const reader = new LocalUsageReader({ homeDir: home, history: store, maxScanMs: 60_000, importBatchRecords: batch })
     imported = (await reader.scan()).recordsImported
   } else {
-    const cutoff = Math.max(store.getLocalUsageCutoff(), Date.now() - store.getRetentionDays() * 86_400_000)
+    const cutoff = store.localUsageSince(Date.now())
     const worker = new Worker(join(here, 'local-usage-worker-prototype.mjs'), {
       workerData: {
         maxLineBytes: 256 * 1024,

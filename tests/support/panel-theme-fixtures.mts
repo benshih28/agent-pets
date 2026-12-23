@@ -1,8 +1,8 @@
 import { deflateSync } from 'node:zlib'
-import { formatPanelThemeColor } from '../../electron/panel-theme-color.ts'
-import { builtinPanelThemeColors } from '../../electron/plugin-panel-themes.ts'
-import type { PanelThemeMode } from '../../src/types/panel-theme.ts'
-import { USER_PANEL_THEME_COLOR_KEYS, type UserPanelThemeDefinition } from '../../src/types/panel-theme-user.ts'
+import { formatPanelThemeColor } from '#shared/panel-theme/color.ts'
+import { builtinPanelThemeColors } from '#shared/panel-theme/panel-themes.ts'
+import type { PanelThemeMode } from '#shared/types/panel-theme.ts'
+import { USER_PANEL_THEME_COLOR_KEYS, type UserPanelThemeDefinition } from '#shared/types/panel-theme-user.ts'
 
 export const LIGHT_COLORS = {
   bg: '#eef6f6', surface: '#f8fcfc', surface2: '#e2eeee',

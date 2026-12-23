@@ -4,7 +4,7 @@ import {
   applyPreferencePatch, createSerialQueue, mergePreferencesResult, rollbackPreferencePatch,
 } from '../src/composables/plugin/plugin-state-sync.ts'
 import { DEFAULT_PLUGIN_PREFERENCES } from '../electron/plugin-preferences.ts'
-import type { PluginInstancePreferences, PluginPanelPlugin, PluginPreferences } from '../src/types/plugin.ts'
+import type { PluginInstancePreferences, PluginPanelPlugin, PluginPreferences } from '#shared/types/plugin.ts'
 
 type Snapshot = Parameters<typeof mergePreferencesResult>[0]
 

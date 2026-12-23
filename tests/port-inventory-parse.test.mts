@@ -13,7 +13,7 @@ import {
   parseWindowsProcesses,
   sanitizeProcessName,
 } from '../electron/port-inventory-parse.ts'
-import { LOCAL_PORT_PROCESS_REGISTRY, localPortProcessInfo } from '../src/types/local-ports.ts'
+import { LOCAL_PORT_PROCESS_REGISTRY, localPortProcessInfo } from '#shared/types/local-ports.ts'
 
 test('classifyAddress separates loopback, wildcard and other addresses', () => {
   const cases: Array<[string, 'loopback' | 'all' | 'other']> = [

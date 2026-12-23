@@ -1,6 +1,6 @@
 ---
 name: agent-pets-conventions
-description: Code conventions for agent-pets that lint does not fully explain - import paths (@/ alias vs Node-loaded files), comments, locale JSON files, registries vs switch/if, script setup grouping, shared code extraction, shallowRef and scoped CSS. Use when writing or refactoring src/**/*.vue, src/**/*.ts or electron/**/*.ts in this repo.
+description: Code conventions for agent-pets that lint does not fully explain - import layers (shared/electron/src) and spelling, comments, locale JSON files, registries vs switch/if, script setup grouping, shared code extraction, shallowRef and scoped CSS. Use when writing or refactoring src/**/*.vue, src/**/*.ts or electron/**/*.ts in this repo.
 ---
 
 # Agent Pets 程式碼慣例
@@ -11,11 +11,10 @@ description: Code conventions for agent-pets that lint does not fully explain - 
 
 ## 1. Import 路徑
 
-- `src/**` 內的 import 一律用 `@/`，同層檔案與 `<style scoped src="...">` 也一樣。`electron/**` 用相對路徑，因為 `@/` 只註冊給 `src`；`src` 引用 `electron` 的檔案也只能用相對路徑。
-- 例外：會被 `tests/*.test.mts` 直接或間接載入的 `src` 檔案，執行期 import 只能用相對路徑，`@/` 只能出現在 `import type`。測試由 Node 直接執行，不經 Vite，所以不認得這個別名。
-- 哪些檔案屬於例外由 `scripts/node-test-closure.mjs` 在 lint 時算出，兩種寫錯都會報錯，不用維護清單。`pnpm test:unit` 出現 `ERR_MODULE_NOT_FOUND` 通常就是這個原因。測試若匯入 `tests/support/src-alias.mts`，就能載入使用 `@/` 的檔案。
-- 主程序與畫面共用的模組（例如 `src/types/sound.ts`、`src/types/freeze.ts`）保持沒有或只有最少的執行期 import；主程序不匯入只屬於 renderer 的模組。
-- 排序：第三方套件 → `@/`（stores → types → components → utils）。
+- 三層：`shared/`（主程序與畫面共用）、`electron/`（主程序）、`src/`（畫面）。`electron` 與 `src` 只能 import `shared` 和自己；`shared` 不 import 套件、Node、Electron 或 DOM（`tsconfig.shared.json` 只給 ES2022 的全域）。兩邊都要用的東西放 `shared/`，不要讓一邊去拿另一邊的檔案。
+- 每個（來源檔, 目標檔）只有一種寫法：引用 `shared` 用 `#shared/…`，`src` 內互相引用用 `#src/…`（含 `<style scoped src="…">`），`electron` 內、`shared` 內與測試用相對路徑；一律寫副檔名。別名定義在 `package.json` 的 `imports`，Node、Vite 與型別檢查都直接認得。
+- `scripts/check-imports.mjs`（在 `pnpm lint` 裡）檢查分層方向、檔案存在、寫法與循環依賴；寫法不對用 `pnpm fix:imports` 改。循環沒有例外：把兩邊都要的型別或資料移到較底層的檔案。
+- 排序：第三方套件 → `#shared/` → `#src/`（stores → types → components → utils）。
 
 ## 2. 註解
 
@@ -23,8 +22,9 @@ description: Code conventions for agent-pets that lint does not fully explain - 
 
 ## 3. 語系檔
 
-- 文案放 `src/locales/<領域>/{zh-TW,en-US}.json`，key 以 `<領域>.` 開頭，兩個檔案一起改。`tests/locale-domains.test.mts` 檢查 key、前綴與參數是否一致。
-- 新增領域時要在 `src/i18n.ts` 匯入並併入兩份字典；`themeEditor` 例外，由 `src/utils/theme-editor-i18n.ts` 載入。
+- 文案放 `shared/locales/<領域>/{zh-TW,en-US}.json`，key 以 `<領域>.` 開頭，兩個檔案一起改。`tests/locale-domains.test.mts` 檢查 key、前綴與參數是否一致。
+- 新增領域時要在 `shared/i18n.ts` 匯入並併入兩份字典；`themeEditor` 例外，由 `src/utils/theme-editor-i18n.ts` 載入。
+- 查表與參數代換在 `shared/i18n.ts`；「目前語系」各自擁有：畫面用 `src/i18n.ts`（Vue ref），主程序用 `electron/i18n.ts`。
 - 沿用現有的 `t(key, params)`，不引入 vue-i18n。後端錯誤用穩定代碼，由 `translateBackendError` 或語系檔轉成文案，主程序不寫死中文。
 - 數字、日期、時長與複數走共用工具（`src/utils/intl-format.ts`、`token-format.ts`、`tPlural`），不各自呼叫 `toLocaleString`。
 
@@ -34,14 +34,14 @@ description: Code conventions for agent-pets that lint does not fully explain - 
 
   | 資料 | 位置 |
   | --- | --- |
-  | 狀態：主程序也用的策略 | `AGENT_STATE_POLICY`（`src/types/agent.ts`） |
+  | 狀態：主程序也用的策略 | `AGENT_STATE_POLICY`（`shared/types/agent.ts`） |
   | 狀態：畫面呈現與音效 cue | `AGENT_STATE_PRESENTATION`（`src/utils/agent-state-presentation.ts`） |
-  | 來源與家族 | `AGENT_SOURCE_REGISTRY`、`AGENT_FAMILY_REGISTRY`（`src/types/agent.ts`），見 `docs/dev/agent-sources.md` |
-  | 音效 | `SOUND_CUE_REGISTRY`（`src/types/sound.ts`），見 `docs/dev/sound-registry.md` |
+  | 來源與家族 | `AGENT_SOURCE_REGISTRY`、`AGENT_FAMILY_REGISTRY`（`shared/types/agent.ts`），見 `docs/dev/agent-sources.md` |
+  | 音效 | `SOUND_CUE_REGISTRY`（`shared/types/sound.ts`），見 `docs/dev/sound-registry.md` |
 
 - 狀態 → 寵物動作（`src/utils/pet-motion-plan.ts`）是例外：它要看前一個狀態、隨機與時間，所以維持 switch；新增狀態時這裡也要補 case。
 - 不可信的字串先過 `isAgentState`／`isAgentSource`／`isAgentFamilyKey`／`isQuotaFamilyKey` 再查表。用 `in` 或直接索引普通物件，會把 `constructor` 這類原型鏈名稱當成合法值。
-- registry 裡的字串是已儲存的資料或插件契約，改名等於資料遷移。hook 檔案（`integrations/*`、`electron/setup.ts`、`electron/hook-config.ts`）在 app 外執行，保留自己的字串。
+- registry 裡的字串是已儲存的資料或插件契約，改名等於資料遷移。hook 檔案（`integrations/*`、`electron/integrations/`、`electron/hook-config.ts`）在 app 外執行，保留自己的字串。
 - 其他情況選最好讀的寫法：單純 key → 值用物件表，同一變數的多個離散值用 switch，範圍或多條件判斷用 early return。不為了套形式改寫清楚的 if。
 
 ## 5. `<script setup>` 與大檔案
@@ -52,7 +52,7 @@ description: Code conventions for agent-pets that lint does not fully explain - 
 
 ## 6. 共用程式與元件
 
-- 寫新的格式化、數值或 UI 前，先找 `src/utils/`、`src/composables/`、`src/components/ui/`。
+- 寫新的格式化、數值或 UI 前，先找 `shared/utils/`、`src/utils/`、`src/composables/`、`src/components/ui/`。
 - 抽共用前先確認語意與邊界條件真的相同。為了遷就兩個用法而長滿條件 props 的元件，不如維持分開。
 
 ## 7. 效能
@@ -64,5 +64,5 @@ description: Code conventions for agent-pets that lint does not fully explain - 
 
 ## 8. 樣式
 
-- `<style scoped>` 超過約 150 行時抽成同目錄、同名的 `.css`，用 `<style scoped src="@/components/…">` 引入；`ui/` 的小元件不用抽。專案沒有 Sass。
+- `<style scoped>` 超過約 150 行時抽成同目錄、同名的 `.css`，用 `<style scoped src="#src/components/…">` 引入；`ui/` 的小元件不用抽。專案沒有 Sass。
 - 顏色、字級、間距與動態用 `tokens.css` 的 token，規則見 pet-skill 的 `references/ui-design-system.md`。

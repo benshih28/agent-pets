@@ -1,4 +1,4 @@
-import type { TranslationKey } from '../i18n.ts'
+import type { TranslationKey } from '#shared/i18n.ts'
 
 export type SettingsGroupId = 'general' | 'pets' | 'desktop' | 'integrations' | 'plugins'
 export type SettingsSectionId =

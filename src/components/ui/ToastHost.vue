@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { useToast } from '@/composables/useToast'
-import Toast from '@/components/ui/Toast.vue'
+import { useToast } from '#src/composables/useToast.ts'
+import Toast from '#src/components/ui/Toast.vue'
 
 const { toasts, dismiss } = useToast()
 

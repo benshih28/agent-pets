@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { locale, t } from '@/i18n'
-import type { AppLocale } from '@/types/locale'
-import { useAgentStore } from '@/stores/agentStore'
-import Card from '@/components/ui/Card.vue'
-import Select from '@/components/ui/Select.vue'
+import { locale, t } from '#src/i18n.ts'
+import type { AppLocale } from '#shared/types/locale.ts'
+import { useAgentStore } from '#src/stores/agentStore.ts'
+import Card from '#src/components/ui/Card.vue'
+import Select from '#src/components/ui/Select.vue'
 
 const store = useAgentStore()
 </script>

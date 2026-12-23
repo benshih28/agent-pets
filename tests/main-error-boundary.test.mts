@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { installChildProcessGoneLogger, installCrashGuard, runStartupStep, shouldEscalateCrashes } from '../electron/main/crash-guard.ts'
+import { installChildProcessGoneLogger, installCrashGuard, shouldEscalateCrashes } from '../electron/main/crash-guard.ts'
 
 function fakeProcess() {
   return new EventEmitter()
@@ -50,18 +50,6 @@ test('a throwing log sink or notifier never escapes the handler', () => {
     onUserVisibleError: () => { throw new Error('toast') },
   })
   assert.doesNotThrow(() => proc.emit('uncaughtException', new Error('x')))
-})
-
-test('startup steps are isolated from each other', async () => {
-  const results: Array<{ name: string; ok: boolean }> = []
-  const logs: string[] = []
-  const log = (_l: string, m: string) => logs.push(m)
-  const ran: string[] = []
-  await runStartupStep('a', () => { throw new Error('nope') }, log, results)
-  await runStartupStep('b', async () => { ran.push('b') }, log, results)
-  assert.deepEqual(results.map(r => r.ok), [false, true])
-  assert.deepEqual(ran, ['b'])
-  assert.match(logs[0], /startup step "a" failed/)
 })
 
 test('child-process-gone is logged', () => {

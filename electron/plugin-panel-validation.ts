@@ -1,16 +1,14 @@
-import type { IpcErrorCode } from '../src/types/ipc.ts'
-import { isPluginErrorCode } from '../src/types/plugin.ts'
-import { isPluginId, isSafeItemId } from '../src/types/id-patterns.ts'
-import { isRecord } from './value-guards.ts'
+import type { IpcErrorCode } from '#shared/types/ipc.ts'
+import { isPluginErrorCode } from '#shared/types/plugin-errors.ts'
+import { isPluginId, isSafeItemId } from '#shared/types/id-patterns.ts'
+import { isPlainRecord } from '#shared/utils/value-guards.ts'
 
 export const isPluginPanelPluginId = isPluginId
 
 export const isPluginPanelNotificationId = isSafeItemId
 
 export function isPluginPanelPreferencePatch(value: unknown): value is Record<string, unknown> {
-  if (!isRecord(value)) return false
-  const prototype = Object.getPrototypeOf(value)
-  if (prototype !== Object.prototype && prototype !== null) return false
+  if (!isPlainRecord(value)) return false
   const keys = Object.keys(value)
   if (keys.length > 16) return false
   try {
@@ -38,7 +36,7 @@ export function pluginPanelErrorCode(error: unknown): IpcErrorCode {
     && ['secret_unavailable', 'secret_not_found', 'settings_invalid', 'too_large', 'not_permitted'].includes(error.code)) {
     return error.code
   }
-  if (error instanceof TypeError && error.message === 'Plugin catalog URL is invalid') return 'catalog_url_invalid'
+  if (error && typeof error === 'object' && 'code' in error && error.code === 'catalog_url_invalid') return 'catalog_url_invalid'
   if (error instanceof TypeError) return 'invalid_request'
   return 'plugin_action_failed'
 }

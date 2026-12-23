@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import vm from 'node:vm'
 import { installPluginPanelApi } from '../electron/plugin-panel-api-main-world.ts'
-import { PLUGIN_ERROR_CODES } from '../src/types/plugin.ts'
+import { PLUGIN_ERROR_CODES } from '#shared/types/plugin-errors.ts'
 
 interface Loose {
   [key: string]: Loose

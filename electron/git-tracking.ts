@@ -1,5 +1,6 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { isPathInside } from './path-inside.ts'
 import { writeTextAtomic } from './safe-config-write.ts'
 
 // We never spawn git: the index is parsed directly and `.git/info/exclude` is the only file ever written.
@@ -13,11 +14,6 @@ export interface GitLocation {
   commonDir: string
   /** `.git` points outside the picked folder; such a location is never read or written. */
   outside?: boolean
-}
-
-function isInside(root: string, target: string): boolean {
-  const relative = path.relative(root, target)
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative))
 }
 
 function realpathOrNull(target: string): string | null {
@@ -38,14 +34,14 @@ export function findGitLocation(projectPath: string): GitLocation | null {
   const gitDir = path.resolve(projectPath, match[1]!)
   const realGitDir = realpathOrNull(gitDir)
   if (!realGitDir) return null
-  if (!isInside(root, realGitDir)) return { gitDir, commonDir: gitDir, outside: true }
+  if (!isPathInside(root, realGitDir)) return { gitDir, commonDir: gitDir, outside: true }
   let commonDir = gitDir
   try {
     const common = fs.readFileSync(path.join(gitDir, 'commondir'), 'utf8').trim()
     if (common) commonDir = path.resolve(gitDir, common)
   } catch { /* plain repository */ }
   const realCommon = realpathOrNull(commonDir)
-  if (!realCommon || !isInside(root, realCommon)) return { gitDir, commonDir, outside: true }
+  if (!realCommon || !isPathInside(root, realCommon)) return { gitDir, commonDir, outside: true }
   return { gitDir: realGitDir, commonDir: realCommon }
 }
 

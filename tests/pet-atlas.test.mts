@@ -17,9 +17,9 @@ import {
   petMotionFitsAtlas,
   resolvePetMotion,
   resolvePetMotionTable,
-} from '../src/types/pet-atlas.ts'
+} from '#shared/types/pet-atlas.ts'
 import { parsePetBehaviorManifest, parsePetBehaviorManifestDetailed } from '../electron/pet-behavior-manifest.ts'
-import { SPRITE_MAX_HEIGHT, SPRITE_MAX_WIDTH, detectSpriteAtlas } from '../electron/pet-sprite-validation.ts'
+import { SPRITE_MAX_HEIGHT, SPRITE_MAX_WIDTH, detectSpriteAtlas } from '#shared/utils/pet-sprite-validation.ts'
 import { PREVIEW_IDLE_FRAMES, atlasRowName } from '../src/utils/pet-atlas-preview.ts'
 
 const V2 = { columns: 8, rows: 11 }
@@ -59,8 +59,8 @@ test('sprite code no longer repeats the cell size or the motion table', () => {
       return /\.(ts|vue|css)$/.test(name) ? [path] : []
     })
   }
-  const files = ['src', 'electron'].flatMap(dir => walk(dir))
-  const spriteFiles = files.filter(path => path !== 'src/types/pet-atlas.ts'
+  const files = ['shared', 'src', 'electron'].flatMap(dir => walk(dir))
+  const spriteFiles = files.filter(path => path !== 'shared/types/pet-atlas.ts'
     && /PetAnimation|DesktopPet|pet-|status-line-fit|agentStore/.test(path))
   assert.ok(spriteFiles.length > 5)
   for (const path of spriteFiles) {

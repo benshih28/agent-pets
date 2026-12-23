@@ -1,17 +1,18 @@
+import { evictOldest } from '#shared/utils/bounded-map.ts'
 import { Notification } from 'electron'
-import type { DesktopPreferences } from '../src/types/desktop'
-import type { AchievementUnlock } from '../src/types/achievement'
-import type { AgentStatusEvent } from './event-server'
-import { t } from '../src/i18n.ts'
-import { AttentionTracker, type AttentionRequestLike, type AttentionSummary } from './attention-tracker'
-import { readBoundedJson, writeJsonAtomic } from './desktop-preferences'
+import type { DesktopPreferences } from '#shared/types/desktop.ts'
+import type { AchievementUnlock } from '#shared/types/achievement.ts'
+import type { AgentStatusEvent } from './event-server.ts'
+import { t } from './i18n.ts'
+import { AttentionTracker, type AttentionRequestLike, type AttentionSummary } from './attention-tracker.ts'
+import { readJsonOrNull, writeJsonAtomic } from './storage/json-file.ts'
 import {
   aggregateTerminalNotifications,
   classifyNotification,
   NotificationCooldown,
   type NotificationCandidate,
   type NotificationKind,
-} from './notification-policy'
+} from './notification-policy.ts'
 
 type NotificationOutcome =
   | 'shown'
@@ -34,7 +35,7 @@ export interface NotificationTarget {
   sessionId: string
 }
 
-interface DesktopNotificationServiceOptions {
+export interface DesktopNotificationServiceOptions {
   logFilePath: string
   getPreferences: () => DesktopPreferences
   isAppFocused: () => boolean
@@ -185,7 +186,7 @@ export class DesktopNotificationService {
       }
       const notification = new Notification({ title, body, silent: true })
       if (key) this.shown.set(key, notification)
-      if (this.shown.size > 200) this.shown.delete(this.shown.keys().next().value as string)
+      evictOldest(this.shown, 200)
       notification.on('click', () => {
         this.log(kind, 'clicked', count)
         this.options.onNotificationClick(target ? { ...target } : undefined)
@@ -199,7 +200,7 @@ export class DesktopNotificationService {
 
   private log(kind: NotificationKind, outcome: NotificationOutcome, count = 1): void {
     if (!this.logRecords) {
-      const existing = readBoundedJson(this.options.logFilePath)
+      const existing = readJsonOrNull(this.options.logFilePath)
       this.logRecords = Array.isArray(existing)
         ? existing.filter((record): record is NotificationLogRecord => (
             Boolean(record)

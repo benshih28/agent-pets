@@ -1,0 +1,5 @@
+export const MAX_PET_ZIP_BYTES = 10 * 1024 * 1024
+export const MAX_PET_ZIP_ENTRIES = 64
+export const MAX_PET_UNCOMPRESSED_BYTES = 25 * 1024 * 1024
+export const MAX_PET_JSON_BYTES = 256 * 1024
+export const MAX_PET_IMAGE_BYTES = 20 * 1024 * 1024

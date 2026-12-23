@@ -1,3 +1,4 @@
+import { errorMessage } from '../error-message.ts'
 import type { EventEmitter } from 'node:events'
 
 export interface RecoverableWebContents extends Pick<EventEmitter, 'on' | 'off'> {
@@ -78,7 +79,7 @@ export function attachRendererRecovery(
       pendingReload = null
       if (disposed || contents.isDestroyed()) return
       try { options.reload() } catch (error) {
-        options.log('error', `${options.label}: reload failed: ${error instanceof Error ? error.message : String(error)}`)
+        options.log('error', `${options.label}: reload failed: ${errorMessage(error)}`)
       }
     }, delay)
   }
@@ -114,7 +115,7 @@ export function attachRendererRecovery(
     if (!needsResync) return
     needsResync = false
     try { options.onRecovered?.(options.label) } catch (error) {
-      options.log('error', `${options.label}: resync failed: ${error instanceof Error ? error.message : String(error)}`)
+      options.log('error', `${options.label}: resync failed: ${errorMessage(error)}`)
     }
   }
 
@@ -132,7 +133,7 @@ export function attachRendererRecovery(
       clearPending()
       needsResync = true
       try { options.reload() } catch (error) {
-        options.log('error', `${options.label}: manual reload failed: ${error instanceof Error ? error.message : String(error)}`)
+        options.log('error', `${options.label}: manual reload failed: ${errorMessage(error)}`)
       }
     },
     dispose() {

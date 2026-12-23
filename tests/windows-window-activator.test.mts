@@ -8,7 +8,7 @@ import {
   normalizeWindowHandle,
   type WindowsWindowApi,
 } from '../electron/windows-window-activator.ts'
-import { HOST_APPS, windowsExecutablesFor } from '../src/types/host-app.ts'
+import { HOST_APPS, windowsExecutablesFor } from '#shared/types/host-app.ts'
 
 interface FakeWindow {
   id: number

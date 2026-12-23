@@ -1,33 +1,39 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
-import { t, translateBackendError, type TranslationKey } from '@/i18n'
-import { useAgentStore } from '@/stores/agentStore'
-import { SOURCE_FAMILIES } from '@/types/agent'
-import type { PetImportDecision, PetImportPreview } from '@/types/pet-import'
-import { useRovingTabs } from '@/composables/useRovingTabs'
-import { PET_NAME_MAX_LENGTH, groupPets, validatePetName } from '@/utils/pet-groups'
-import Button from '@/components/ui/Button.vue'
-import Card from '@/components/ui/Card.vue'
-import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
-import PetImportDialog from '@/components/status-panel/PetImportDialog.vue'
-import EmptyState from '@/components/ui/EmptyState.vue'
-import Icon from '@/components/ui/Icon.vue'
-import Select from '@/components/ui/Select.vue'
-import TextField from '@/components/ui/TextField.vue'
-import ToggleRow from '@/components/ui/ToggleRow.vue'
+import { computed, onUnmounted, ref } from 'vue'
+import { backend } from '#src/backend.ts'
+import { t, translateBackendError } from '#src/i18n.ts'
+import type { TranslationKey } from '#shared/i18n.ts'
+import { useAgentStore } from '#src/stores/agentStore.ts'
+import { SOURCE_FAMILIES } from '#shared/types/agent.ts'
+import type { PetAssetError } from '#shared/types/pet-asset.ts'
+import type { PetImportDecision, PetImportPreview } from '#shared/types/pet-import.ts'
+import { useBusyTask } from '#src/composables/useBusyTask.ts'
+import { usePanelModalLock } from '#src/composables/usePanelModalLock.ts'
+import { useRovingTabs } from '#src/composables/useRovingTabs.ts'
+import { PET_NAME_MAX_LENGTH, groupPets, validatePetName } from '#src/utils/pet-groups.ts'
+import Button from '#src/components/ui/Button.vue'
+import Card from '#src/components/ui/Card.vue'
+import ConfirmDialog from '#src/components/ui/ConfirmDialog.vue'
+import PetImportDialog from '#src/components/status-panel/PetImportDialog.vue'
+import EmptyState from '#src/components/ui/EmptyState.vue'
+import Icon from '#src/components/ui/Icon.vue'
+import Select from '#src/components/ui/Select.vue'
+import TextField from '#src/components/ui/TextField.vue'
+import ToggleRow from '#src/components/ui/ToggleRow.vue'
 
 const store = useAgentStore()
-const importing = ref(false)
+const { busy: importing, run: runImport } = useBusyTask(false)
 const importingZip = ref(false)
 const importZipError = ref('')
 const importPreview = ref<PetImportPreview | null>(null)
 const importCommitting = ref(false)
 const importDialogError = ref('')
-watch(() => importPreview.value !== null, open => store.setPanelModalLock('pets-import', open))
+usePanelModalLock('pets-import', () => importPreview.value !== null)
 const editingPetId = ref<string | null>(null)
 const editName = ref('')
 const petQuery = ref('')
 const renameError = ref('')
+const petActionError = ref('')
 const PET_SEARCH_THRESHOLD = 8
 const showPetSearch = computed(() => store.visiblePets.length > PET_SEARCH_THRESHOLD)
 const petGroups = computed(() => groupPets(store.visiblePets, store.selectedPet, showPetSearch.value ? petQuery.value : ''))
@@ -49,7 +55,7 @@ const confirmDialog = ref<{
   onConfirm: () => void | Promise<void>
 } | null>(null)
 const confirmDialogOpen = computed(() => confirmDialog.value !== null)
-watch(confirmDialogOpen, open => store.setPanelModalLock('pets-confirm', open))
+usePanelModalLock('pets-confirm', () => confirmDialogOpen.value)
 const PROJECT_PET_STATUS_LABEL_KEYS: Record<'unbound' | 'bound' | 'missing-pet', TranslationKey> = {
   unbound: 'projectPetUnbound', bound: 'projectPetBound', 'missing-pet': 'projectPetMissing',
 }
@@ -64,29 +70,42 @@ async function acceptConfirm(): Promise<void> {
   await pending?.onConfirm()
 }
 
+// 取消與「已有對話框開著」不是錯誤，不出訊息。
+const SPRITE_ERROR_KEYS = {
+  cancelled: null, busy: null, too_large: 'pet.spriteTooLarge', invalid_image: 'pet.spriteInvalid', failed: 'failed',
+} as const satisfies Record<PetAssetError, TranslationKey | null>
+
 async function importPet(): Promise<void> {
-  importing.value = true
-  const id = `custom-${Date.now()}`
-  const fileUrl = await window.electronAPI?.importPetSprite(id, t('customPet'))
-  if (fileUrl) {
+  importZipError.value = ''
+  await runImport(true, async () => {
+    const api = backend()
+    if (!api) return
+    const id = `custom-${Date.now()}`
+    const result = await api.importPetSprite(id, t('customPet'))
+    if (!result.ok) {
+      const key = SPRITE_ERROR_KEYS[result.error]
+      if (key) importZipError.value = t(key)
+      return
+    }
     await store.loadPets()
     void store.refreshProjectPets()
     store.setPet(id)
-  }
-  importing.value = false
+  }, () => { importZipError.value = t('failed') })
 }
 
 async function importPetZip(): Promise<void> {
   importingZip.value = true
   importZipError.value = ''
   try {
-    const result = await window.electronAPI?.prepareImportPetZip()
+    const result = await backend()?.prepareImportPetZip()
     if (result?.ok) {
       importDialogError.value = ''
       importPreview.value = result.preview
     } else if (result && result.error !== 'cancelled') {
       importZipError.value = translateBackendError(result.error || t('failed'))
     }
+  } catch {
+    importZipError.value = t('failed')
   } finally {
     importingZip.value = false
   }
@@ -98,7 +117,7 @@ async function commitImport(decision: PetImportDecision): Promise<void> {
   importCommitting.value = true
   importDialogError.value = ''
   try {
-    const result = await window.electronAPI?.commitImportPetZip(preview.token, decision, preview.expectedState)
+    const result = await backend()?.commitImportPetZip(preview.token, decision, preview.expectedState)
     if (!result) return
     if (result.ok) {
       importPreview.value = null
@@ -114,6 +133,9 @@ async function commitImport(decision: PetImportDecision): Promise<void> {
     }
     importPreview.value = null
     importZipError.value = translateBackendError(result.error)
+  } catch {
+    // 已匯入但後續刷新失敗時對話框已經關掉，訊息改顯示在頁面上。
+    ;(importPreview.value ? importDialogError : importZipError).value = t('failed')
   } finally {
     importCommitting.value = false
   }
@@ -123,14 +145,13 @@ function cancelImport(): void {
   const preview = importPreview.value
   if (importCommitting.value) return
   importPreview.value = null
-  if (preview) void window.electronAPI?.cancelImportPetZip(preview.token)
+  if (preview) void backend()?.cancelImportPetZip(preview.token)
 }
 
 onUnmounted(() => {
   const preview = importPreview.value
   importPreview.value = null
-  store.setPanelModalLock('pets-import', false)
-  if (preview) void window.electronAPI?.cancelImportPetZip(preview.token)
+  if (preview) void backend()?.cancelImportPetZip(preview.token)
 })
 
 function startRename(pet: { id: string; displayName: string }): void {
@@ -152,7 +173,9 @@ async function confirmRename(): Promise<void> {
     return
   }
   editingPetId.value = null
-  await store.renamePet(petId, editName.value.trim())
+  petActionError.value = ''
+  const result = await store.renamePet(petId, editName.value.trim())
+  if (!result.ok) petActionError.value = t('pet.renameFailed')
 }
 
 function cancelRename(): void {
@@ -171,7 +194,11 @@ function confirmRemovePet(pet: { id: string; displayName: string; builtIn: boole
     title: pet.builtIn ? t('hide') : t('remove'),
     message: pet.builtIn ? t('hidePetConfirm', { name: pet.displayName }) : t('removePetConfirm', { name: pet.displayName }),
     tone: 'danger',
-    onConfirm: () => store.removePet(pet.id),
+    onConfirm: async () => {
+      petActionError.value = ''
+      const result = await store.removePet(pet.id)
+      if (!result.ok) petActionError.value = t('pet.removeFailed')
+    },
   })
 }
 
@@ -240,6 +267,7 @@ function projectPetStatusLabel(status: 'unbound' | 'bound' | 'missing-pet'): str
       </template>
       <EmptyState v-if="petGroups.length === 0" compact :title="t('panel.petSearchEmpty')" />
     </div>
+    <div v-if="petActionError" class="import-error" role="alert">{{ petActionError }}</div>
     <div class="import-row">
       <Button variant="primary" size="sm" :disabled="importing" @click="importPet">{{ importing ? t('importing') : t('importSprite') }}</Button>
       <Button variant="primary" size="sm" :disabled="importingZip || importPreview !== null" @click="importPetZip">{{ importingZip ? t('importing') : t('importZip') }}</Button>

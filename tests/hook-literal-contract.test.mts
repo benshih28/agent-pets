@@ -1,29 +1,33 @@
 import assert from 'node:assert/strict'
+import { PRESENTATION_MAX_MESSAGE_LENGTH } from '#shared/types/presentation.ts'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { AGENT_SOURCE_REGISTRY, AGENT_STATES, FAMILY_SOURCES, isAgentState } from '../src/types/agent.ts'
-import { DEPLOY_FILES } from '../src/types/local-wire.ts'
+import { AGENT_SOURCE_REGISTRY, AGENT_STATES, FAMILY_SOURCES, isAgentState } from '#shared/types/agent.ts'
+import { DEPLOY_FILES } from '#shared/types/local-wire.ts'
 import {
   CLAUDE_PERMISSION_WAIT_MAX_SECONDS,
   CLAUDE_PERMISSION_WAIT_MIN_SECONDS,
-} from '../src/types/permission.ts'
-import { PRESENTATION_REACTIONS } from '../src/types/presentation.ts'
+} from '#shared/types/permission.ts'
+import { PRESENTATION_REACTIONS } from '#shared/types/presentation.ts'
 import {
-  PRESENTATION_MAX_MESSAGE_LENGTH,
   PRESENTATION_MAX_TTL_MS,
   PRESENTATION_MIN_TTL_MS,
 } from '../electron/presentation-controller.ts'
-import { isValidPetId } from '../src/utils/pet-id.ts'
-import { openCodePluginContent } from '../electron/setup.ts'
+import { isValidPetId } from '#shared/utils/pet-id.ts'
+import { CLAUDE_CODE_HOOK_EVENTS } from '../electron/integrations/claude.ts'
+import { openCodePluginContent } from '../electron/integrations/opencode-plugin.ts'
 
 // integrations/*.mjs 與 OpenCode plugin 模板在 app 之外執行，不能 import TS，字面值靠這些測試同步。
-// 讀原始碼文字而不在 vm 裡執行：agent-hook.mjs 一載入就會 main() 並結束程序，setup.ts 的常數也沒有 export。
+// 讀原始碼文字而不在 vm 裡執行：agent-hook.mjs 一載入就會 main() 並結束程序，安裝模組匯入時會帶進整組相依。
 
 const read = (relative: string) => readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8')
 const hook = read('integrations/agent-hook.mjs')
 const mcp = read('integrations/presentation-mcp.mjs')
 const cmd = read('integrations/agent-hook.cmd')
-const setup = read('electron/setup.ts')
+
+const codex = read('electron/integrations/codex.ts')
+const hookScript = read('electron/integrations/hook-script.ts')
+const pluginTemplate = read('electron/integrations/opencode-plugin.ts')
 const hostApp = read('electron/host-app.ts')
 
 function balanced(text: string, openIndex: number): string {
@@ -77,8 +81,8 @@ function mappedStates(text: string, name: string): string[] {
 
 const claudeCases = cases(functionBody(hook, 'mapClaudeEvent'))
 const codexCases = cases(functionBody(hook, 'mapCodexEvent'))
-const installedClaude = quoted(constBlock(setup, 'CLAUDE_CODE_HOOK_EVENTS'))
-const installedCodex = quoted(constBlock(setup, 'CODEX_HOOK_EVENTS'))
+const installedClaude: readonly string[] = CLAUDE_CODE_HOOK_EVENTS
+const installedCodex = quoted(constBlock(codex, 'CODEX_HOOK_EVENTS'))
 
 test('the extractors find the literals they are meant to guard', () => {
   assert.ok(claudeCases.length >= 8 && codexCases.length >= 5)
@@ -102,7 +106,7 @@ test('the OpenCode plugin template stamps registered opencode sources', () => {
     assert.equal(AGENT_SOURCE_REGISTRY[source].family, 'opencode')
     assert.ok(openCodePluginContent(source).includes(`const SOURCE = '${source}';`), source)
   }
-  const signature = setup.match(/function openCodePluginContent\(source: ([^)]+)\)/)
+  const signature = pluginTemplate.match(/function openCodePluginContent\(source: ([^)]+)\)/)
   assert.ok(signature, 'openCodePluginContent signature not found')
   assert.deepEqual(new Set(quoted(signature[1])), new Set(FAMILY_SOURCES.opencode))
 })
@@ -161,7 +165,7 @@ test('the permission wait limits equal the app clamp', () => {
 })
 
 test('the respond opt-in file keeps the keys the hook reads', () => {
-  assert.ok(setup.includes('JSON.stringify({ enabled: true, waitSeconds: clampClaudePermissionWaitSeconds(waitSeconds) })'))
+  assert.ok(hookScript.includes('JSON.stringify({ enabled: true, waitSeconds: clampClaudePermissionWaitSeconds(waitSeconds) })'))
   assert.ok(hook.includes('value?.enabled !== true || typeof value.waitSeconds !== \'number\''))
 })
 
@@ -207,8 +211,8 @@ test('presentation-mcp.mjs tool schemas match the controller limits', () => {
   assert.equal(Number(schemaOf('pet_say').match(/maxLength: (\d+)/)![1]), PRESENTATION_MAX_MESSAGE_LENGTH)
 })
 
-test('the Windows wrapper launches the deployed hook script and keeps the placeholder setup.ts fills', () => {
+test('the Windows wrapper launches the deployed hook script and keeps the placeholder hook-script.ts fills', () => {
   assert.equal(cmd.split('__NODE_EXECUTABLE__').length - 1, 1)
   assert.ok(cmd.includes(`"%SCRIPT_DIR%${DEPLOY_FILES.hookScript}" %*`))
-  assert.ok(setup.includes(".replace('__NODE_EXECUTABLE__',"))
+  assert.ok(hookScript.includes(".replace('__NODE_EXECUTABLE__',"))
 })

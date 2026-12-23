@@ -1,4 +1,4 @@
-import { DEFAULT_LOCAL_PORTS, LOCAL_PORT_ENV } from '../../src/types/local-wire.ts'
+import { DEFAULT_LOCAL_PORTS, LOCAL_PORT_ENV } from '#shared/types/local-wire.ts'
 
 export { DEFAULT_LOCAL_PORTS }
 

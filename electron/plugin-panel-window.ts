@@ -1,3 +1,6 @@
+import { finiteNumber } from '#shared/utils/number.ts'
+import { asRecord } from '#shared/utils/value-guards.ts'
+
 export interface PluginPanelSize {
   width: number
   height: number
@@ -37,6 +40,16 @@ export interface PluginPanelInsets {
 }
 
 const CHROME_HEADER_MIN_HEIGHT = 48
+
+export function readPluginPanelRect(value: unknown): PluginPanelRect | null {
+  const rect = asRecord(value)
+  if (!rect) return null
+  const x = finiteNumber(rect.x)
+  const y = finiteNumber(rect.y)
+  const width = finiteNumber(rect.width)
+  const height = finiteNumber(rect.height)
+  return x === null || y === null || width === null || height === null ? null : { x, y, width, height }
+}
 
 function finite(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value)

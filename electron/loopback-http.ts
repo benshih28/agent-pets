@@ -11,7 +11,8 @@ export const JSON_RESPONSE_HEADERS = Object.freeze({
 
 // 長度不同時提早返回會洩漏長度，這是既有作法（token 長度固定、公開於格式）。
 export function tokenMatches(supplied: IncomingHttpHeaders[string], expected: Buffer): boolean {
-  if (typeof supplied !== 'string') return false
+  // 還沒讀到 token 時預期值是空的；空對空不能算通過。
+  if (typeof supplied !== 'string' || expected.length === 0) return false
   const actual = Buffer.from(supplied)
   return actual.length === expected.length && timingSafeEqual(actual, expected)
 }

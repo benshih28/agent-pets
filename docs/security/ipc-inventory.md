@@ -1,143 +1,180 @@
 # IPC 安全清單
 
-由 `node scripts/generate-ipc-inventory.mjs --write` 從 `electron/ipc/channels.ts`、主程序與 preload 產生；目前 131 個 handler。每列列出 sender guard、handler 中的輸入檢查概況、preload 對應與測試。新增 IPC 頻道若未同步 preload 或 sender 驗證，`tests/ipc-inventory.test.mts` 會失敗。
+由 `node scripts/generate-ipc-inventory.mjs --write` 從契約表 `shared/ipc/contract.ts` 產生；目前 129 個請求頻道、25 個推送頻道。preload、型別與主程序註冊都由同一張表導出，所以漏接 handler 無法編譯。
 
-| 頻道 | 類型 | 允許的寄件者 | 輸入驗證概況 | Preload API | 對應測試 |
-| --- | --- | --- | --- | --- | --- |
-| `integration-status` | `handle` | 受信任 main frame；handler 以 isTrustedIpcSender 驗證 | handler／controller 驗證 payload；拒絕無效輸入 | checkIntegration (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `adapter-diagnose` | `handle` | 設定面板 main frame | isAgentAdapterId；無效輸入回安全預設或錯誤 | diagnoseAdapter (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `adapter-install` | `handle` | 設定面板 main frame | isAgentAdapterId；無效輸入回安全預設或錯誤 | installAdapter (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `adapter-uninstall` | `handle` | 設定面板 main frame | isAgentAdapterId；無效輸入回安全預設或錯誤 | uninstallAdapter (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `app-update-get` | `handle` | 設定面板 main frame（共用 sender guard） | 無 payload；檢查 sender 並回傳受限狀態 | getAppUpdateState (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `app-update-set-enabled` | `handle` | 設定面板 main frame（共用 sender guard） | 型別；無效輸入回安全預設或錯誤 | setAppUpdateEnabled (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `app-update-check` | `handle` | 設定面板 main frame（共用 sender guard） | 無 payload；檢查 sender 並回傳受限狀態 | checkAppUpdate (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `app-update-open-release` | `handle` | 設定面板 main frame（共用 sender guard） | 無 payload；檢查 sender 並回傳受限狀態 | openAppUpdateRelease (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `pet-window-mode-set` | `handle` | 受信任寵物或設定面板 main frame | handler／controller 驗證 payload；拒絕無效輸入 | setPetWindowMode (invoke) | `tests/agent-store-characterization.test.mts`<br>`tests/ipc-desktop.test.mts` |
-| `pet-window-mode-init` | `handle` | 受信任寵物或設定面板 main frame | 無 payload；檢查 sender 並回傳受限狀態 | initializePetWindowMode (invoke) | `tests/agent-store-characterization.test.mts` |
-| `desktop-preferences-init` | `handle` | 受信任寵物或設定面板 main frame | handler／controller 驗證 payload；拒絕無效輸入 | initializeDesktopPreferences (invoke) | `tests/agent-store-characterization.test.mts` |
-| `desktop-preferences-set` | `handle` | 設定面板 main frame | handler／controller 驗證 payload；拒絕無效輸入 | setDesktopPreferences (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `desktop-open-login-items-settings` | `handle` | 設定面板 main frame | handler／controller 驗證 payload；拒絕無效輸入 | openLoginItemsSettings (invoke) | `tests/agent-store-characterization.test.mts`<br>`tests/ipc-desktop.test.mts` |
-| `power-save-state` | `handle` | 受信任寵物或設定面板 main frame | 無 payload；檢查 sender 並回傳受限狀態 | getPowerSaveState (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `growth-reset-arm` | `handle` | 設定面板 main frame（共用 sender guard） | 無 payload；檢查 sender 並回傳受限狀態 | armGrowthReset (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `growth-reset` | `handle` | 設定面板 main frame（共用 sender guard） | 型別；長度／數量上限；無效輸入回安全預設或錯誤 | resetGrowth (invoke) | `tests/growth-maintenance.test.mts` |
-| `db-maintenance-run` | `handle` | 設定面板 main frame（共用 sender guard） | 無 payload；檢查 sender 並回傳受限狀態 | runDbMaintenance (invoke) | `tests/growth-maintenance.test.mts` |
-| `history-summary` | `handle` | 設定面板 main frame | 型別；無效輸入回安全預設或錯誤 | getHistorySummary (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `history-usage-blocks` | `handle` | 設定面板 main frame | handler／controller 驗證 payload；拒絕無效輸入 | getUsageBlocks (invoke) | `tests/ipc-history.test.mts` |
-| `history-sessions` | `handle` | 設定面板 main frame | normalizeSessionQuery；無效輸入回安全預設或錯誤 | listHistorySessions (invoke) | `tests/agent-source-registry.test.mts`<br>`tests/agent-state-registry.test.mts`<br>`tests/history-sessions.test.mts` |
-| `history-session-detail` | `handle` | 設定面板 main frame | isHistorySessionId；無效輸入回安全預設或錯誤 | getHistorySessionDetail (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `history-clear` | `handle` | 設定面板 main frame | handler／controller 驗證 payload；拒絕無效輸入 | clearHistory (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `history-export` | `handle` | 設定面板 main frame | 型別；isProjectId；無效輸入回安全預設或錯誤 | exportHistory (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `history-reveal-export` | `handle` | 設定面板 main frame | handler／controller 驗證 payload；拒絕無效輸入 | revealHistoryExport (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `test-integration` | `handle` | 設定面板 main frame | isAgentSource；無效輸入回安全預設或錯誤 | testIntegration (invoke) | `tests/ipc-integrations.test.mts` |
-| `install-integrations` | `handle` | 設定面板 main frame | isIntegrationTarget；無效輸入回安全預設或錯誤 | installIntegrations (invoke) | `tests/ipc-integrations.test.mts` |
-| `uninstall-integrations` | `handle` | 設定面板 main frame | isIntegrationTarget；無效輸入回安全預設或錯誤 | uninstallIntegrations (invoke) | `tests/ipc-integrations.test.mts` |
-| `onboarding-get` | `handle` | 受信任寵物或設定面板 main frame | 無 payload；檢查 sender 並回傳受限狀態 | getOnboardingState (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `onboarding-update` | `handle` | 受信任寵物或設定面板 main frame | isOnboardingAction；無效輸入回安全預設或錯誤 | updateOnboardingState (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `panel-theme-validate` | `handle` | 設定面板 main frame（共用 sender guard） | 長度／數量上限；無效輸入回安全預設或錯誤 | validatePanelTheme (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `panel-theme-user-list` | `handle` | 設定面板 main frame（共用 sender guard） | 長度／數量上限；無效輸入回安全預設或錯誤 | listUserPanelThemes (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `panel-theme-user-create` | `handle` | 設定面板 main frame（共用 sender guard） | 長度／數量上限；isNameArgument；無效輸入回安全預設或錯誤 | createUserPanelTheme (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `panel-theme-user-update` | `handle` | 設定面板 main frame（共用 sender guard） | 長度／數量上限；isUserPanelThemeId, isNameArgument；無效輸入回安全預設或錯誤 | updateUserPanelTheme (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `panel-theme-user-rename` | `handle` | 設定面板 main frame（共用 sender guard） | 長度／數量上限；isUserPanelThemeId, isNameArgument；無效輸入回安全預設或錯誤 | renameUserPanelTheme (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `panel-theme-user-duplicate` | `handle` | 設定面板 main frame（共用 sender guard） | 長度／數量上限；isUserPanelThemeId, isNameArgument；無效輸入回安全預設或錯誤 | duplicateUserPanelTheme (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `panel-theme-user-delete` | `handle` | 設定面板 main frame（共用 sender guard） | 長度／數量上限；isUserPanelThemeId, isDialogOpen；無效輸入回安全預設或錯誤 | deleteUserPanelTheme (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `panel-theme-user-export` | `handle` | 設定面板 main frame（共用 sender guard） | 型別；長度／數量上限；isUserPanelThemeId；無效輸入回安全預設或錯誤 | exportUserPanelTheme (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `panel-theme-user-import` | `handle` | 設定面板 main frame（共用 sender guard） | 長度／數量上限；無效輸入回安全預設或錯誤 | importUserPanelTheme (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `panel-theme-state-get` | `handle` | 設定面板 main frame（共用 sender guard） | 無 payload；檢查 sender 並回傳受限狀態 | getPanelThemeState (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `panel-theme-appearance-set` | `on` | 設定面板 main frame（共用 sender guard） | handler／controller 驗證 payload；拒絕無效輸入 | setPanelThemeAppearance (send) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `panel-theme-pet-status-get` | `handle` | 寵物視窗 main frame（共用 sender guard） | 無 payload；檢查 sender 並回傳受限狀態 | getPetStatusTheme (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `panel-theme-slot-set` | `handle` | 設定面板 main frame（共用 sender guard） | isPanelThemeMode, isPanelThemeRef；無效輸入回安全預設或錯誤 | setPanelThemeSlot (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `panel-theme-user-image-import` | `handle` | 設定面板 main frame（共用 sender guard） | 長度／數量上限；isPanelThemeRef, isPanelThemeMode, isDialogOpen；無效輸入回安全預設或錯誤 | importPanelThemeUserImage (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `panel-theme-user-image-clear` | `handle` | 設定面板 main frame（共用 sender guard） | isPanelThemeRef, isPanelThemeMode, isReferenced；無效輸入回安全預設或錯誤 | clearPanelThemeUserImage (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `panel-theme-user-image-options-set` | `handle` | 設定面板 main frame（共用 sender guard） | isPanelThemeRef, isPanelThemeMode, isPanelThemeUserImageOptions；無效輸入回安全預設或錯誤 | setPanelThemeUserImageOptions (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `permission-requests-init` | `handle` | 受信任寵物或設定面板 main frame | 無 payload；檢查 sender 並回傳受限狀態 | initializePermissionRequests (invoke) | `tests/agent-store-characterization.test.mts` |
-| `permission-decide` | `handle` | 受信任寵物或設定面板 main frame | 型別；無效輸入回安全預設或錯誤 | decidePermission (invoke) | `tests/agent-store-characterization.test.mts`<br>`tests/phase-18-renderer-characterization.test.mts` |
-| `permission-audit-list` | `handle` | 設定面板 main frame | handler／controller 驗證 payload；拒絕無效輸入 | listPermissionAudit (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `permission-audit-clear` | `handle` | 設定面板 main frame | handler／controller 驗證 payload；拒絕無效輸入 | clearPermissionAudit (invoke) | `tests/permission-audit.test.mts` |
-| `add-custom-pet` | `handle` | 設定面板 main frame | 型別；無效輸入回安全預設或錯誤 | addCustomPet (invoke) | `tests/ipc-pet-assets.test.mts` |
-| `rename-custom-pet` | `handle` | 設定面板 main frame | 型別；長度／數量上限；isFile, isSymbolicLink；無效輸入回安全預設或錯誤 | renameCustomPet (invoke) | `tests/ipc-pet-assets.test.mts` |
-| `remove-custom-pet` | `handle` | 設定面板 main frame | isDirectory, isSymbolicLink；無效輸入回安全預設或錯誤 | removeCustomPet (invoke) | `tests/ipc-pet-assets.test.mts` |
-| `get-custom-pet-sprite` | `handle` | 受信任寵物或設定面板 main frame | 數值範圍；isFile, isSymbolicLink；無效輸入回安全預設或錯誤 | getCustomPetSprite (invoke) | `tests/ipc-pet-assets.test.mts` |
-| `prepare-import-pet-zip` | `handle` | 設定面板 main frame | 長度／數量上限；isFile, isSymbolicLink；無效輸入回安全預設或錯誤 | prepareImportPetZip (invoke) | `tests/ipc-pet-assets.test.mts` |
-| `commit-import-pet-zip` | `handle` | 設定面板 main frame | 型別；無效輸入回安全預設或錯誤 | commitImportPetZip (invoke) | `tests/ipc-pet-assets.test.mts` |
-| `cancel-import-pet-zip` | `handle` | 設定面板 main frame | 型別；無效輸入回安全預設或錯誤 | cancelImportPetZip (invoke) | `tests/ipc-pet-assets.test.mts` |
-| `import-pet-sprite` | `handle` | 設定面板 main frame | 長度／數量上限；isFile, isSymbolicLink, isSupportedRasterImage；無效輸入回安全預設或錯誤 | importPetSprite (invoke) | `tests/ipc-pet-assets.test.mts` |
-| `pet-context-menu` | `on` | 寵物視窗 main frame | handler／controller 驗證 payload；拒絕無效輸入 | showPetContextMenu (send) | `tests/pet-context-menu.test.mts` |
-| `pet-drag-start` | `on` | 寵物視窗 main frame | handler／controller 驗證 payload；拒絕無效輸入 | startDrag (send) | `tests/ipc-pet-motion.test.mts` |
-| `pet-drag-end` | `on` | 寵物視窗 main frame | 型別；無效輸入回安全預設或錯誤 | notifyDragEnd (send) | `tests/ipc-pet-motion.test.mts` |
-| `pet-window-hover` | `on` | 寵物視窗 main frame | handler／controller 驗證 payload；拒絕無效輸入 | notifyPetHover (send) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `shimeji-walk-step` | `on` | 寵物視窗 main frame | 型別；數值範圍；無效輸入回安全預設或錯誤 | shimejiWalkStep (send) | `tests/ipc-pet-motion.test.mts` |
-| `load-pets` | `handle` | 設定面板 main frame（共用 sender guard） | 無 payload；檢查 sender 並回傳受限狀態 | loadPets (invoke) | `tests/agent-store-characterization.test.mts`<br>`tests/ipc-pets.test.mts`<br>`tests/plugin-panel-controller-characterization.test.mts`<br>`tests/project-pets-ipc-scope.test.mts` |
-| `plugin-catalog-list` | `handle` | 設定面板 main frame（共用 sender guard） | 無 payload；檢查 sender 並回傳受限狀態 | listPluginCatalog (invoke) | `tests/ipc-plugin-catalog.test.mts` |
-| `plugin-catalog-install` | `handle` | 設定面板 main frame（共用 sender guard） | 型別；長度／數量上限；isPluginPanelPluginId, isPluginCatalogUrl；無效輸入回安全預設或錯誤 | installPluginFromCatalog (invoke) | `tests/ipc-plugin-catalog.test.mts` |
-| `plugin-report-issue` | `handle` | 設定面板 main frame（共用 sender guard） | isPluginPanelPluginId；無效輸入回安全預設或錯誤 | reportInstalledPluginIssue (invoke) | `tests/ipc-plugin-catalog.test.mts` |
-| `plugin-feed-unread-count` | `handle` | 受信任寵物或設定面板 main frame | 無 payload；檢查 sender 並回傳受限狀態 | onPluginFeedUnreadCount (on)<br>getPluginFeedUnreadCount (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `plugin-badges-get` | `handle` | 受信任 main frame；handler 以 isTrustedIpcSender 驗證 | handler／controller 驗證 payload；拒絕無效輸入 | getPluginBadges (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `plugin-event-source-list` | `handle` | 設定面板 main frame | handler／controller 驗證 payload；拒絕無效輸入 | getPluginEventSourceStatuses (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `plugin-feed-complete` | `handle` | 受信任 main frame；handler 以 isTrustedIpcSender 驗證 | isSafeItemId；無效輸入回安全預設或錯誤 | completePluginFeed (invoke) | `tests/agent-store-characterization.test.mts` |
-| `plugin-notifications-list` | `handle` | 設定面板 main frame | 無 payload；檢查 sender 並回傳受限狀態 | listPluginNotifications (invoke) | `tests/plugin-panel-controller-characterization.test.mts` |
-| `plugin-notifications-read` | `handle` | 設定面板 main frame | isPluginPanelNotificationId；無效輸入回安全預設或錯誤 | markPluginNotificationRead (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `plugin-notifications-read-all` | `handle` | 設定面板 main frame | isPluginPanelPluginId；無效輸入回安全預設或錯誤 | markAllPluginNotificationsRead (invoke) | `tests/plugin-panel-controller-characterization.test.mts` |
-| `plugin-notifications-clear` | `handle` | 設定面板 main frame | isPluginPanelPluginId；無效輸入回安全預設或錯誤 | clearPluginNotifications (invoke) | `tests/plugin-panel-controller-characterization.test.mts` |
-| `plugin-skin-fallback-notify` | `handle` | 受信任寵物或設定面板 main frame | 長度／數量上限；isPluginSkinPetId；無效輸入回安全預設或錯誤 | notifyPluginSkinFallback (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `plugin-feed-open-link` | `handle` | 受信任寵物或設定面板 main frame | isSafeItemId, isPluginLinkHostAllowed；無效輸入回安全預設或錯誤 | openPluginFeedLink (invoke) | `tests/agent-store-characterization.test.mts` |
-| `plugin-install-select` | `handle` | 設定面板 main frame（共用 sender guard） | 無 payload；檢查 sender 並回傳受限狀態 | selectPluginArchive (invoke) | `tests/ipc-plugin-install.test.mts` |
-| `plugin-install-select-folder` | `handle` | 設定面板 main frame（共用 sender guard） | 無 payload；檢查 sender 並回傳受限狀態 | selectPluginFolder (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `plugin-install-confirm` | `handle` | 設定面板 main frame（共用 sender guard） | 型別；isInstallConfirmation；無效輸入回安全預設或錯誤 | installPluginPlan (invoke) | `tests/ipc-plugin-install.test.mts` |
-| `plugin-remove` | `handle` | 設定面板 main frame（共用 sender guard） | 型別；isPluginPanelPluginId；無效輸入回安全預設或錯誤 | removeInstalledPlugin (invoke) | `tests/ipc-plugin-install.test.mts` |
-| `plugin-diagnostics` | `handle` | 設定面板 main frame（共用 sender guard） | isPluginPanelPluginId；無效輸入回安全預設或錯誤 | getPluginDiagnostics (invoke) | `tests/plugin-panel-controller-characterization.test.mts` |
-| `plugin-panel-snapshot` | `handle` | 設定面板 main frame（共用 sender guard） | 無 payload；檢查 sender 並回傳受限狀態 | getPluginPanelSnapshot (invoke) | `tests/ipc-plugin-panel-ui.test.mts`<br>`tests/plugin-panel-controller-characterization.test.mts` |
-| `plugin-command-invoke` | `handle` | 設定面板 main frame（共用 sender guard） | handler／controller 驗證 payload；拒絕無效輸入 | invokePluginCommand (invoke) | `tests/ipc-plugin-panel-ui.test.mts`<br>`tests/plugin-panel-controller-characterization.test.mts` |
-| `plugin-panel-view-open` | `handle` | 設定面板 main frame（共用 sender guard） | 型別；isPluginPanelPluginId；無效輸入回安全預設或錯誤 | openPluginPanelView (invoke) | `tests/ipc-plugin-panel-ui.test.mts`<br>`tests/plugin-panel-controller-characterization.test.mts` |
-| `plugin-panel-view-open-from-pet` | `handle` | 寵物視窗 main frame | isPluginPanelPluginId；無效輸入回安全預設或錯誤 | openPluginPanelFromPet (invoke) | `tests/ipc-plugin-panel-ui.test.mts` |
-| `plugin-panel-view-bounds` | `on` | 設定面板 main frame（共用 sender guard） | 型別；數值範圍；validateBounds；無效輸入回安全預設或錯誤 | setPluginPanelViewBounds (send) | `tests/ipc-plugin-panel-ui.test.mts`<br>`tests/plugin-panel-controller-characterization.test.mts` |
-| `plugin-panel-view-close` | `on` | 設定面板 main frame（共用 sender guard） | 型別；數值範圍；無效輸入回安全預設或錯誤 | closePluginPanelView (send) | `tests/ipc-plugin-panel-ui.test.mts`<br>`tests/plugin-panel-controller-characterization.test.mts` |
-| `plugin-panel-theme-initial` | `on` | 受信任的主 frame（再由 controller 驗證 active WebContents） | 無 payload；檢查 sender 並回傳受限狀態 | pluginPanelThemeInitial (sendSync, plugin-ui-preload) | `tests/ipc-plugin-panel-ui.test.mts` |
-| `plugin-panel-api` | `handle` | panelView 主 frame；active WebContents 二次比對 | handler／controller 驗證 payload；拒絕無效輸入 | agentPets (createPluginPanelPublicApi) | `tests/app-update-runtime.test.mts`<br>`tests/ipc-plugin-panel-ui.test.mts`<br>`tests/plugin-catalog-runtime.test.mts`<br>`tests/plugin-panel-api-main-world.test.mts` |
-| `plugin-preferences-global-set` | `handle` | 設定面板 main frame（共用 sender guard） | isPluginPanelPreferencePatch；無效輸入回安全預設或錯誤 | setPluginGlobalPreferences (invoke) | `tests/ipc-plugin-preferences.test.mts`<br>`tests/plugin-panel-controller-characterization.test.mts` |
-| `plugin-preferences-instance-set` | `handle` | 設定面板 main frame（共用 sender guard） | 型別；isPluginPanelPluginId, isPluginPanelPreferencePatch；無效輸入回安全預設或錯誤 | setPluginInstancePreferences (invoke) | `tests/ipc-plugin-preferences.test.mts` |
-| `plugin-settings-get` | `handle` | 設定面板 main frame（共用 sender guard） | isPluginPanelPluginId, isUnsafePluginDataError；無效輸入回安全預設或錯誤 | getPluginSettings (invoke) | `tests/ipc-plugin-settings.test.mts`<br>`tests/plugin-panel-controller-characterization.test.mts` |
-| `plugin-settings-set` | `handle` | 設定面板 main frame（共用 sender guard） | isPluginPanelPluginId, isUnsafePluginDataError；無效輸入回安全預設或錯誤 | setPluginSettings (invoke) | `tests/ipc-plugin-settings.test.mts`<br>`tests/plugin-panel-controller-characterization.test.mts` |
-| `plugin-secret-consent-get` | `handle` | 設定面板 main frame（共用 sender guard） | 無 payload；檢查 sender 並回傳受限狀態 | getPluginSecretConsent (invoke) | `tests/plugin-panel-controller-characterization.test.mts` |
-| `plugin-secret-consent-accept` | `handle` | 設定面板 main frame（共用 sender guard） | 無 payload；檢查 sender 並回傳受限狀態 | acceptPluginSecretConsent (invoke) | `tests/plugin-panel-controller-characterization.test.mts` |
-| `plugin-secret-set` | `handle` | 設定面板 main frame（共用 sender guard） | 型別；長度／數量上限；isPluginPanelPluginId, isUnsafePluginDataError；無效輸入回安全預設或錯誤 | setPluginSecret (invoke) | `tests/ipc-plugin-settings.test.mts`<br>`tests/plugin-panel-controller-characterization.test.mts` |
-| `progression-init` | `handle` | 受信任寵物或設定面板 main frame | 型別；isProgressionPetId；無效輸入回安全預設或錯誤 | initializeProgression (invoke) | `tests/agent-store-characterization.test.mts` |
-| `progression-set-pet` | `handle` | 受信任寵物或設定面板 main frame | isProgressionPetId；無效輸入回安全預設或錯誤 | setProgressionPet (invoke) | `tests/agent-store-characterization.test.mts` |
-| `progression-insights` | `handle` | 受信任寵物或設定面板 main frame | 型別；isProgressionPetId；無效輸入回安全預設或錯誤 | getProgressionInsights (invoke) | `tests/progression.test.mts` |
-| `achievements-init` | `handle` | 受信任寵物或設定面板 main frame | isProgressionPetId；無效輸入回安全預設或錯誤 | initializeAchievements (invoke) | `tests/agent-store-characterization.test.mts` |
-| `project-mcp-setup` | `handle` | 設定面板 main frame | 長度／數量上限；isDialogOpen；無效輸入回安全預設或錯誤 | setupProjectMcp (invoke) | `tests/atomic-write-call-sites.test.mts`<br>`tests/project-mcp-registry.test.mts`<br>`tests/project-mcp-setup.test.mts` |
-| `project-mcp-apply` | `handle` | 設定面板 main frame | handler／controller 驗證 payload；拒絕無效輸入 | applyProjectMcp (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `project-mcp-list` | `handle` | 設定面板 main frame | handler／controller 驗證 payload；拒絕無效輸入 | listProjectMcp (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `project-mcp-remove` | `handle` | 設定面板 main frame | 型別；無效輸入回安全預設或錯誤 | removeProjectMcp (invoke) | `tests/ipc-project-mcp.test.mts`<br>`tests/project-mcp-registry.test.mts`<br>`tests/project-mcp-setup.test.mts` |
-| `project-mcp-forget` | `handle` | 設定面板 main frame | 型別；無效輸入回安全預設或錯誤 | forgetProjectMcp (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `project-pets-list` | `handle` | 設定面板 main frame（共用 sender guard） | 無 payload；檢查 sender 並回傳受限狀態 | listProjectPets (invoke) | `tests/project-pets-ipc-scope.test.mts` |
-| `project-pets-get-enabled` | `handle` | 設定面板 main frame（共用 sender guard） | 無 payload；檢查 sender 並回傳受限狀態 | getProjectPetsEnabled (invoke) | `tests/project-pets-ipc-scope.test.mts` |
-| `project-pets-set-enabled` | `handle` | 設定面板 main frame（共用 sender guard） | handler／controller 驗證 payload；拒絕無效輸入 | setProjectPetsEnabled (invoke) | `tests/agent-store-characterization.test.mts` |
-| `project-pets-pick` | `handle` | 設定面板 main frame（共用 sender guard） | 無 payload；檢查 sender 並回傳受限狀態 | pickProjectPet (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `project-pets-bind` | `handle` | 設定面板 main frame（共用 sender guard） | 型別；isProjectId, isValidPetId；無效輸入回安全預設或錯誤 | setProjectPetBinding (invoke) | `tests/agent-store-characterization.test.mts` |
-| `project-pets-archive` | `handle` | 設定面板 main frame（共用 sender guard） | isProjectId；無效輸入回安全預設或錯誤 | archiveProjectPet (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `quota-usage` | `handle` | 受信任寵物或設定面板 main frame | handler／controller 驗證 payload；拒絕無效輸入 | getQuotaUsage (invoke) | `tests/ipc-quota.test.mts`<br>`tests/quota-parsing.test.mts`<br>`tests/quota.test.mts` |
-| `renderer-error-report` | `on` | 受信任寵物或設定面板 main frame | 型別；無效輸入回安全預設或錯誤 | reportRendererError (send) | `tests/ipc-reliability.test.mts` |
-| `renderer-reload` | `on` | 受信任寵物或設定面板 main frame | 無 payload；檢查 sender 並回傳受限狀態 | reloadRenderer (send) | `tests/ipc-reliability.test.mts` |
-| `server-health-get` | `handle` | 受信任寵物或設定面板 main frame | 無 payload；檢查 sender 並回傳受限狀態 | getServerHealth (invoke) | `tests/ipc-reliability.test.mts` |
-| `session-snapshot-get` | `handle` | 受信任寵物或設定面板 main frame | 無 payload；檢查 sender 並回傳受限狀態 | getSessionSnapshot (invoke) | `tests/ipc-reliability.test.mts` |
-| `diagnostics-export` | `handle` | 設定面板 main frame | handler／controller 驗證 payload；拒絕無效輸入 | exportDiagnostics (invoke) | `tests/ipc-reliability.test.mts` |
-| `server-health-retry` | `handle` | 設定面板 main frame | handler／controller 驗證 payload；拒絕無效輸入 | retryServerHealth (invoke) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `session-jump` | `handle` | 受信任寵物或設定面板 main frame | isValidSessionJumpRequest；無效輸入回安全預設或錯誤 | runSessionJump (invoke) | `tests/agent-store-characterization.test.mts`<br>`tests/ipc-session-jump.test.mts`<br>`tests/session-jump.test.mts` |
-| `pet-mouse-passthrough` | `on` | 寵物視窗 main frame | 型別；無效輸入回安全預設或錯誤 | setMousePassthrough (send) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `pet-hide-request` | `on` | 寵物視窗 main frame | handler／controller 驗證 payload；拒絕無效輸入 | requestPetHide (send) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `panel-toggle` | `on` | 受信任 main frame；handler 以 isTrustedIpcSender 驗證 | handler／controller 驗證 payload；拒絕無效輸入 | togglePanel (send) | `tests/agent-store-characterization.test.mts` |
-| `panel-resize` | `on` | 設定面板 main frame | 型別；無效輸入回安全預設或錯誤 | resizePanel (send) | `tests/agent-store-characterization.test.mts`<br>`tests/plugin-panel-controller-characterization.test.mts` |
-| `panel-reset-size` | `on` | 受信任 main frame；handler 以 isTrustedIpcSender 驗證 | handler／controller 驗證 payload；拒絕無效輸入 | resetPanelSize (send) | `tests/ipc-window-controls.test.mts`<br>`tests/panel-geometry.test.mts` |
-| `panel-blur-lock` | `on` | 受信任 main frame；handler 以 isTrustedIpcSender 驗證 | 型別；長度／數量上限；無效輸入回安全預設或錯誤 | setPanelBlurLock (send) | `tests/agent-store-characterization.test.mts`<br>`tests/ipc-window-controls.test.mts` |
-| `panel-hide` | `on` | 受信任 main frame；handler 以 isTrustedIpcSender 驗證 | handler／controller 驗證 payload；拒絕無效輸入 | hidePanel (send) | `tests/agent-store-characterization.test.mts`<br>`tests/ipc-window-controls.test.mts` |
-| `pet-resize` | `on` | 寵物視窗 main frame | 型別；無效輸入回安全預設或錯誤 | resizeWindow (send) | `tests/pet-window-size.test.mts` |
-| `pet-content-height` | `on` | 寵物視窗 main frame | 型別；無效輸入回安全預設或錯誤 | reportContentHeight (send) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `pet-quit` | `on` | 受信任寵物或設定面板 main frame | 無 payload；檢查 sender 並回傳受限狀態 | quitApp (send) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `pet-restart` | `on` | 受信任寵物或設定面板 main frame | 無 payload；檢查 sender 並回傳受限狀態 | restartApp (send) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
-| `presentation-status-update` | `on` | 寵物視窗 main frame | normalizePresentationStatus；無效輸入回安全預設或錯誤 | publishPresentationStatus (send) | `tests/ipc-inventory.test.mts`（頻道與寄件者契約） |
+## renderer → 主程序
 
-## 分析規則
+寄件者由 `electron/ipc/register.ts` 統一驗證：必須是可信 URL 的 main frame，且 webContents 屬於下列視窗。`invoke` 不符時拋出錯誤，`send` 不符時忽略。`tests/ipc-contract.test.mts` 對每個頻道窮舉寄件者。
 
-- `assertTrustedIpcSender` 與 `assertPluginPanelSender` 都確認 sender 的 main frame、可信 URL 與允許的視窗；具名視窗參數會限制至該視窗。
-- `plugin-panel-api` 先要求 main frame，再由 `PluginPanelViewController.handleApiRequest` 驗證目前 active WebContents、方法 allowlist、JSON 形狀與訊息大小。
-- 寄件者與 payload 不合法時，handler 依各 API 回傳既有安全預設值或錯誤結果。
+handler 收到的參數型別一律是 `unknown`，沒有驗證就使用會編譯失敗；驗證規則寫在 `electron/ipc/` 對應的檔案，並由各自的測試固定。
+
+| 頻道 | 類型 | 允許的寄件者 | electronAPI | 群組 |
+| --- | --- | --- | --- | --- |
+| `renderer-error-report` | `send` | 寵物或設定面板 main frame | `reportRendererError` | `reliability` |
+| `renderer-reload` | `send` | 寵物或設定面板 main frame | `reloadRenderer` | `reliability` |
+| `diagnostics-export` | `invoke` | 設定面板 main frame | `exportDiagnostics` | `reliability` |
+| `session-snapshot-get` | `invoke` | 寵物或設定面板 main frame | `getSessionSnapshot` | `reliability` |
+| `server-health-get` | `invoke` | 寵物或設定面板 main frame | `getServerHealth` | `reliability` |
+| `server-health-retry` | `invoke` | 設定面板 main frame | `retryServerHealth` | `reliability` |
+| `session-jump` | `invoke` | 寵物或設定面板 main frame | `runSessionJump` | `sessionJump` |
+| `panel-theme-state-get` | `invoke` | 設定面板 main frame | `getPanelThemeState` | `panelTheme` |
+| `panel-theme-appearance-set` | `send` | 設定面板 main frame | `setPanelThemeAppearance` | `panelTheme` |
+| `panel-theme-slot-set` | `invoke` | 設定面板 main frame | `setPanelThemeSlot` | `panelTheme` |
+| `panel-theme-user-image-import` | `invoke` | 設定面板 main frame | `importPanelThemeUserImage` | `panelTheme` |
+| `panel-theme-user-image-clear` | `invoke` | 設定面板 main frame | `clearPanelThemeUserImage` | `panelTheme` |
+| `panel-theme-user-image-options-set` | `invoke` | 設定面板 main frame | `setPanelThemeUserImageOptions` | `panelTheme` |
+| `panel-theme-pet-status-get` | `invoke` | 寵物視窗 main frame | `getPetStatusTheme` | `panelTheme` |
+| `panel-theme-validate` | `invoke` | 設定面板 main frame | `validatePanelTheme` | `userPanelTheme` |
+| `panel-theme-user-list` | `invoke` | 設定面板 main frame | `listUserPanelThemes` | `userPanelTheme` |
+| `panel-theme-user-create` | `invoke` | 設定面板 main frame | `createUserPanelTheme` | `userPanelTheme` |
+| `panel-theme-user-update` | `invoke` | 設定面板 main frame | `updateUserPanelTheme` | `userPanelTheme` |
+| `panel-theme-user-rename` | `invoke` | 設定面板 main frame | `renameUserPanelTheme` | `userPanelTheme` |
+| `panel-theme-user-duplicate` | `invoke` | 設定面板 main frame | `duplicateUserPanelTheme` | `userPanelTheme` |
+| `panel-theme-user-delete` | `invoke` | 設定面板 main frame | `deleteUserPanelTheme` | `userPanelTheme` |
+| `panel-theme-user-export` | `invoke` | 設定面板 main frame | `exportUserPanelTheme` | `userPanelTheme` |
+| `panel-theme-user-import` | `invoke` | 設定面板 main frame | `importUserPanelTheme` | `userPanelTheme` |
+| `plugin-panel-snapshot` | `invoke` | 設定面板 main frame | `getPluginPanelSnapshot` | `pluginPanelView` |
+| `plugin-command-invoke` | `invoke` | 設定面板 main frame | `invokePluginCommand` | `pluginPanelView` |
+| `plugin-panel-view-open` | `invoke` | 設定面板 main frame | `openPluginPanelView` | `pluginPanelView` |
+| `plugin-panel-view-close` | `send` | 設定面板 main frame | `closePluginPanelView` | `pluginPanelView` |
+| `plugin-panel-view-bounds` | `send` | 設定面板 main frame | `setPluginPanelViewBounds` | `pluginPanelView` |
+| `plugin-panel-view-open-from-pet` | `invoke` | 寵物視窗 main frame | `openPluginPanelFromPet` | `pluginPanelView` |
+| `plugin-settings-get` | `invoke` | 設定面板 main frame | `getPluginSettings` | `pluginSettings` |
+| `plugin-settings-set` | `invoke` | 設定面板 main frame | `setPluginSettings` | `pluginSettings` |
+| `plugin-secret-consent-get` | `invoke` | 設定面板 main frame | `getPluginSecretConsent` | `pluginSettings` |
+| `plugin-secret-consent-accept` | `invoke` | 設定面板 main frame | `acceptPluginSecretConsent` | `pluginSettings` |
+| `plugin-secret-set` | `invoke` | 設定面板 main frame | `setPluginSecret` | `pluginSettings` |
+| `plugin-preferences-global-set` | `invoke` | 設定面板 main frame | `setPluginGlobalPreferences` | `pluginPreferences` |
+| `plugin-preferences-instance-set` | `invoke` | 設定面板 main frame | `setPluginInstancePreferences` | `pluginPreferences` |
+| `plugin-catalog-list` | `invoke` | 設定面板 main frame | `listPluginCatalog` | `pluginCatalog` |
+| `plugin-catalog-install` | `invoke` | 設定面板 main frame | `installPluginFromCatalog` | `pluginCatalog` |
+| `plugin-report-issue` | `invoke` | 設定面板 main frame | `reportInstalledPluginIssue` | `pluginCatalog` |
+| `plugin-install-select` | `invoke` | 設定面板 main frame | `selectPluginArchive` | `pluginInstall` |
+| `plugin-install-select-folder` | `invoke` | 設定面板 main frame | `selectPluginFolder` | `pluginInstall` |
+| `plugin-install-confirm` | `invoke` | 設定面板 main frame | `installPluginPlan` | `pluginInstall` |
+| `plugin-remove` | `invoke` | 設定面板 main frame | `removeInstalledPlugin` | `pluginInstall` |
+| `plugin-diagnostics` | `invoke` | 設定面板 main frame | `getPluginDiagnostics` | `pluginInstall` |
+| `plugin-feed-unread-count` | `invoke` | 寵物或設定面板 main frame | `getPluginFeedUnreadCount` | `pluginFeed` |
+| `plugin-badges-get` | `invoke` | 寵物或設定面板 main frame | `getPluginBadges` | `pluginFeed` |
+| `plugin-event-source-list` | `invoke` | 設定面板 main frame | `getPluginEventSourceStatuses` | `pluginFeed` |
+| `plugin-skin-fallback-notify` | `invoke` | 寵物或設定面板 main frame | `notifyPluginSkinFallback` | `pluginFeed` |
+| `plugin-feed-complete` | `invoke` | 寵物視窗 main frame | `completePluginFeed` | `pluginFeed` |
+| `plugin-feed-open-link` | `invoke` | 寵物或設定面板 main frame | `openPluginFeedLink` | `pluginFeed` |
+| `plugin-notifications-list` | `invoke` | 設定面板 main frame | `listPluginNotifications` | `pluginFeed` |
+| `plugin-notifications-read` | `invoke` | 設定面板 main frame | `markPluginNotificationRead` | `pluginFeed` |
+| `plugin-notifications-read-all` | `invoke` | 設定面板 main frame | `markAllPluginNotificationsRead` | `pluginFeed` |
+| `plugin-notifications-clear` | `invoke` | 設定面板 main frame | `clearPluginNotifications` | `pluginFeed` |
+| `pet-drag-start` | `send` | 寵物視窗 main frame | `startDrag` | `petMotion` |
+| `pet-drag-end` | `send` | 寵物視窗 main frame | `notifyDragEnd` | `petMotion` |
+| `pet-window-hover` | `send` | 寵物視窗 main frame | `notifyPetHover` | `petMotion` |
+| `shimeji-walk-step` | `send` | 寵物視窗 main frame | `shimejiWalkStep` | `petMotion` |
+| `pet-context-menu` | `send` | 寵物視窗 main frame | `showPetContextMenu` | `petContextMenu` |
+| `pet-window-mode-set` | `invoke` | 寵物或設定面板 main frame | `setPetWindowMode` | `desktop` |
+| `pet-window-mode-init` | `invoke` | 寵物或設定面板 main frame | `initializePetWindowMode` | `desktop` |
+| `desktop-preferences-init` | `invoke` | 寵物或設定面板 main frame | `initializeDesktopPreferences` | `desktop` |
+| `desktop-open-login-items-settings` | `invoke` | 設定面板 main frame | `openLoginItemsSettings` | `desktop` |
+| `desktop-preferences-set` | `invoke` | 設定面板 main frame | `setDesktopPreferences` | `desktop` |
+| `power-save-state` | `invoke` | 寵物或設定面板 main frame | `getPowerSaveState` | `desktop` |
+| `onboarding-get` | `invoke` | 寵物或設定面板 main frame | `getOnboardingState` | `onboarding` |
+| `onboarding-update` | `invoke` | 寵物或設定面板 main frame | `updateOnboardingState` | `onboarding` |
+| `app-update-get` | `invoke` | 設定面板 main frame | `getAppUpdateState` | `appUpdate` |
+| `app-update-set-enabled` | `invoke` | 設定面板 main frame | `setAppUpdateEnabled` | `appUpdate` |
+| `app-update-check` | `invoke` | 設定面板 main frame | `checkAppUpdate` | `appUpdate` |
+| `app-update-open-release` | `invoke` | 設定面板 main frame | `openAppUpdateRelease` | `appUpdate` |
+| `progression-init` | `invoke` | 寵物或設定面板 main frame | `initializeProgression` | `progression` |
+| `progression-set-pet` | `invoke` | 寵物或設定面板 main frame | `setProgressionPet` | `progression` |
+| `achievements-init` | `invoke` | 寵物或設定面板 main frame | `initializeAchievements` | `progression` |
+| `progression-insights` | `invoke` | 寵物或設定面板 main frame | `getProgressionInsights` | `progression` |
+| `growth-reset-arm` | `invoke` | 設定面板 main frame | `armGrowthReset` | `growthMaintenance` |
+| `growth-reset` | `invoke` | 設定面板 main frame | `resetGrowth` | `growthMaintenance` |
+| `db-maintenance-run` | `invoke` | 設定面板 main frame | `runDbMaintenance` | `growthMaintenance` |
+| `permission-requests-init` | `invoke` | 寵物或設定面板 main frame | `initializePermissionRequests` | `permission` |
+| `permission-decide` | `invoke` | 寵物或設定面板 main frame | `decidePermission` | `permission` |
+| `permission-audit-list` | `invoke` | 設定面板 main frame | `listPermissionAudit` | `permission` |
+| `permission-audit-clear` | `invoke` | 設定面板 main frame | `clearPermissionAudit` | `permission` |
+| `integration-status` | `invoke` | 寵物或設定面板 main frame | `checkIntegration` | `adapters` |
+| `adapter-diagnose` | `invoke` | 設定面板 main frame | `diagnoseAdapter` | `adapters` |
+| `adapter-install` | `invoke` | 設定面板 main frame | `installAdapter` | `adapters` |
+| `adapter-uninstall` | `invoke` | 設定面板 main frame | `uninstallAdapter` | `adapters` |
+| `quota-usage` | `invoke` | 寵物或設定面板 main frame | `getQuotaUsage` | `quota` |
+| `history-summary` | `invoke` | 設定面板 main frame | `getHistorySummary` | `history` |
+| `history-usage-blocks` | `invoke` | 設定面板 main frame | `getUsageBlocks` | `history` |
+| `history-sessions` | `invoke` | 設定面板 main frame | `listHistorySessions` | `history` |
+| `history-session-detail` | `invoke` | 設定面板 main frame | `getHistorySessionDetail` | `history` |
+| `history-clear` | `invoke` | 設定面板 main frame | `clearHistory` | `history` |
+| `history-export` | `invoke` | 設定面板 main frame | `exportHistory` | `history` |
+| `history-reveal-export` | `invoke` | 設定面板 main frame | `revealHistoryExport` | `history` |
+| `project-pets-list` | `invoke` | 設定面板 main frame | `listProjectPets` | `projectPets` |
+| `project-pets-pick` | `invoke` | 設定面板 main frame | `pickProjectPet` | `projectPets` |
+| `project-pets-bind` | `invoke` | 設定面板 main frame | `setProjectPetBinding` | `projectPets` |
+| `project-pets-archive` | `invoke` | 設定面板 main frame | `archiveProjectPet` | `projectPets` |
+| `project-pets-get-enabled` | `invoke` | 設定面板 main frame | `getProjectPetsEnabled` | `projectPets` |
+| `project-pets-set-enabled` | `invoke` | 設定面板 main frame | `setProjectPetsEnabled` | `projectPets` |
+| `project-mcp-setup` | `invoke` | 設定面板 main frame | `setupProjectMcp` | `projectMcp` |
+| `project-mcp-apply` | `invoke` | 設定面板 main frame | `applyProjectMcp` | `projectMcp` |
+| `project-mcp-list` | `invoke` | 設定面板 main frame | `listProjectMcp` | `projectMcp` |
+| `project-mcp-remove` | `invoke` | 設定面板 main frame | `removeProjectMcp` | `projectMcp` |
+| `project-mcp-forget` | `invoke` | 設定面板 main frame | `forgetProjectMcp` | `projectMcp` |
+| `test-integration` | `invoke` | 設定面板 main frame | `testIntegration` | `integrations` |
+| `install-integrations` | `invoke` | 設定面板 main frame | `installIntegrations` | `integrations` |
+| `uninstall-integrations` | `invoke` | 設定面板 main frame | `uninstallIntegrations` | `integrations` |
+| `load-pets` | `invoke` | 寵物或設定面板 main frame | `loadPets` | `pets` |
+| `add-custom-pet` | `invoke` | 設定面板 main frame | `addCustomPet` | `petAssets` |
+| `rename-custom-pet` | `invoke` | 設定面板 main frame | `renameCustomPet` | `petAssets` |
+| `remove-custom-pet` | `invoke` | 設定面板 main frame | `removeCustomPet` | `petAssets` |
+| `get-custom-pet-sprite` | `invoke` | 寵物或設定面板 main frame | `getCustomPetSprite` | `petAssets` |
+| `import-pet-sprite` | `invoke` | 設定面板 main frame | `importPetSprite` | `petAssets` |
+| `prepare-import-pet-zip` | `invoke` | 設定面板 main frame | `prepareImportPetZip` | `petAssets` |
+| `commit-import-pet-zip` | `invoke` | 設定面板 main frame | `commitImportPetZip` | `petAssets` |
+| `cancel-import-pet-zip` | `invoke` | 設定面板 main frame | `cancelImportPetZip` | `petAssets` |
+| `presentation-status-update` | `send` | 寵物視窗 main frame | `publishPresentationStatus` | `windowControls` |
+| `pet-resize` | `send` | 寵物視窗 main frame | `resizeWindow` | `windowControls` |
+| `pet-content-height` | `send` | 寵物視窗 main frame | `reportContentHeight` | `windowControls` |
+| `pet-mouse-passthrough` | `send` | 寵物視窗 main frame | `setMousePassthrough` | `windowControls` |
+| `pet-hide-request` | `send` | 寵物視窗 main frame | `requestPetHide` | `windowControls` |
+| `panel-toggle` | `send` | 寵物視窗 main frame | `togglePanel` | `windowControls` |
+| `panel-resize` | `send` | 設定面板 main frame | `resizePanel` | `windowControls` |
+| `panel-reset-size` | `send` | 設定面板 main frame | `resetPanelSize` | `windowControls` |
+| `panel-blur-lock` | `send` | 設定面板 main frame | `setPanelBlurLock` | `windowControls` |
+| `panel-hide` | `send` | 設定面板 main frame | `hidePanel` | `windowControls` |
+| `pet-quit` | `send` | 寵物或設定面板 main frame | `quitApp` | `windowControls` |
+| `pet-restart` | `send` | 寵物或設定面板 main frame | `restartApp` | `windowControls` |
+
+## 主程序 → renderer
+
+| 頻道 | electronAPI | 群組 |
+| --- | --- | --- |
+| `server-health-changed` | `onServerHealthChanged` | `reliability` |
+| `agent-status-event` | `onAgentStatusEvent` | `agentEvents` |
+| `presentation-intent` | `onPresentationIntent` | `agentEvents` |
+| `panel-theme-pet-status-changed` | `onPetStatusThemeChanged` | `panelTheme` |
+| `panel-theme-changed` | `onPanelThemeChanged` | `panelTheme` |
+| `plugin-panel-view-closed` | `onPluginPanelViewClosed` | `pluginPanelView` |
+| `plugin-feed-item` | `onPluginFeedItem` | `pluginFeed` |
+| `plugin-feed-unread-count` | `onPluginFeedUnreadCount` | `pluginFeed` |
+| `plugin-badges-updated` | `onPluginBadgesChanged` | `pluginFeed` |
+| `plugin-event-source-updated` | `onPluginEventSourceChanged` | `pluginFeed` |
+| `plugin-skins-changed` | `onPluginSkinsChanged` | `pluginFeed` |
+| `plugin-notifications-changed` | `onPluginNotificationsChanged` | `pluginFeed` |
+| `panel-open-plugin-view` | `onPanelOpenPluginView` | `pluginFeed` |
+| `pet-window-mode-updated` | `onPetWindowModeUpdated` | `desktop` |
+| `power-save-state-updated` | `onPowerSaveStateUpdated` | `desktop` |
+| `desktop-preferences-updated` | `onDesktopPreferencesUpdated` | `desktop` |
+| `achievements-updated` | `onAchievementsUpdated` | `progression` |
+| `achievement-unlocked` | `onAchievementUnlocked` | `progression` |
+| `progression-updated` | `onProgressionUpdated` | `progression` |
+| `progression-awarded` | `onProgressionAwarded` | `progression` |
+| `permission-requests-updated` | `onPermissionRequestsUpdated` | `permission` |
+| `quota-usage-updated` | `onQuotaUsageUpdated` | `quota` |
+| `history-updated` | `onHistoryUpdated` | `history` |
+| `panel-opened` | `onPanelOpened` | `windowControls` |
+| `panel-open-settings` | `onPanelOpenSettings` | `windowControls` |
+
+## 插件頁面與插件宿主
+
+寄件者是不受信任的插件內容，定義在 `shared/ipc/plugin-contract.ts`，不經過視窗寄件者規則。
+
+- `plugin-panel-api`（invoke）：只接受 main frame，再由 `PluginPanelViewController.handleApiRequest` 驗證目前 active WebContents、方法 allowlist、JSON 形狀與訊息大小；不符時回 `not_permitted`。
+- `plugin-panel-theme-initial`（sendSync）：只回給目前開啟的插件頁面 main frame，其他一律回 `null`。
+- `plugin-panel-theme-changed`、`plugin-panel-ui-message`（推送）：只送往目前開啟的插件頁面。
+- `plugin-host-port`（postMessage）：把 MessagePort 轉移給插件宿主視窗。

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { asRecord, isRecord, recordOrEmpty } from '../electron/value-guards.ts'
+import { asRecord, isRecord, recordOrEmpty } from '#shared/utils/value-guards.ts'
 
 const NON_RECORDS: readonly unknown[] = [
   null,

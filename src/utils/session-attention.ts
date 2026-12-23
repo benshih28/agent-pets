@@ -1,16 +1,12 @@
-import type { AgentFamilyKey, AgentSession, AgentSource } from '@/types/agent'
-import { AGENT_STATE_POLICY, AGENT_STATES, SOURCE_FAMILIES, STATE_PRIORITY } from '../types/agent.ts'
-
-const ATTENTION_STATES: ReadonlySet<AgentSession['state']> = new Set(
-  AGENT_STATES.filter(state => AGENT_STATE_POLICY[state].petFocus === 'attention'),
-)
+import type { AgentFamilyKey, AgentSession, AgentSource } from '#shared/types/agent.ts'
+import { AGENT_STATE_POLICY, isAttentionState, SOURCE_FAMILIES, STATE_PRIORITY } from '#shared/types/agent.ts'
 
 // Working sessions tie-break on stable firstSeenAt then key: lastSeenAt changes every heartbeat,
 // so two busy sessions would otherwise swap places on each event.
 export function compareAttention(a: AgentSession, b: AgentSession): number {
   const priorityDelta = (STATE_PRIORITY[b.state] ?? 0) - (STATE_PRIORITY[a.state] ?? 0)
   if (priorityDelta !== 0) return priorityDelta
-  if (ATTENTION_STATES.has(a.state)) {
+  if (isAttentionState(a.state)) {
     const recencyDelta = b.lastSeenAt - a.lastSeenAt
     if (recencyDelta !== 0) return recencyDelta
   } else {

@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { t } from '@/i18n'
-import { useAgentStore } from '@/stores/agentStore'
-import Card from '@/components/ui/Card.vue'
-import ToggleChip from '@/components/ui/ToggleChip.vue'
+import { t } from '#src/i18n.ts'
+import { useAgentStore } from '#src/stores/agentStore.ts'
+import Card from '#src/components/ui/Card.vue'
+import ToggleChip from '#src/components/ui/ToggleChip.vue'
 
 const store = useAgentStore()
 </script>

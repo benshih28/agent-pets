@@ -1,3 +1,5 @@
+import { formatDuration } from '#src/utils/intl-format.ts'
+
 export const TOAST_SUCCESS_MS = 4_500
 export const TOAST_ERROR_MS = 7_500
 
@@ -15,15 +17,9 @@ export function toastDurationFor(tone: ToastTone): number {
   return TOAST_SUCCESS_MS
 }
 
+/** 太短的工作不顯示耗時。 */
 export function formatElapsedShort(ms: number | undefined): string | null {
-  if (ms === undefined || !Number.isFinite(ms) || ms < 5_000) return null
-  const totalSeconds = Math.floor(ms / 1000)
-  const hours = Math.floor(totalSeconds / 3600)
-  const minutes = Math.floor((totalSeconds % 3600) / 60)
-  const seconds = totalSeconds % 60
-  if (hours > 0) return `${hours}h ${String(minutes).padStart(2, '0')}m`
-  if (minutes > 0) return `${minutes}m ${String(seconds).padStart(2, '0')}s`
-  return `${seconds}s`
+  return ms === undefined || !Number.isFinite(ms) || ms < 5_000 ? null : formatDuration(ms)
 }
 
 export interface ToolDescription {

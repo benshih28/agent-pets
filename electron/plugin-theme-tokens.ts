@@ -1,4 +1,4 @@
-import { formatPanelThemeColor, type PanelThemeRgba } from './panel-theme-color.ts'
+import { formatPanelThemeColor, type PanelThemeRgba } from '#shared/panel-theme/color.ts'
 import {
   builtinPanelThemeColors,
   DEFAULT_BODY_FAMILY,
@@ -6,15 +6,15 @@ import {
   DEFAULT_RADII,
   type PanelThemeFamilyEntry,
   type ResolvedPanelTheme,
-} from './plugin-panel-themes.ts'
-import type { PluginPanelThemeColorKey } from '../src/types/plugin.ts'
-import type { PanelThemeMode } from '../src/types/panel-theme.ts'
+} from '#shared/panel-theme/panel-themes.ts'
+import type { PluginPanelThemeColorKey } from '#shared/types/plugin.ts'
+import type { PanelThemeMode } from '#shared/types/panel-theme.ts'
 import {
   PLUGIN_THEME_API_VERSION,
   type PluginThemeColorToken,
   type PluginThemeSnapshot,
   type PluginThemeToken,
-} from '../src/types/plugin-theme.ts'
+} from '#shared/types/plugin-theme.ts'
 
 // 不輸出主題插件的 id、主題 id、背景圖或使用者圖片；`@font` 別名插件頁面載不到且是 session salt 推導的識別值，所以一律去掉。
 

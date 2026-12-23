@@ -8,8 +8,9 @@ import { DEFAULT_PLUGIN_PREFERENCES } from '../electron/plugin-preferences.ts'
 import type {
   PluginContributions, PluginLocalizedText, PluginManifest, PluginNotificationRecord, PluginPanelPlugin,
   PluginPanelThemeContribution, PluginSkinContribution,
-} from '../src/types/plugin.ts'
+} from '#shared/types/plugin.ts'
 import { overflowState, pageScrollDelta, scrollLeftToReveal, wheelScrollDelta } from '../src/utils/tab-overflow.ts'
+import { testManifest } from './support/plugin-fixtures.mts'
 
 type Snap = Parameters<typeof visiblePluginTabPlugins>[0]
 
@@ -18,7 +19,7 @@ function text(value: string): PluginLocalizedText {
 }
 
 function manifestOf(id: string, contributes: PluginContributions): PluginManifest {
-  return { id, name: text(id), version: '1.0.0', apiVersion: '1', author: 'test', permissions: {}, contributes }
+  return testManifest({ id, name: text(id), contributes })
 }
 
 const skin: PluginSkinContribution = { id: 'fox', displayName: text('fox'), spritesheet: 'fox.png', kind: 'animal' }
@@ -127,15 +128,9 @@ test('a tab shows only the sections the plugin can use, and a plugin with none g
   assert.equal(pluginTabSections(null).feed, false)
 })
 
-test('the tab content renders each section only for a matching capability and hosts the shared theme list', async () => {
+test('a panel theme request switches to the plugin tab that hosts themes, else opens its detail', async () => {
+  // StatusPanel 整個掛載要拉起整個面板，這條接線只能比對原始碼。
   const { readFileSync } = await import('node:fs')
-  const content = readFileSync('src/components/status-panel/PluginTabContent.vue', 'utf8')
-  assert.match(content, /<PluginThemeTab v-if="tab\.sections\.panelThemes"/)
-  assert.match(content, /<section v-if="tab\.sections\.commands"/)
-  assert.match(content, /<section v-if="tab\.sections\.feed"/)
-  assert.match(content, /v-if="tab\.sections\.settings"[^>]*@click="emit\('openSettings'/)
-  assert.match(readFileSync('src/components/status-panel/PluginThemeTab.vue', 'utf8'), /<PluginPanelThemes :plugin-id="pluginId"/)
-  assert.match(readFileSync('src/components/plugin-panel/PluginDetail.vue', 'utf8'), /<PluginPanelThemes /)
   const panel = readFileSync('src/components/StatusPanel.vue', 'utf8')
   assert.match(panel, /watch\(panelThemeTargetRequest,[\s\S]*?candidate\.sections\.panelThemes[\s\S]*?openPluginTabSettings\(request\.pluginId, 'themes'\)[\s\S]*?selectDashboardTab\(tab\.value\)/)
 })

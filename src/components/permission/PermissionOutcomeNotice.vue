@@ -1,29 +1,22 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { useAgentStore } from '@/stores/agentStore'
-import { t, type TranslationKey } from '@/i18n'
-import { permissionSourceName } from '@/utils/permission-source'
-import type { PermissionOutcomeKind } from '@/types/permission'
-import Button from '@/components/ui/Button.vue'
-import Icon from '@/components/ui/Icon.vue'
+import { useAgentStore } from '#src/stores/agentStore.ts'
+import { t } from '#src/i18n.ts'
+import { permissionSourceName } from '#src/utils/permission-source.ts'
+import { PERMISSION_OUTCOME_LABEL_KEYS } from '#src/utils/permission-view.ts'
+import Button from '#src/components/ui/Button.vue'
+import Icon from '#src/components/ui/Icon.vue'
 
 const store = useAgentStore()
 const outcome = computed(() => store.permissionOutcome)
 
-const KEYS: Record<PermissionOutcomeKind, TranslationKey> = {
-  expired: 'permission.outcomeExpired',
-  cancelled: 'permission.outcomeCancelled',
-  delivery_failed: 'permission.outcomeDeliveryFailed',
-  conflict: 'permission.outcomeConflict',
-  error: 'permission.outcomeError',
-}
 </script>
 
 <template>
   <div v-if="outcome" class="permission-outcome-notice" role="status" aria-live="polite">
     <Icon name="warning" :size="18" />
     <span class="permission-outcome-notice-text">
-      {{ t(KEYS[outcome.kind], { source: permissionSourceName(outcome.agentId) }) }}
+      {{ t(PERMISSION_OUTCOME_LABEL_KEYS[outcome.kind], { source: permissionSourceName(outcome.agentId) }) }}
     </span>
     <Button variant="ghost" size="sm" @click="store.dismissPermissionOutcome()">{{ t('permission.dismiss') }}</Button>
   </div>

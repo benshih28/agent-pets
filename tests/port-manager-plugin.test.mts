@@ -697,7 +697,7 @@ test('every organize string exists in both locales', () => {
 })
 
 test('updating from 0.1.0 adds only the storage unit and needs no extra acknowledgement', async () => {
-  const { grantedPermissionUnits } = await import('../src/utils/plugin-permission-units.ts')
+  const { grantedPermissionUnits } = await import('#shared/utils/plugin-permission-units.ts')
   const { installAcknowledgementReasons } = await import('../src/utils/plugin-permissions.ts')
   const current = parsePluginManifest(JSON.parse(fs.readFileSync(path.join(pluginRoot, 'plugin.json'), 'utf8')))
   assert.ok(current.ok)
@@ -756,7 +756,7 @@ test('commands and tray reference each other, titles fit 32 characters, and the 
 })
 
 test('updating from 0.2.0 adds only the new contributions and needs no extra acknowledgement', async () => {
-  const { grantedPermissionUnits } = await import('../src/utils/plugin-permission-units.ts')
+  const { grantedPermissionUnits } = await import('#shared/utils/plugin-permission-units.ts')
   const { installAcknowledgementReasons } = await import('../src/utils/plugin-permissions.ts')
   const current = parsePluginManifest(readManifest())
   assert.ok(current.ok)

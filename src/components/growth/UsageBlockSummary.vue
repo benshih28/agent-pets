@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { t } from '@/i18n'
-import { useHistoryFormat } from '@/composables/useHistoryFormat'
-import { useQuotaFormat } from '@/composables/useQuotaFormat'
-import type { HistoryUsageBlock } from '@/types/history'
-import { agentDisplayName } from '@/utils/agent-label'
-import { USAGE_BLOCK_MS, usageBlockView } from '@/utils/usage-blocks'
-import ProgressTrack from '@/components/ui/ProgressTrack.vue'
+import { t } from '#src/i18n.ts'
+import { useHistoryFormat } from '#src/composables/useHistoryFormat.ts'
+import { useQuotaFormat } from '#src/composables/useQuotaFormat.ts'
+import type { HistoryUsageBlock } from '#shared/types/history.ts'
+import { agentDisplayName } from '#src/utils/agent-label.ts'
+import { USAGE_BLOCK_MS, usageBlockView } from '#shared/utils/usage-blocks.ts'
+import ProgressTrack from '#src/components/ui/ProgressTrack.vue'
 
 const props = defineProps<{ block: HistoryUsageBlock; nowTick: number; showAgent?: boolean }>()
 const { tokens, duration } = useHistoryFormat()

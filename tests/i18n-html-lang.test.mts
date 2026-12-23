@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { AGENT_STATES } from '#shared/types/agent.ts'
+import { statePresentation } from '../src/utils/agent-state-presentation.ts'
 
 const root = join(import.meta.dirname, '..', 'src')
 
@@ -13,9 +15,9 @@ test('i18n keeps <html lang> in sync with the locale', () => {
 })
 
 test('every agent state has a localized aria label in both locales', () => {
-  const states = ['offline', 'idle', 'thinking', 'tool-running', 'waiting-permission', 'waiting-input', 'success', 'error']
+  const read = (path: string) => JSON.parse(readFileSync(join(root, '..', 'shared', 'locales', path), 'utf8')) as Record<string, string>
   for (const lang of ['zh-TW', 'en-US']) {
-    const d = JSON.parse(readFileSync(join(root, 'locales', 'design', `${lang}.json`), 'utf8'))
-    for (const s of states) assert.ok(d[`design.state.${s}`], `${lang} missing state ${s}`)
+    const d = { ...read(`${lang}.json`), ...read(`pet/${lang}.json`) }
+    for (const s of AGENT_STATES) assert.ok(d[statePresentation(s).ariaKey], `${lang} missing state ${s}`)
   }
 })

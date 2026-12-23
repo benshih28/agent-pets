@@ -8,9 +8,6 @@ export type BubbleKind =
   | 'plugin-feed-low'
 
 export interface PluginBubbleControls {
-  pluginsEnabled: boolean
-  enabled: boolean
-  muted: boolean
   dnd: boolean
   visible: boolean
 }
@@ -38,9 +35,6 @@ export function selectBubble(candidates: BubbleCandidates): BubbleKind | null {
   const plugin = candidates.pluginFeed
   const pluginCanShow = Boolean(
     plugin
-    && plugin.controls.pluginsEnabled
-    && plugin.controls.enabled
-    && !plugin.controls.muted
     && !plugin.controls.dnd
     && plugin.controls.visible,
   )

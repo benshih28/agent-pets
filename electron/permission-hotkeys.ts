@@ -2,7 +2,7 @@ import type {
   PermissionDecisionValue,
   PermissionHotkeyInfo,
   PermissionRequestView,
-} from '../src/types/permission'
+} from '#shared/types/permission.ts'
 
 export const PERMISSION_ALLOW_ACCELERATOR = 'CommandOrControl+Shift+Y'
 export const PERMISSION_DENY_ACCELERATOR = 'CommandOrControl+Shift+N'

@@ -10,20 +10,16 @@ import {
   comparePluginSemver,
   createPluginCatalogGateway,
   isPluginCatalogUrl,
-  isCatalogVersionNewer,
   parsePluginCatalog,
   selectLatestCompatiblePluginVersion,
 } from '../electron/plugin-catalog.ts'
 import { PluginNetworkClient } from '../electron/plugin-net.ts'
-import type { PluginCatalogPlugin, PluginCatalogVersion } from '../src/types/plugin-catalog.ts'
-import { DEFAULT_PLUGIN_CATALOG_URL, shouldShowCatalogPermissionCheck } from '../src/types/plugin-catalog.ts'
+import type { PluginCatalogPlugin, PluginCatalogVersion } from '#shared/types/plugin-catalog.ts'
+import { DEFAULT_PLUGIN_CATALOG_URL } from '#shared/types/plugin-catalog.ts'
 
-test('default catalog URL is the public index and unknown permission changes require post-download confirmation', () => {
+test('default catalog URL is the public index', () => {
   assert.equal(DEFAULT_PLUGIN_CATALOG_URL,
     'https://raw.githubusercontent.com/Ponpon55837/agent-pets-plugins/main/index.json')
-  assert.equal(shouldShowCatalogPermissionCheck(null, true), true)
-  assert.equal(shouldShowCatalogPermissionCheck(false, true), false)
-  assert.equal(shouldShowCatalogPermissionCheck(null, false), false)
 })
 
 function version(overrides: Partial<PluginCatalogVersion> = {}): PluginCatalogVersion {
@@ -194,8 +190,6 @@ test('semver selects the latest compatible version and compares prereleases by S
   assert.equal(comparePluginSemver('1.0.0-rc.1', '1.0.0'), -1)
   assert.equal(comparePluginSemver('1.0.0+build.1', '1.0.0+build.2'), 0)
   assert.equal(comparePluginSemver('01.0.0', '1.0.0'), null)
-  assert.equal(isCatalogVersionNewer('1.0.0', '1.1.0'), true)
-  assert.equal(isCatalogVersionNewer('1.1.0', '1.0.0'), false)
 })
 
 test('catalog gateway injects registry and download functions and checks exact size and SHA-256', async () => {

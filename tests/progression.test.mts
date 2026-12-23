@@ -1,16 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { ProgressionStore } from '../electron/progression.ts'
 import {
   evolutionStageForLevel,
   levelForTotalXp,
   totalXpForLevel,
   xpToNext,
-} from '../src/types/progression.ts'
-import { removeTempTree } from './support/temp-dir.mts'
+} from '#shared/types/progression.ts'
+import { tempDirectory } from './support/temp-dir.mts'
+import type { TestContext } from 'node:test'
 
 function event(state: 'thinking' | 'tool-running' | 'success' | 'error', timestamp: number, sessionId = 'session-1') {
   return {
@@ -21,15 +21,14 @@ function event(state: 'thinking' | 'tool-running' | 'success' | 'error', timesta
   }
 }
 
-function withStore<T>(work: (store: ProgressionStore, path: string) => T): T {
-  const directory = mkdtempSync(join(tmpdir(), 'agent-pets-progression-'))
+function withStore<T>(t: TestContext, work: (store: ProgressionStore, path: string) => T): T {
+  const directory = tempDirectory(t, 'agent-pets-progression-')
   const path = join(directory, 'progression.sqlite')
   const store = new ProgressionStore(path, { now: () => 1_700_000_000_000 })
   try {
     return work(store, path)
   } finally {
     store.close()
-    removeTempTree(directory)
   }
 }
 
@@ -43,8 +42,8 @@ test('progression policy derives levels and evolution without floating point sta
   assert.equal(evolutionStageForLevel(35), 'master')
 })
 
-test('completed sessions award XP once and survive restart', () => {
-  const directory = mkdtempSync(join(tmpdir(), 'agent-pets-progression-restart-'))
+test('completed sessions award XP once and survive restart', (t) => {
+  const directory = tempDirectory(t, 'agent-pets-progression-restart-')
   const path = join(directory, 'progression.sqlite')
   const first = new ProgressionStore(path)
   const firstResult = first.handleEvent(event('success', Date.now()))
@@ -57,19 +56,18 @@ test('completed sessions award XP once and survive restart', () => {
   assert.equal(duplicate.awards.length, 0)
   assert.equal(duplicate.snapshot.totalXp, 30)
   second.close()
-  removeTempTree(directory)
 })
 
-test('failed sessions do not award permanent XP', () => {
-  withStore((store) => {
+test('failed sessions do not award permanent XP', (t) => {
+  withStore(t, (store) => {
     const result = store.handleEvent(event('error', Date.now()))
     assert.equal(result.awards.length, 0)
     assert.equal(result.snapshot.totalXp, 0)
   })
 })
 
-test('observed active time is capped per session and idempotent', () => {
-  withStore((store) => {
+test('observed active time is capped per session and idempotent', (t) => {
+  withStore(t, (store) => {
     const start = 1_700_000_000_000
     store.handleEvent(event('thinking', start, 'active-session'))
     let result = store.handleEvent(event('tool-running', start + 5 * 60 * 1000, 'active-session'))
@@ -85,8 +83,8 @@ test('observed active time is capped per session and idempotent', () => {
   })
 })
 
-test('streak increments only on the next local day', () => {
-  withStore((store) => {
+test('streak increments only on the next local day', (t) => {
+  withStore(t, (store) => {
     const dayOne = new Date(2026, 0, 1, 12).getTime()
     const dayTwo = new Date(2026, 0, 2, 12).getTime()
     const first = store.handleEvent(event('success', dayOne, 'day-one'))
@@ -100,8 +98,8 @@ test('streak increments only on the next local day', () => {
   })
 })
 
-test('project routing snapshots XP to the routed pet and keeps route changes separate', () => {
-  withStore((store) => {
+test('project routing snapshots XP to the routed pet and keeps route changes separate', (t) => {
+  withStore(t, (store) => {
     const projectA = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
     const projectB = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
     const first = store.handleEvent({
@@ -121,8 +119,8 @@ test('project routing snapshots XP to the routed pet and keeps route changes sep
   })
 })
 
-test('a success event reports each award plus the level boundary it crossed', () => {
-  withStore(store => {
+test('a success event reports each award plus the level boundary it crossed', (t) => {
+  withStore(t, store => {
     const result = store.handleEvent(event('success', 1_700_000_000_000))
     assert.deepEqual(result.awards.map(award => award.ruleId).sort(), [
       'v1.first-completion-of-day',
@@ -134,10 +132,10 @@ test('a success event reports each award plus the level boundary it crossed', ()
   })
 })
 
-test('insights expose today XP, the claimed daily bonus, recent ledger and a pace estimate', () => {
+test('insights expose today XP, the claimed daily bonus, recent ledger and a pace estimate', (t) => {
   const day = 24 * 60 * 60 * 1000
   const base = 1_700_000_000_000
-  const directory = mkdtempSync(join(tmpdir(), 'agent-pets-progression-insights-'))
+  const directory = tempDirectory(t, 'agent-pets-progression-insights-')
   let now = base
   const store = new ProgressionStore(join(directory, 'progression.sqlite'), { now: () => now })
   try {
@@ -155,12 +153,11 @@ test('insights expose today XP, the claimed daily bonus, recent ledger and a pac
     assert.equal(store.getRecentLedger('aang-airbender', 1).length, 1)
   } finally {
     store.close()
-    removeTempTree(directory)
   }
 })
 
-test('a late event for an earlier day pays XP but never resets the streak', () => {
-  const directory = mkdtempSync(join(tmpdir(), 'agent-pets-progression-late-'))
+test('a late event for an earlier day pays XP but never resets the streak', (t) => {
+  const directory = tempDirectory(t, 'agent-pets-progression-late-')
   const day = 24 * 60 * 60 * 1000
   const base = Date.UTC(2026, 2, 10, 12)
   const store = new ProgressionStore(join(directory, 'progression.sqlite'), { now: () => base + 3 * day })
@@ -175,12 +172,11 @@ test('a late event for an earlier day pays XP but never resets the streak', () =
     assert.equal(late.snapshot.lastActiveLocalDate, head.lastActiveLocalDate)
   } finally {
     store.close()
-    removeTempTree(directory)
   }
 })
 
-test('streak continues across a DST change when days are identified by local date', () => {
-  const directory = mkdtempSync(join(tmpdir(), 'agent-pets-progression-dst-'))
+test('streak continues across a DST change when days are identified by local date', (t) => {
+  const directory = tempDirectory(t, 'agent-pets-progression-dst-')
   const dates = ['2026-03-07', '2026-03-08', '2026-03-09']
   const store = new ProgressionStore(join(directory, 'progression.sqlite'), {
     now: () => 0,
@@ -192,12 +188,11 @@ test('streak continues across a DST change when days are identified by local dat
     assert.equal(last.currentStreak, 3)
   } finally {
     store.close()
-    removeTempTree(directory)
   }
 })
 
-test('integration test events from the Setup Wizard never award XP', () => {
-  withStore((store) => {
+test('integration test events from the Setup Wizard never award XP', (t) => {
+  withStore(t, (store) => {
     const before = store.getSnapshot('default')
     const result = store.handleEvent({
       ...event('success', 1_700_000_000_000, 'agent-pets-test-codex-1'),
@@ -208,8 +203,8 @@ test('integration test events from the Setup Wizard never award XP', () => {
   })
 })
 
-test('progression DB uses WAL + synchronous=NORMAL and ensurePet writes each pet only once', () => {
-  withStore((store) => {
+test('progression DB uses WAL + synchronous=NORMAL and ensurePet writes each pet only once', (t) => {
+  withStore(t, (store) => {
     assert.deepEqual(store.getPragmaState(), { journalMode: 'wal', synchronous: 1 })
     const db = (store as unknown as { database: { prepare(sql: string): { get(): Record<string, number> } } }).database
     const changes = () => Number(db.prepare('SELECT total_changes() AS n').get().n)
@@ -220,8 +215,8 @@ test('progression DB uses WAL + synchronous=NORMAL and ensurePet writes each pet
   })
 })
 
-test('heartbeat snapshot reuse is identical to a fresh read and XP stays idempotent', () => {
-  withStore((store) => {
+test('heartbeat snapshot reuse is identical to a fresh read and XP stays idempotent', (t) => {
+  withStore(t, (store) => {
     const start = 1_700_000_000_000
     store.handleEvent(event('thinking', start, 'hb'))
     const beat = store.handleEvent(event('tool-running', start + 60_000, 'hb'))
@@ -242,8 +237,8 @@ test('heartbeat snapshot reuse is identical to a fresh read and XP stays idempot
   })
 })
 
-test('stale session activity is pruned without changing XP or allowing double payment', () => {
-  const directory = mkdtempSync(join(tmpdir(), 'agent-pets-progression-prune-'))
+test('stale session activity is pruned without changing XP or allowing double payment', (t) => {
+  const directory = tempDirectory(t, 'agent-pets-progression-prune-')
   const path = join(directory, 'progression.sqlite')
   let clock = 1_700_000_000_000
   const store = new ProgressionStore(path, { now: () => clock })
@@ -268,6 +263,25 @@ test('stale session activity is pruned without changing XP or allowing double pa
     assert.equal(work('old', clock), beforeTotal)
   } finally {
     store.close()
-    removeTempTree(directory)
   }
+})
+
+test('v2 migration scopes old idempotency keys to their pet, so a replayed event pays nothing', (t) => {
+  const file = join(tempDirectory(t, 'agent-pets-progression-v2-'), 'progression.sqlite')
+  const completed = event('success', 1_700_000_000_000)
+  const first = new ProgressionStore(file, { now: () => 1_700_000_000_000 })
+  assert.ok(first.handleEvent(completed, 'wolf').awards.length > 0)
+  first.close()
+  const raw = new DatabaseSync(file)
+  raw.exec("UPDATE xp_ledger SET idempotency_key = substr(idempotency_key, length(pet_id) + 2); DELETE FROM schema_migrations WHERE version = 2;")
+  raw.close()
+
+  const migrated = new ProgressionStore(file, { now: () => 1_700_000_000_000 })
+  t.after(() => migrated.close())
+  assert.deepEqual(migrated.handleEvent(completed, 'wolf').awards, [])
+  const check = new DatabaseSync(file)
+  const keys = check.prepare('SELECT pet_id, idempotency_key FROM xp_ledger').all()
+  check.close()
+  assert.ok(keys.length > 0)
+  for (const row of keys) assert.ok(String(row.idempotency_key).startsWith(`${row.pet_id}:`), String(row.idempotency_key))
 })

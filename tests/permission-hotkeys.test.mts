@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { attachHotkeyInfo, PermissionHotkeys, permissionHotkeyLabels } from '../electron/permission-hotkeys.ts'
-import type { PermissionRequestView } from '../src/types/permission.ts'
+import type { PermissionRequestView } from '#shared/types/permission.ts'
 import { makePermissionRequestView } from './support/permission-request-view.mts'
 
 function view(overrides: Partial<PermissionRequestView> = {}): PermissionRequestView {

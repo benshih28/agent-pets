@@ -1,4 +1,4 @@
-import type { AchievementView } from '../types/achievement.ts'
+import type { AchievementView } from '#shared/types/achievement.ts'
 
 export type AchievementFilter = 'all' | 'progress' | 'unlocked'
 

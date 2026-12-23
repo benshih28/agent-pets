@@ -6,7 +6,7 @@ Full audit and rationale: [UI-Audit-And-Redesign-Plan.zh-TW.md](../../../../docs
 
 ## Rule: no bare hex or rgba(), no naked font-size
 
-Every colour, font size, spacing, radius, and shadow in a component `<style>` block must be a `var(--token)` from `src/styles/tokens.css`. A literal `#8b9cf7` or `rgba(139, 156, 247, 0.15)` in a new `.vue` file cannot follow the theme, and `pnpm check:design:strict` fails on it in CI.
+Every colour, font size, spacing, radius, and shadow in a component `<style>` block must be a `var(--token)` from `shared/styles/tokens.css`. A literal `#8b9cf7` or `rgba(139, 156, 247, 0.15)` in a new `.vue` file cannot follow the theme, and `pnpm check:design:strict` fails on it in CI.
 
 If the colour/size you need does not have a token yet, add one to `tokens.css` with a name that says what it is for (comment only when the name cannot) rather than inlining a literal. Keep the token count small — reuse an existing token before adding a near-duplicate.
 
@@ -83,7 +83,7 @@ Token tables and what each `check:design` field means: [docs/dev/design-tokens.m
 
 - Spacing: `--space-1`…`--space-5` (4/8/12/16/24px) plus the half steps `--space-0-5` (2px), `--space-1-5` (6px), `--space-2-5` (10px) for dense label stacks and pill padding. A margin/padding/gap px that equals any `--space-*` value must use the token (`literal-spacing`). Off-scale optical nudges (1px, 3px, 5px, 7px …) and negative margins stay literal; `check:design --verbose` lists them as `raw-spacing`. Values inside `calc()`/`max()` (the pet window's `--pet-scale` formulas) are not checked.
 - Motion: every `transition` uses `--transition-fast/base/slow` (`literal-transition` fails otherwise). Keyframe durations that repeat with one meaning are tokens — `--duration-spin` (loading spinner turn), `--duration-attention` (pet-window attention pulse), `--duration-breathe` (idle/offline breathing loop) and `--duration-glance` (cursor look left/right); one-off decorative animations (sprite reactions) keep their literal and show up as `raw-motion`. Curves are `--ease-standard` and `--ease-overshoot`; a literal `cubic-bezier()` fails (`literal-easing`). Keyword easings (`ease-in-out`, `linear`) are fine.
-- A duration that must match a script timer comes from the script: the permission countdown sets its width transition from `PERMISSION_CLOCK_INTERVAL_MS` (`usePermissionClock.ts`); the pet reaction mark and the settings section flash set `--pet-mark-duration` / `--settings-flash-duration` inline from `REACTION_MARK_MS` / `SECTION_FLASH_MS`.
+- A duration that must match a script timer comes from the script: the permission countdown sets its width transition from `NOW_INTERVAL_MS` (`useNow.ts`); the pet reaction mark and the settings section flash set `--pet-mark-duration` / `--settings-flash-duration` inline from `REACTION_MARK_MS` / `SECTION_FLASH_MS`.
 - Reduced motion: `tokens.css` zeroes every `--transition-*` and `--duration-*` under `prefers-reduced-motion` and stops all other animations with one universal rule (`tests/design-motion-tokens.test.mts` checks both). Script-driven motion reads `useReducedMotion()`.
 - None of the half steps or `--duration-*`/`--ease-overshoot` are part of the plugin token table; plugin pages can see them in the shared `tokens.css` but must not rely on them.
 

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
-const root = join(import.meta.dirname, '..', 'src', 'locales')
+const root = join(import.meta.dirname, '..', 'shared', 'locales')
 const read = (p: string): Record<string, string> => JSON.parse(readFileSync(p, 'utf8'))
 const domains = readdirSync(root).filter((d) => statSync(join(root, d)).isDirectory())
 
@@ -33,7 +33,6 @@ test('every panel-domain key is referenced by the renderer source', () => {
   const walk = (dir: string) => {
     for (const name of readdirSync(dir)) {
       const full = join(dir, name)
-      if (full.includes(`${join('src', 'locales')}`)) continue
       if (statSync(full).isDirectory()) walk(full)
       else if (/\.(vue|ts)$/.test(name)) files.push(full)
     }
@@ -46,11 +45,12 @@ test('every panel-domain key is referenced by the renderer source', () => {
 })
 
 test('every theme-editor key is used: literally, or through the colour, pill, state and font tables', async () => {
-  const { USER_PANEL_THEME_COLOR_KEYS, USER_PANEL_THEME_FONT_STACK_IDS, USER_PANEL_THEME_PET_STATUS_KEYS } = await import('../src/types/panel-theme-user.ts')
+  const { USER_PANEL_THEME_COLOR_KEYS, USER_PANEL_THEME_FONT_STACK_IDS, USER_PANEL_THEME_PET_STATUS_KEYS } = await import('#shared/types/panel-theme-user.ts')
   const sourceRoot = join(import.meta.dirname, '..', 'src', 'components', 'panel-theme')
   const text = [
     ...readdirSync(sourceRoot).filter(name => name.endsWith('.vue')).map(name => readFileSync(join(sourceRoot, name), 'utf8')),
     readFileSync(join(import.meta.dirname, '..', 'src', 'utils', 'panel-theme-issue-text.ts'), 'utf8'),
+    readFileSync(join(import.meta.dirname, '..', 'src', 'composables', 'usePanelThemeEditor.ts'), 'utf8'),
   ].join('\n')
   const dynamic = new Set<string>([
     ...USER_PANEL_THEME_COLOR_KEYS.flatMap(key => [`themeEditor.key.${key}`, `themeEditor.usage.${key}`]),
@@ -62,5 +62,38 @@ test('every theme-editor key is used: literally, or through the colour, pill, st
   for (const key of dynamic) assert.ok(keys.includes(key), `missing ${key}`)
   for (const id of USER_PANEL_THEME_FONT_STACK_IDS) assert.ok(text.includes(`'themeEditor.font.${id}'`), `font label ${id}`)
   const unused = keys.filter(key => !dynamic.has(key) && !text.includes(`'${key}'`))
+  assert.deepEqual(unused, [])
+})
+
+// 原始碼裡用樣板字串組出來的 key；`template` 必須仍在原始碼中，避免過期的豁免。
+const DYNAMIC_KEYS: ReadonlyArray<{ template: string; keys: RegExp }> = [
+  { template: 'reliability.server.name.${', keys: /^reliability\.server\.name\./ },
+  { template: 'onboarding.outcome.${', keys: /^onboarding\.outcome\./ },
+  { template: 'plugins.cap.${', keys: /^plugins\.cap\./ },
+  { template: 'design.theme.${', keys: /^design\.theme\.(auto|light|dark)$/ },
+  { template: '} does not point to a usable folder, so nothing was written.', keys: / does not point to a usable folder, so nothing was written\.$/ },
+  { template: 'Project MCP registry supports at most ${', keys: /^Project MCP registry supports at most \d+ projects$/ },
+  { template: 'Spritesheet needs at least ${', keys: /^Spritesheet needs at least \d+ animation rows$/ },
+  { template: 'Spritesheet size must be a multiple of the ${', keys: /^Spritesheet size must be a multiple of the .+ and within the maximum dimensions$/ },
+]
+
+test('every UI and backend-error key outside the theme editor is referenced by the source', () => {
+  const files: string[] = []
+  const walk = (dir: string) => {
+    for (const name of readdirSync(dir)) {
+      const full = join(dir, name)
+      if (full === root || name === 'node_modules') continue
+      if (statSync(full).isDirectory()) walk(full)
+      else if (/\.(vue|ts|mts|js|mjs|cjs)$/.test(name)) files.push(full)
+    }
+  }
+  for (const dir of ['src', 'electron', 'shared', 'integrations', 'scripts']) walk(join(import.meta.dirname, '..', dir))
+  const text = files.map((file) => readFileSync(file, 'utf8')).join('\n')
+  for (const { template } of DYNAMIC_KEYS) assert.ok(text.includes(template), `stale dynamic key pattern: ${template}`)
+
+  const literal = (key: string) => ['\'', '"', '`'].some((quote) => text.includes(`${quote}${key}${quote}`))
+  const catalogs = ['errors.zh-TW.json', 'zh-TW.json', ...domains.filter((domain) => domain !== 'themeEditor').map((domain) => `${domain}/zh-TW.json`)]
+  const unused = catalogs.flatMap((file) => Object.keys(read(join(root, file))))
+    .filter((key) => !literal(key) && !literal(key.replace(/\.(one|other)$/, '')) && !DYNAMIC_KEYS.some((entry) => entry.keys.test(key)))
   assert.deepEqual(unused, [])
 })

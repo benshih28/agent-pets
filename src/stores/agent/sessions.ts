@@ -1,16 +1,19 @@
-import type { AgentSession, AgentSource, AgentState, AgentStatusEvent } from '@/types/agent'
-import { AGENT_STATE_POLICY, isAgentState, isQuotaCapableSource } from '@/types/agent'
-import { isHostAppId, type AgentHost } from '@/types/host-app'
-import type { SessionJumpAction, SessionJumpResult } from '@/types/session-jump'
-import type { SoundCue } from '@/types/sound'
-import { AgentSessionIndex } from '@/utils/agent-session-index'
-import { AGENT_STATE_PRESENTATION } from '@/utils/agent-state-presentation'
-import { SESSION_REMOVE_MS, sessionLifecycleAction } from '@/utils/session-lifecycle'
-import { shouldPlaySuccessSound } from '@/utils/sound-policy'
-import type { usePetMood } from '@/stores/agent/mood'
-import { isUrgentForPresentation } from '@/stores/agent/presentation'
-import type { useToastQueue } from '@/stores/agent/toast'
-import type { useUnreadAlerts } from '@/stores/agent/unread-alerts'
+import type { AgentSession, AgentSource, AgentState, AgentStatusEvent } from '#shared/types/agent.ts'
+import { AGENT_STATE_POLICY, isAgentState, isIntegrationTestEvent, isQuotaCapableSource } from '#shared/types/agent.ts'
+import { isHostAppId, type AgentHost } from '#shared/types/host-app.ts'
+import type { SessionJumpAction, SessionJumpResult } from '#shared/types/session-jump.ts'
+import { backend } from '#src/backend.ts'
+import { evictionCandidate } from '#src/utils/session-eviction.ts'
+import { AGENT_STATE_PRESENTATION } from '#src/utils/agent-state-presentation.ts'
+import { agentSessionKey } from '#shared/utils/session-key.ts'
+import { SESSION_REMOVE_MS, sessionLifecycleAction } from '#shared/utils/session-lifecycle.ts'
+import { shouldPlaySuccessSound } from '#src/utils/sound-policy.ts'
+import type { usePetMood } from '#src/stores/agent/mood.ts'
+import { isUrgentForPresentation } from '#src/stores/agent/presentation.ts'
+import type { useSoundCues } from '#src/stores/agent/sound-cues.ts'
+import type { useToastQueue } from '#src/stores/agent/toast.ts'
+import type { useUnreadAlerts } from '#src/stores/agent/unread-alerts.ts'
+import type { ViewSession } from '#src/stores/agent/session-views.ts'
 
 const MAX_SESSION_COUNT = 200
 
@@ -23,40 +26,53 @@ function sanitizeHost(value: unknown): AgentHost | undefined {
 }
 
 export interface SessionsDeps {
-  sessionsByKey: Map<string, AgentSession>
+  sessionsByKey: Map<string, ViewSession>
   petMood: ReturnType<typeof usePetMood>
   showToast: ReturnType<typeof useToastQueue>['showToast']
   unreadAlerts: Pick<ReturnType<typeof useUnreadAlerts>, 'noteUnreadResult' | 'scheduleWaitingInputReminder' | 'cancelWaitingInputReminder'>
   clearPresentation: () => void
+  emitCue: ReturnType<typeof useSoundCues>['emitCue']
   markQuotaStale: () => void
-  forgetDismissedNotice: (key: string) => void
   /** 權限模組在 session 之後才建立，所以用函式延後解析。 */
   hasPendingPermission: () => boolean
 }
 
 export function useSessions(deps: SessionsDeps) {
   const { sessionsByKey, petMood, showToast, unreadAlerts } = deps
-  const sessionIndex = new AgentSessionIndex(sessionsByKey)
   const quietSettledFrom = new Map<string, AgentState>()
 
-  function getSessionKey(source: AgentSource, sessionId: string): string {
-    return `${source}:${sessionId}`
+  // 忘掉一個 session 只有這一條路；session 物件上的欄位跟著物件消失。
+  function forgetSession(key: string): void {
+    sessionsByKey.delete(key)
+    petMood.forgetTask(key)
+    quietSettledFrom.delete(key)
+    unreadAlerts.cancelWaitingInputReminder(key)
   }
 
-  // 兩個視窗都跑同一份 store，音效只能由其中一個發出，否則會播兩次；所以只回傳 cue，由 App.vue 決定播不播。
-  function handleEvent(event: AgentStatusEvent): SoundCue | null {
-    const key = getSessionKey(event.source, event.sessionId)
-    const existing = sessionIndex.get(key)
+  function addSession(session: ViewSession): void {
+    if (sessionsByKey.size >= MAX_SESSION_COUNT) {
+      const victim = evictionCandidate(sessionsByKey.values())
+      if (victim) forgetSession(victim.key)
+    }
+    sessionsByKey.set(session.key, session)
+  }
+
+  function handleEvent(event: AgentStatusEvent): void {
+    const key = agentSessionKey(event)
+    const existing = sessionsByKey.get(key)
     const prevState = existing?.state
     const host = sanitizeHost(event.host)
 
-    if (event.originalEvent === 'AgentPetsIntegrationTest' && event.state === 'offline') {
-      removeSession(key)
-      return null
+    if (isIntegrationTestEvent(event) && event.state === 'offline') {
+      forgetSession(key)
+      return
     }
 
     if (existing) {
-      if (event.state !== prevState) existing.stateChangedAt = event.timestamp
+      if (event.state !== prevState) {
+        existing.stateChangedAt = event.timestamp
+        delete existing.noticeDismissed
+      }
       existing.state = event.state
       existing.lastSeenAt = event.timestamp
       existing.project = event.project
@@ -65,9 +81,8 @@ export function useSessions(deps: SessionsDeps) {
       existing.toolName = event.toolName
       existing.permissionNotice = event.permissionNotice
       if (host) existing.host = host
-      sessionIndex.updatePriority(key, event.state, event.timestamp)
     } else {
-      const evicted = sessionIndex.upsert({
+      addSession({
         key,
         source: event.source,
         sessionId: event.sessionId,
@@ -81,8 +96,7 @@ export function useSessions(deps: SessionsDeps) {
         toolName: event.toolName,
         permissionNotice: event.permissionNotice,
         ...(host ? { host } : {}),
-      }, MAX_SESSION_COUNT)
-      if (evicted) petMood.forgetTask(evicted.key)
+      })
     }
 
     if (isUrgentForPresentation(event.state)) deps.clearPresentation()
@@ -111,37 +125,30 @@ export function useSessions(deps: SessionsDeps) {
       )
       unreadAlerts.noteUnreadResult(event.state)
       petMood.rewardOutcome(event.state)
-      if (event.state === 'success' && !shouldPlaySuccessSound(taskElapsedMs)) return null
-      return AGENT_STATE_PRESENTATION[event.state].cue
+      if (event.state !== 'success' || shouldPlaySuccessSound(taskElapsedMs)) deps.emitCue(AGENT_STATE_PRESENTATION[event.state].cue)
+      return
     }
-
-    if (event.state !== 'waiting-permission') deps.forgetDismissedNotice(key)
 
     if (event.state === 'waiting-permission' && prevState !== 'waiting-permission') {
-      return AGENT_STATE_PRESENTATION['waiting-permission'].cue
+      deps.emitCue(AGENT_STATE_PRESENTATION['waiting-permission'].cue)
     }
-
-    return null
   }
 
   // 只改顯示：不發通知、不播音效、不動 lastSeenAt，下一個真實事件會直接蓋過。
   function sweepQuietSessions() {
     const now = Date.now()
     const hasPendingPermission = deps.hasPendingPermission()
-    for (const session of [...sessionIndex.values()]) {
+    for (const session of [...sessionsByKey.values()]) {
       const next = sessionLifecycleAction(session, now, { hasPendingPermission })
       if (next === null) continue
-      unreadAlerts.cancelWaitingInputReminder(session.key)
       if (next === 'remove') {
-        sessionIndex.delete(session.key)
-        petMood.forgetTask(session.key)
-        quietSettledFrom.delete(session.key)
+        forgetSession(session.key)
         continue
       }
+      unreadAlerts.cancelWaitingInputReminder(session.key)
       if (!quietSettledFrom.has(session.key)) quietSettledFrom.set(session.key, session.state)
       session.state = next
       session.permissionNotice = undefined
-      sessionIndex.updatePriority(session.key, session.state, session.lastSeenAt)
       // 降到閒置時工作可能還在跑，保留計時；判定程序不在了才放掉。
       if (AGENT_STATE_POLICY[next].historyOutcome === 'cancelled') petMood.forgetTask(session.key)
     }
@@ -159,10 +166,10 @@ export function useSessions(deps: SessionsDeps) {
       if (!isAgentState(entry.state)) continue
       if (typeof entry.lastSeenAt !== 'number' || !Number.isFinite(entry.lastSeenAt)) continue
       if (now - entry.lastSeenAt > SESSION_REMOVE_MS) continue
-      const key = getSessionKey(entry.source as AgentSource, entry.sessionId)
-      if (sessionIndex.get(key)) continue
+      const key = agentSessionKey({ source: entry.source, sessionId: entry.sessionId })
+      if (sessionsByKey.has(key)) continue
       const restoredHost = sanitizeHost(entry.host)
-      sessionIndex.upsert({
+      addSession({
         key,
         source: entry.source as AgentSource,
         sessionId: entry.sessionId,
@@ -175,38 +182,26 @@ export function useSessions(deps: SessionsDeps) {
         stateChangedAt: typeof entry.stateChangedAt === 'number' && Number.isFinite(entry.stateChangedAt) ? entry.stateChangedAt : entry.lastSeenAt,
         toolName: typeof entry.toolName === 'string' ? entry.toolName : undefined,
         ...(restoredHost ? { host: restoredHost } : {}),
-      }, MAX_SESSION_COUNT)
+      })
       restored += 1
     }
     return restored
   }
 
-  function removeSession(key: string) {
-    quietSettledFrom.delete(key)
-    unreadAlerts.cancelWaitingInputReminder(key)
-    sessionIndex.delete(key)
-    petMood.forgetTask(key)
-  }
-
   function clearOfflineSessions() {
-    for (const session of [...sessionIndex.values()]) {
-      if (session.state === 'offline') {
-        quietSettledFrom.delete(session.key)
-        sessionIndex.delete(session.key)
-        petMood.forgetTask(session.key)
-      }
+    for (const session of [...sessionsByKey.values()]) {
+      if (session.state === 'offline') forgetSession(session.key)
     }
   }
-  // The broker's agentId is the literal AgentSource string, so a request and the session it blocks share getSessionKey().
   function settleWaitingPermission(agentId: string, sessionId: string): void {
-    const key = getSessionKey(agentId as AgentSource, sessionId)
-    const session = sessionIndex.get(key)
+    // broker 的 agentId 就是 AgentSource 字串，請求與它卡住的 session 用同一個 key。
+    const key = agentSessionKey({ source: agentId, sessionId })
+    const session = sessionsByKey.get(key)
     if (!session || session.state !== 'waiting-permission') return
     // Codex/Claude may never send a follow-up hook event after the request resolves; without this
     // the pet stays on "Waiting Permission". Visual-only fallback: any real event overwrites it.
     session.state = 'idle'
     session.permissionNotice = undefined
-    sessionIndex.updatePriority(key, session.state, session.lastSeenAt)
   }
 
   function sessionByKey(key: string): AgentSession | undefined {
@@ -215,24 +210,21 @@ export function useSessions(deps: SessionsDeps) {
 
   /** The main process holds the path and app id. */
   async function runSessionJump(key: string, action: SessionJumpAction): Promise<SessionJumpResult> {
-    const session = sessionIndex.get(key)
-    const run = window.electronAPI?.runSessionJump
-    if (!session || !run) return { ok: false, error: 'unknown_session' }
+    const session = sessionsByKey.get(key)
+    const api = backend()
+    if (!session || !api) return { ok: false, error: 'unknown_session' }
     try {
-      return await run({ action, source: session.source, sessionId: session.sessionId })
+      return await api.runSessionJump({ action, source: session.source, sessionId: session.sessionId })
     } catch {
       return { ok: false, error: 'failed' }
     }
   }
 
   return {
-    sessionIndex,
-    getSessionKey,
     handleEvent,
     cleanupStale: sweepQuietSessions,
     restoreSessionSnapshot,
-    handleSuccessTimeout: sweepQuietSessions,
-    removeSession,
+    removeSession: forgetSession,
     clearOfflineSessions,
     settleWaitingPermission,
     sessionByKey,

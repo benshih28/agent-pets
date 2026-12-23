@@ -47,11 +47,11 @@ test('the quota tooltip does not nest a backdrop-filter inside the glass status 
 })
 
 test('the pet permission bubble never grows past the reserved headroom, so the source and risk badge stay on screen', async () => {
-  const { QUOTA_TOOLTIP_HEADROOM_H } = await import('../src/utils/pet-window-size.ts')
+  const { QUOTA_TOOLTIP_HEADROOM_H } = await import('#shared/utils/pet-window-size.ts')
   const { PET_WINDOW_HEADROOM_PX } = await import('../electron/pet-drag.ts')
   assert.equal(PET_WINDOW_HEADROOM_PX, QUOTA_TOOLTIP_HEADROOM_H)
   assert.match(readFileSync('electron/main/panel-geometry.ts', 'utf8'), /petHeadroom: QUOTA_TOOLTIP_HEADROOM_H,/)
-  assert.match(readFileSync('src/styles/tokens.css', 'utf8'), new RegExp(`--pet-bubble-headroom: ${QUOTA_TOOLTIP_HEADROOM_H}px;`))
+  assert.match(readFileSync('shared/styles/tokens.css', 'utf8'), new RegExp(`--pet-bubble-headroom: ${QUOTA_TOOLTIP_HEADROOM_H}px;`))
   const bubble = readFileSync('src/components/permission/PermissionBubble.css', 'utf8')
   assert.match(bubble, /\.permission-request \{[^}]*max-height: calc\(var\(--pet-bubble-headroom\) - 4px\);[^}]*flex-direction: column;/)
   assert.match(bubble, /\.permission-request > \* \{\n {2}flex: none;\n\}/)

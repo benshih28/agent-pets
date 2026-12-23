@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto'
 import { isIP } from 'node:net'
 import { validatePluginNetUrl } from './plugin-net.ts'
-import type { PluginCatalogDocument, PluginCatalogPlugin, PluginCatalogVersion } from '../src/types/plugin-catalog.ts'
-import type { PluginLocalizedText } from '../src/types/plugin.ts'
-import type { PluginCatalogError } from '../src/types/ipc.ts'
-import { isPluginId, isKeyFingerprint, isSemverCore } from '../src/types/id-patterns.ts'
-import { isRecord } from './value-guards.ts'
-export type { PluginCatalogError } from '../src/types/ipc.ts'
+import type { PluginCatalogDocument, PluginCatalogPlugin, PluginCatalogVersion } from '#shared/types/plugin-catalog.ts'
+import type { PluginLocalizedText } from '#shared/types/plugin.ts'
+import type { PluginCatalogError } from '#shared/types/ipc.ts'
+import { isPluginId, isKeyFingerprint, isSemverCore } from '#shared/types/id-patterns.ts'
+import { hasOnlyKeys, isRecord } from '#shared/utils/value-guards.ts'
+import { hasControlCharacter } from '#shared/utils/plain-text.ts'
+export type { PluginCatalogError } from '#shared/types/ipc.ts'
 
 export const PLUGIN_CATALOG_MAX_BYTES = 1024 * 1024
 export const PLUGIN_CATALOG_MAX_PLUGINS = 500
@@ -42,10 +43,6 @@ interface SemverParts {
 function transportErrorCode(error: unknown): string | null {
   return error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
     ? error.code : null
-}
-
-function hasOnlyKeys(value: Record<string, unknown>, allowed: Set<string>): boolean {
-  return Object.keys(value).every(key => allowed.has(key))
 }
 
 function parseSemver(value: unknown): SemverParts | null {
@@ -84,7 +81,7 @@ function semverPrecedenceKey(parts: SemverParts): string {
 
 function cleanText(value: unknown, maxLength: number): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= maxLength
-    && value.trim() === value && !/[\u0000-\u001f\u007f]/.test(value)
+    && value.trim() === value && !hasControlCharacter(value)
 }
 
 function parseLocalizedText(value: unknown, maxLength: number): PluginLocalizedText | null {
@@ -246,10 +243,6 @@ export function selectLatestCompatiblePluginVersion(
     if ((comparePluginSemver(version.version, latest.version) ?? -1) > 0) latest = version
   }
   return latest
-}
-
-export function isCatalogVersionNewer(installedVersion: unknown, catalogVersion: unknown): boolean {
-  return (comparePluginSemver(catalogVersion, installedVersion) ?? 0) > 0
 }
 
 export function catalogFingerprintMatches(expected: unknown, actual: unknown): boolean {

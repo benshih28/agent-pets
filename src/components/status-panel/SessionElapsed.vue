@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { useNow } from '@/composables/useNow'
-import { formatElapsed } from '@/utils/session-view'
+import { useNow } from '#src/composables/useNow.ts'
+import { formatElapsed } from '#src/utils/session-view.ts'
 
 const props = defineProps<{ since: number }>()
 const now = useNow()

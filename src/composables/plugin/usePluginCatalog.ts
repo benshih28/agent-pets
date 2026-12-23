@@ -1,7 +1,8 @@
 import { computed, ref, type ComputedRef } from 'vue'
-import { locale, t } from '@/i18n'
-import type { PluginCatalogPanelItem } from '@/types/plugin-catalog'
-import type { PluginBusyScopes, PluginPanelFeedback } from '@/composables/plugin/panel-deps'
+import { backend } from '#src/backend.ts'
+import { locale, t } from '#src/i18n.ts'
+import type { PluginCatalogPanelItem } from '#shared/types/plugin-catalog.ts'
+import type { PluginBusyScopes, PluginPanelFeedback } from '#src/composables/plugin/panel-deps.ts'
 
 export interface PluginCatalogDeps {
   onlineCatalogEnabled: ComputedRef<boolean>
@@ -51,7 +52,7 @@ export function usePluginCatalog(deps: PluginCatalogDeps) {
     setBusy(scope, true)
     catalogError.value = ''
     try {
-      const result = await window.electronAPI?.listPluginCatalog()
+      const result = await backend()?.listPluginCatalog()
       if (!result?.ok) {
         catalogError.value = result && !result.ok ? result.error : 'catalog_unavailable'
         return

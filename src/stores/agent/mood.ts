@@ -1,8 +1,8 @@
 import { ref } from 'vue'
-import type { AgentState, AgentStatusEvent } from '@/types/agent'
-import type { PresentationMood } from '@/types/presentation'
-import { readStored, writeStored } from '@/utils/local-storage'
-import { MOOD_BASELINE, MOOD_SYSTEM_VERSION, STORAGE_KEYS } from '@/utils/storage-keys'
+import { isLiveState, type AgentState, type AgentStatusEvent } from '#shared/types/agent.ts'
+import type { PresentationMood } from '#shared/types/presentation.ts'
+import { readStored, writeStored } from '#src/utils/local-storage.ts'
+import { MOOD_BASELINE, MOOD_SYSTEM_VERSION, STORAGE_KEYS } from '#src/utils/storage-keys.ts'
 
 const MOOD_SUCCESS_REWARD = 4
 const MOOD_ERROR_PENALTY = 6
@@ -11,9 +11,6 @@ const MOOD_TOOL_PROGRESS_CAP = 8
 const MOOD_TIME_INTERVAL_MS = 5 * 60_000
 const MOOD_TIME_PROGRESS_CAP = 4
 const PAT_DAILY_LIMIT = 5
-
-const WORKING_STATES: ReadonlySet<AgentState> = new Set(['thinking', 'tool-running', 'waiting-permission', 'waiting-input'])
-const TASK_END_STATES: ReadonlySet<AgentState> = new Set(['success', 'error', 'idle', 'offline'])
 
 interface MoodTaskProgress {
   startedAt: number
@@ -90,9 +87,9 @@ export function usePetMood() {
   function awardTaskProgress(event: AgentStatusEvent, key: string, prevState?: AgentState) {
     const eventAt = Number.isFinite(event.timestamp) ? event.timestamp : Date.now()
     const explicitTaskStart = event.originalEvent === 'UserPromptSubmit'
-    const resumedFromTerminal = prevState !== undefined && TASK_END_STATES.has(prevState)
+    const resumedFromTerminal = prevState !== undefined && !isLiveState(prevState)
 
-    if (explicitTaskStart || (WORKING_STATES.has(event.state) && (!taskProgress.has(key) || resumedFromTerminal))) {
+    if (explicitTaskStart || (isLiveState(event.state) && (!taskProgress.has(key) || resumedFromTerminal))) {
       taskProgress.set(key, { startedAt: eventAt, completedTools: 0, toolPoints: 0, timePoints: 0 })
     }
 
@@ -116,7 +113,7 @@ export function usePetMood() {
     progress.timePoints = earnedTimePoints
 
     if (reward > 0) adjustMood(reward)
-    if (TASK_END_STATES.has(event.state)) taskProgress.delete(key)
+    if (!isLiveState(event.state)) taskProgress.delete(key)
   }
 
   function rewardOutcome(state: 'success' | 'error') {

@@ -1,114 +1,27 @@
-import { createPluginPanelProtocolHandler, type PluginProtocolRequestLike } from './plugin-protocol.ts'
-import { pluginNoEgressProxy, PLUGIN_WEBRTC_IP_HANDLING_POLICY, type PluginNoEgressProxy } from './plugin-session-egress.ts'
-import { PLUGIN_PANEL_API_METHODS } from './plugin-panel-view-bridge.ts'
-import type { PluginPanelViewClosedEvent, PluginPanelViewCloseReason } from '../src/types/plugin.ts'
-import { isIpcErrorCode, PLUGIN_PANEL_IPC_ERROR_CODES } from '../src/types/ipc.ts'
-import { dispatchPluginUiMessage, PLUGIN_UI_MESSAGE_MAX_BYTES, PluginUiMessageGuard } from './plugin-ui-messages.ts'
-import { IPC_CHANNELS } from './ipc/channels.ts'
-import type { PluginThemeSnapshot } from '../src/types/plugin-theme.ts'
+import { createPluginPanelProtocolHandler } from './plugin-protocol.ts'
+import { isolatePluginContents, PLUGIN_WEB_PREFERENCES, PluginSessionIsolation } from './plugin-isolation.ts'
+import type { PluginPanelResult, PluginPanelViewCloseReason } from '#shared/types/plugin.ts'
+import { dispatchPluginUiMessage } from './plugin-ui-messages.ts'
+import { PLUGIN_IPC } from '#shared/ipc/plugin-contract.ts'
+import type { PluginThemeSnapshot } from '#shared/types/plugin-theme.ts'
 import { layoutPluginPanelView, type PluginPanelInsets, type PluginPanelSize } from './plugin-panel-window.ts'
-import { isPluginId, isUuidV4 } from '../src/types/id-patterns.ts'
-import { isRecord } from './value-guards.ts'
-import { PLUGIN_STORAGE_DIRECTORY_NAMES } from './plugin-storage-directory.ts'
+import { isPluginId, isUuidV4 } from '#shared/types/id-patterns.ts'
+import { isRecord } from '#shared/utils/value-guards.ts'
+import { PluginPanelOpenSequence } from './plugin-panel/open-sequence.ts'
+import {
+  checkPanelApiCall, errorResult, isPanelEntry, isPluginPanelResourceAllowed, isPluginStorageDirectory, isValidBounds, pluginPanelPartition,
+} from './plugin-panel/policy.ts'
+import type { PluginPanelNativeView, PluginPanelViewControllerOptions, PluginPanelViewDescriptor, PluginPanelViewParent } from './plugin-panel/types.ts'
 
-export const PLUGIN_PANEL_PARTITION_PREFIX = 'plugin-ui-'
-export const PLUGIN_PANEL_MESSAGE_MAX_BYTES = PLUGIN_UI_MESSAGE_MAX_BYTES
+export { isPluginPanelResourceAllowed, PLUGIN_PANEL_MESSAGE_MAX_BYTES, PLUGIN_PANEL_PARTITION_PREFIX, pluginPanelPartition } from './plugin-panel/policy.ts'
+export type * from './plugin-panel/types.ts'
 
-const PANEL_ENTRY_METHODS: ReadonlySet<string> = new Set(PLUGIN_PANEL_API_METHODS)
-const PANEL_ERROR_CODES: ReadonlySet<string> = new Set(PLUGIN_PANEL_IPC_ERROR_CODES)
-// 面板頁呼叫的參數個數是固定的；沒列在這裡的方法不檢查個數。
-const PANEL_ARG_COUNTS: Readonly<Record<string, number>> = {
-  'ui.postMessage': 1, 'links.openExternal': 2, 'ports.openInBrowser': 2, 'ports.terminate': 2, 'ports.list': 0,
-}
-
-export interface PluginPanelViewDescriptor {
-  pluginId: string
-  entry: string
-  /** `pluginStorageDirectoryName(manifest)`：面板分割區與儲存目錄同一個鍵，能列出連接埠的版本與能連網的版本不共用瀏覽器儲存。 */
-  storageDirectory: string
-  revision: string
-  openToken: number
-  bounds: { x: number; y: number; width: number; height: number }
-}
-
-export interface PluginPanelViewWebPreferences {
-  preload: string
-  sandbox: true
-  contextIsolation: true
-  nodeIntegration: false
-  webviewTag: false
-  webSecurity: true
-  partition: string
-  devTools: false
-}
-
-export interface PluginPanelViewCancelableEvent {
-  preventDefault: () => void
-}
-
-export interface PluginPanelViewSession {
-  protocol: {
-    handle: (scheme: string, handler: (request: PluginProtocolRequestLike) => Response | Promise<Response>) => void | Promise<void>
-  }
-  webRequest: {
-    onBeforeRequest: (
-      filter: { urls: string[] },
-      listener: (details: { url: string; method?: string }, callback: (decision: { cancel: boolean }) => void) => void,
-    ) => void
-  }
-  setPermissionRequestHandler: (handler: (contents: unknown, permission: string, callback: (allowed: boolean) => void) => void) => void
-  setPermissionCheckHandler: (handler: (...args: unknown[]) => boolean) => void
-  setProxy: (config: PluginNoEgressProxy) => Promise<void>
-  on: (event: 'will-download', listener: (event: PluginPanelViewCancelableEvent) => void) => void
-}
-
-export interface PluginPanelViewWebContents {
-  setWebRTCIPHandlingPolicy: (policy: typeof PLUGIN_WEBRTC_IP_HANDLING_POLICY) => void
-  setWindowOpenHandler: (handler: () => { action: 'deny' }) => void
-  on: (event: string, listener: (event?: PluginPanelViewCancelableEvent) => void) => void
-  loadURL: (url: string) => Promise<void>
-  send: (channel: string, ...args: unknown[]) => void
-  destroy: () => void
-  isDestroyed: () => boolean
-}
-
-export interface PluginPanelNativeView {
-  webContents: PluginPanelViewWebContents
-  setBounds: (bounds: { x: number; y: number; width: number; height: number }) => void
-  setVisible: (visible: boolean) => void
-}
-
-export interface PluginPanelViewParent {
-  isDestroyed: () => boolean
-  isVisible: () => boolean
-  addChildView: (view: PluginPanelNativeView) => void
-  removeChildView: (view: PluginPanelNativeView) => void
-}
-
-export interface PluginPanelViewControllerOptions {
-  preloadPath: string
-  tokensCss: string
-  getParentWindow: () => PluginPanelViewParent | null
-  createSession: (partition: string) => PluginPanelViewSession
-  createView: (options: { webPreferences: PluginPanelViewWebPreferences }) => PluginPanelNativeView
-  createToken: (pluginId: string) => string
-  revokeToken: (pluginId: string, token: string) => void
-  pluginRootForToken: (token: string) => string | null
-  messageGuard: PluginUiMessageGuard
-  onApiRequest: (pluginId: string, request: { id: string; method: string; args: unknown[] }) => unknown | Promise<unknown>
-  getThemeSnapshot?: () => PluginThemeSnapshot | null
-  onClosed?: (event: PluginPanelViewClosedEvent) => void
-  onBlockedRequest?: (url: string) => void
-  ackTimeoutMs?: number
-  loadTimeoutMs?: number
-}
-
-interface ActivePanelView {
+interface ActivePanelView<View extends PluginPanelNativeView> {
   pluginId: string
   revision: string
   token: string
-  parent: PluginPanelViewParent
-  view: PluginPanelNativeView
+  parent: PluginPanelViewParent<View>
+  view: View
   openToken: number
   attached: boolean
   acknowledged: boolean
@@ -116,98 +29,38 @@ interface ActivePanelView {
   insets: PluginPanelInsets | null
 }
 
-function isPanelEntry(value: unknown): value is string {
-  if (typeof value !== 'string' || value.length === 0 || value.length > 512 || value.startsWith('/')
-    || value.includes('\\') || value.includes(':')) return false
-  const segments = value.split('/')
-  return segments.every(segment => segment.length > 0 && segment !== '.' && segment !== '..')
-    && value.toLowerCase().endsWith('.html')
-}
-
-function safePanelUrl(urlValue: string, token: string | null): boolean {
-  if (!token || !isUuidV4(token)) return false
-  try {
-    const url = new URL(urlValue)
-    if (url.protocol !== 'agent-pets:' || url.hostname !== 'plugin' || url.username || url.password || url.port
-      || url.search || url.hash || !url.pathname.startsWith('/')) return false
-    const decodedSegments: string[] = []
-    for (const segment of url.pathname.slice(1).split('/')) {
-      let decoded: string
-      try { decoded = decodeURIComponent(segment) } catch { return false }
-      if (!decoded || decoded === '.' || decoded === '..' || decoded.includes('/') || decoded.includes('\\') || decoded.includes('%')) return false
-      decodedSegments.push(decoded)
-    }
-    if (decodedSegments[0] === '_shared') return decodedSegments.length === 2 && decodedSegments[1] === 'tokens.css'
-    return decodedSegments[0] === token && decodedSegments.length >= 2
-  } catch {
-    return false
-  }
-}
-
-function isJsonValue(value: unknown, depth = 0, seen = new Set<object>()): boolean {
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') return true
-  if (typeof value === 'number') return Number.isFinite(value)
-  if (typeof value !== 'object' || depth > 32 || seen.has(value)) return false
-  const prototype = Object.getPrototypeOf(value)
-  if (prototype !== Object.prototype && prototype !== Array.prototype && prototype !== null) return false
-  seen.add(value)
-  const values = Array.isArray(value) ? value : Object.values(value as Record<string, unknown>)
-  const valid = values.length <= 50_000 && values.every(item => isJsonValue(item, depth + 1, seen))
-  seen.delete(value)
-  return valid
-}
-
-function errorResult(error: string): { ok: false; error: string } {
-  return { ok: false, error: isIpcErrorCode(error) && PANEL_ERROR_CODES.has(error) ? error : 'invalid_request' }
-}
-
-export function pluginPanelPartition(pluginId: string, storageDirectory: string): string {
-  return `${PLUGIN_PANEL_PARTITION_PREFIX}${pluginId}/${storageDirectory}`
-}
-
-function isPluginStorageDirectory(value: unknown): value is string {
-  return typeof value === 'string' && PLUGIN_STORAGE_DIRECTORY_NAMES.includes(value)
-}
-
-export function isPluginPanelResourceAllowed(url: string, token: string | null, method = 'GET'): boolean {
-  return method === 'GET' && safePanelUrl(url, token)
-}
-
-export class PluginPanelViewController {
-  private readonly options: PluginPanelViewControllerOptions
-  private readonly sessionSetups = new Map<string, Promise<void>>()
-  private readonly registered = new Set<string>()
-  private readonly activeTokens = new Map<string, string>()
-  private active: ActivePanelView | null = null
-  private generation = 0
-  private lastOpenToken = 0
+export class PluginPanelViewController<View extends PluginPanelNativeView = PluginPanelNativeView> {
+  private readonly options: PluginPanelViewControllerOptions<View>
+  private readonly sessions = new PluginSessionIsolation()
+  private readonly sequence = new PluginPanelOpenSequence()
+  private active: ActivePanelView<View> | null = null
   private requestSequence = 0
 
-  constructor(options: PluginPanelViewControllerOptions) {
+  constructor(options: PluginPanelViewControllerOptions<View>) {
     this.options = options
   }
 
-  async open(descriptor: PluginPanelViewDescriptor): Promise<{ ok: true; value: { opened: true; openToken: number } } | { ok: false; error: string }> {
+  async open(descriptor: PluginPanelViewDescriptor): Promise<PluginPanelResult<{ opened: true; openToken: number }>> {
     if (!isRecord(descriptor) || !isPluginId(descriptor.pluginId)
       || !isPanelEntry(descriptor.entry) || !isPluginStorageDirectory(descriptor.storageDirectory)
       || typeof descriptor.revision !== 'string' || !Number.isSafeInteger(descriptor.openToken)
-      || (descriptor.openToken as number) <= this.lastOpenToken || !isValidBounds(descriptor.bounds)) return errorResult('invalid_request')
+      || !this.sequence.canAccept(descriptor.openToken as number) || !isValidBounds(descriptor.bounds)) return errorResult('invalid_request')
     const parent = this.options.getParentWindow()
     if (!parent || parent.isDestroyed()) return errorResult('disabled')
     if (!parent.isVisible()) return errorResult('panel_unavailable')
     const openToken = descriptor.openToken as number
-    this.lastOpenToken = openToken
+    this.sequence.accept(openToken)
     this.close('replaced')
-    const generation = this.generation
+    const isStillWanted = this.sequence.snapshot()
 
     const pluginId = descriptor.pluginId
     const partition = pluginPanelPartition(pluginId, descriptor.storageDirectory)
     try {
-      await this.sessionSetup(partition, pluginId)
+      await this.isolateSession(partition, pluginId)
     } catch {
       return errorResult('disabled')
     }
-    if (generation !== this.generation) return errorResult('disabled')
+    if (!isStillWanted()) return errorResult('disabled')
 
     let token: string
     try { token = this.options.createToken(pluginId) } catch { return errorResult('disabled') }
@@ -216,22 +69,17 @@ export class PluginPanelViewController {
       return errorResult('disabled')
     }
 
-    let view: PluginPanelNativeView | null = null
+    let view: View | null = null
     try {
-      this.activeTokens.set(pluginId, token)
       view = this.options.createView({
         webPreferences: {
           preload: this.options.preloadPath,
-          sandbox: true,
-          contextIsolation: true,
-          nodeIntegration: false,
-          webviewTag: false,
-          webSecurity: true,
+          ...PLUGIN_WEB_PREFERENCES,
           partition,
           devTools: false,
         },
       })
-      const active: ActivePanelView = {
+      const active: ActivePanelView<View> = {
         pluginId, revision: descriptor.revision, token, parent, view, openToken, attached: false, acknowledged: false, ackTimeout: null, insets: null,
       }
       this.active = active
@@ -263,13 +111,12 @@ export class PluginPanelViewController {
   }
 
   close(reason: PluginPanelViewCloseReason = 'closed', openToken?: number): void {
-    if (openToken === undefined || openToken === this.lastOpenToken) this.generation += 1
+    this.sequence.invalidate(openToken)
     const active = this.active
     if (!active || (openToken !== undefined && active.openToken !== openToken)) return
     this.active = null
     if (active.ackTimeout) clearTimeout(active.ackTimeout)
     active.ackTimeout = null
-    this.activeTokens.delete(active.pluginId)
     try { this.options.revokeToken(active.pluginId, active.token) } catch {}
     try { active.view.setVisible(false) } catch {}
     if (active.attached) {
@@ -321,7 +168,7 @@ export class PluginPanelViewController {
   }
 
   // 尺寸暫時不合法只隱藏內容、保留插件狀態；真正無法顯示時交給 ack timeout 與視窗隱藏事件關閉。
-  private applyLayout(active: ActivePanelView, windowSize: PluginPanelSize): boolean {
+  private applyLayout(active: ActivePanelView<View>, windowSize: PluginPanelSize): boolean {
     const bounds = active.insets ? layoutPluginPanelView(active.insets, windowSize) : null
     if (!bounds) {
       try { active.view.setVisible(false) } catch {}
@@ -354,7 +201,7 @@ export class PluginPanelViewController {
   }
 
   canOpenToken(openToken: number): boolean {
-    return Number.isSafeInteger(openToken) && openToken > this.lastOpenToken
+    return this.sequence.canAccept(openToken)
   }
 
   postMessage(pluginId: string, data: unknown): { ok: true; value: { delivered: boolean } } | { ok: false; error: string } {
@@ -366,14 +213,14 @@ export class PluginPanelViewController {
       value: data,
       guard: this.options.messageGuard,
       targetAvailable: available,
-      deliver: value => active!.view.webContents.send(IPC_CHANNELS.pluginPanelUiMessage, value),
+      deliver: value => active!.view.webContents.send(PLUGIN_IPC.uiMessage.channel, value),
     })
   }
 
   notifyThemeChanged(snapshot: PluginThemeSnapshot): void {
     const contents = this.active?.view.webContents
     if (!contents || contents.isDestroyed()) return
-    try { contents.send(IPC_CHANNELS.pluginPanelThemeChanged, snapshot) } catch {}
+    try { contents.send(PLUGIN_IPC.themeChanged.channel, snapshot) } catch {}
   }
 
   // 其他寄件者一律 null。
@@ -390,16 +237,11 @@ export class PluginPanelViewController {
   async handleApiRequest(sender: unknown, method: unknown, args: unknown): Promise<{ ok: true; value: unknown } | { ok: false; error: string }> {
     const active = this.active
     if (!active || active.view.webContents !== sender || active.view.webContents.isDestroyed()) return errorResult('not_permitted')
-    if (typeof method !== 'string' || !PANEL_ENTRY_METHODS.has(method)
-      || !Array.isArray(args) || args.length > 32 || !isJsonValue(args)) return errorResult('not_permitted')
-    const expectedArgs = PANEL_ARG_COUNTS[method]
-    if (expectedArgs !== undefined && args.length !== expectedArgs) return errorResult('invalid_request')
-    let serialized: string
-    try { serialized = JSON.stringify(method === 'ui.postMessage' ? args[0] : args) } catch { return errorResult('invalid_request') }
-    if (Buffer.byteLength(serialized, 'utf8') > PLUGIN_PANEL_MESSAGE_MAX_BYTES) return errorResult('too_large')
+    const call = checkPanelApiCall(method, args)
+    if (!call.ok) return call
     const id = `panel-${++this.requestSequence}`
     try {
-      const response = await this.options.onApiRequest(active.pluginId, { id, method, args })
+      const response = await this.options.onApiRequest(active.pluginId, { id, method: call.method, args: call.args })
       if (!isRecord(response) || typeof response.ok !== 'boolean') return errorResult('invalid_request')
       if (!response.ok) return errorResult(typeof response.error === 'string' ? response.error : 'invalid_request')
       return { ok: true, value: response.value }
@@ -408,56 +250,33 @@ export class PluginPanelViewController {
     }
   }
 
-  private armAckTimeout(active: ActivePanelView, timeoutMs: number): void {
+  private armAckTimeout(active: ActivePanelView<View>, timeoutMs: number): void {
     if (active.ackTimeout) clearTimeout(active.ackTimeout)
     active.ackTimeout = setTimeout(() => {
       if (this.active === active && !active.acknowledged) this.close('renderer_unavailable', active.openToken)
     }, timeoutMs)
   }
 
-  // 每個分割區只註冊一次 protocol；Electron 對同一個 scheme 的第二次註冊會丟錯。只有註冊前（setProxy）失敗才允許重試。
-  private sessionSetup(partition: string, pluginId: string): Promise<void> {
-    const existing = this.sessionSetups.get(partition)
-    if (existing) return existing
-    const setup = this.configureSession(partition, pluginId)
-    this.sessionSetups.set(partition, setup)
-    setup.catch(() => {
-      if (this.sessionSetups.get(partition) === setup && !this.registered.has(partition)) this.sessionSetups.delete(partition)
-    })
-    return setup
-  }
-
-  private async configureSession(partition: string, pluginId: string): Promise<void> {
-    const pluginSession = this.options.createSession(partition)
-    await pluginSession.setProxy(await pluginNoEgressProxy())
-    this.registered.add(partition)
-    const protocolHandler = createPluginPanelProtocolHandler({
-      pluginRootForToken: this.options.pluginRootForToken,
-      tokensCss: this.options.tokensCss,
-    })
-    const protocolResult = pluginSession.protocol.handle('agent-pets', request => protocolHandler(request))
-    if (protocolResult && typeof (protocolResult as Promise<void>).catch === 'function') {
-      void (protocolResult as Promise<void>).catch(() => {})
-    }
-    pluginSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
-    pluginSession.setPermissionCheckHandler(() => false)
-    pluginSession.on('will-download', event => event.preventDefault())
-    pluginSession.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, (details, callback) => {
-      const blocked = !isPluginPanelResourceAllowed(details.url, this.activeTokens.get(pluginId) ?? null, details.method ?? 'GET')
-      if (blocked) {
-        try { this.options.onBlockedRequest?.(details.url) } catch {}
-      }
-      callback({ cancel: blocked })
+  private isolateSession(partition: string, pluginId: string): Promise<void> {
+    return this.sessions.isolate(partition, this.options.createSession, {
+      serve: createPluginPanelProtocolHandler({
+        pluginRootForToken: this.options.pluginRootForToken,
+        tokensCss: this.options.tokensCss,
+      }),
+      allows: (url, method) => {
+        const token = this.active?.pluginId === pluginId ? this.active.token : null
+        const allowed = isPluginPanelResourceAllowed(url, token, method)
+        if (!allowed) {
+          try { this.options.onBlockedRequest?.(url) } catch {}
+        }
+        return allowed
+      },
     })
   }
 
-  private configureWebContents(active: ActivePanelView): void {
+  private configureWebContents(active: ActivePanelView<View>): void {
     const contents = active.view.webContents
-    contents.setWebRTCIPHandlingPolicy(PLUGIN_WEBRTC_IP_HANDLING_POLICY)
-    contents.setWindowOpenHandler(() => ({ action: 'deny' }))
-    for (const eventName of ['will-navigate', 'will-redirect', 'will-attach-webview'] as const) {
-      contents.on(eventName, event => event?.preventDefault())
-    }
+    isolatePluginContents(contents)
     contents.on('render-process-gone', () => {
       if (this.active === active) this.close('renderer_crashed', active.openToken)
     })
@@ -465,12 +284,4 @@ export class PluginPanelViewController {
       if (this.active === active) this.close('destroyed', active.openToken)
     })
   }
-}
-
-function isValidBounds(value: unknown): value is { x: number; y: number; width: number; height: number } {
-  if (!isRecord(value)) return false
-  const { x, y, width, height } = value
-  if (typeof x !== 'number' || typeof y !== 'number' || typeof width !== 'number' || typeof height !== 'number'
-    || ![x, y, width, height].every(Number.isFinite)) return false
-  return width >= 1 && height >= 1 && width <= 4_000 && height <= 4_000
 }

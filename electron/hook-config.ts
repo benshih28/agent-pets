@@ -5,11 +5,14 @@ import {
   type JsonObject,
   type ParsedJsonConfig,
   isJsonObject,
+  parseJsonObjectConfig,
+  readConfigTextAsync,
   readJsonObjectConfigAsync,
   serializeJson,
   withConfigConflictRetry,
   writeConfigSafelyAsync,
 } from './safe-config-write.ts'
+import { leadingExecutable, shellTokens } from './hook-command-line.ts'
 
 // Every function here only ever touches Agent Pets' own entries.
 
@@ -47,43 +50,41 @@ export function agentHooksFor<Event extends string>(
 // A hook is ours only when one whole command token is exactly the deployed `<home>/.desktop-pet/agent-hook.mjs` (or its `.cmd` wrapper); substring matches never count.
 const AGENT_PETS_HOOK_PATH = /(?:^|[\\/])\.desktop-pet[\\/]agent-hook\.(?:mjs|cmd)$/i
 
-function shellTokens(command: string): string[] {
-  // Minimal POSIX/cmd-tolerant splitter: quotes group, adjacent pieces join (`'a'\\''b'`), and a
-  // backslash is literal except for `\\'` outside quotes (the POSIX single-quote escape we emit).
-  const tokens: string[] = []
-  let current = ''
-  let started = false
-  let quote: '"' | "'" | null = null
-  for (let index = 0; index < command.length; index += 1) {
-    const char = command[index]!
-    if (quote) {
-      if (char === quote) quote = null
-      else current += char
-    } else if (char === '"' || char === "'") {
-      quote = char
-      started = true
-    } else if (char === '\\' && command[index + 1] === "'") {
-      current += "'"
-      started = true
-      index += 1
-    } else if (/\s/.test(char)) {
-      if (started) tokens.push(current)
-      current = ''
-      started = false
-    } else {
-      current += char
-      started = true
-    }
-  }
-  if (started) tokens.push(current)
-  return tokens
+/** `command` 與 `args` 展開成的 token；不是 command hook 則為空。 */
+function hookTokens(hook: unknown): string[] {
+  if (!isJsonObject(hook) || hook.type !== 'command') return []
+  const command = typeof hook.command === 'string' ? hook.command : ''
+  const args = Array.isArray(hook.args) ? hook.args.filter((arg): arg is string => typeof arg === 'string') : []
+  return [...shellTokens(command), ...args]
 }
 
 export function isAgentPetsHook(hook: unknown): boolean {
-  if (!isJsonObject(hook) || hook.type !== 'command') return false
-  const command = typeof hook.command === 'string' ? hook.command : ''
-  const args = Array.isArray(hook.args) ? hook.args.filter((arg): arg is string => typeof arg === 'string') : []
-  return [...shellTokens(command), ...args].some(token => AGENT_PETS_HOOK_PATH.test(token))
+  return hookTokens(hook).some(token => AGENT_PETS_HOOK_PATH.test(token))
+}
+
+/** 單一事件底下屬於 Agent Pets 的 handler；看不懂的 group 略過。 */
+function* ownHooksInEvent(groups: unknown): Generator<HookEntry> {
+  if (!Array.isArray(groups)) return
+  for (const group of groups) {
+    if (isJsonObject(group) && Array.isArray(group.hooks)) yield* group.hooks.filter(isAgentPetsHook) as HookEntry[]
+  }
+}
+
+/** 整份設定裡屬於 Agent Pets 的 handler，依檔案順序。 */
+function* ownHooks(root: JsonObject): Generator<HookEntry> {
+  if (!isJsonObject(root.hooks)) return
+  for (const groups of Object.values(root.hooks)) yield* ownHooksInEvent(groups)
+}
+
+/** hook 腳本的第一個參數，寫在使用者的設定檔裡。 */
+export type HookAgentArgument = 'claude' | 'codex'
+
+/** 有任一 handler 執行 `scriptPaths` 之一，且帶著 `agent` 這個參數。 */
+export function rootRunsHook(root: JsonObject, scriptPaths: readonly string[], agent: HookAgentArgument): boolean {
+  return [...ownHooks(root)].some(hook => {
+    const tokens = hookTokens(hook)
+    return tokens.includes(agent) && scriptPaths.some(scriptPath => tokens.includes(scriptPath))
+  })
 }
 
 // Only the known-bad state from older Windows builds (runtime is Electron's own exe, which recursively launches the app); a different Node.js install is not legacy.
@@ -140,46 +141,34 @@ function requireEventArray(filePath: string, event: string, value: unknown): unk
   return value
 }
 
+// 以下 *Text 函式是純函式：(舊內容, 期望項目) → 新內容；null 代表不動檔案，無法安全改寫時丟 ConfigRefusedError。
+
 // An existing group is refreshed in place: Codex keys hook trust by position (`event:group:handler`), so moving ours would make Codex skip every other tool's hooks until re-reviewed.
-export async function mergeAgentPetsHooksFile(
+export function mergeAgentPetsHooksText(
   filePath: string,
+  raw: string | null,
   desired: Readonly<Record<string, readonly HookMatcherEntry[]>>,
   defaults: JsonObject = {},
-): Promise<ConfigWriteResult> {
-  return withConfigConflictRetry(filePath, async () => {
-    const { exists, root, raw } = await readJsonObjectConfigAsync(filePath)
-    const base: JsonObject = exists ? root : { ...defaults }
-    const hooks = requireHooksObject(filePath, base)
-    for (const [event, handlers] of Object.entries(desired)) {
-      const { kept, ownIndex } = stripAgentPetsHooks(requireEventArray(filePath, event, hooks[event]))
-      kept.splice(ownIndex < 0 ? kept.length : ownIndex, 0, handlers[0])
-      hooks[event] = kept
-    }
-    base.hooks = hooks
-    return writeConfigSafelyAsync(filePath, serializeJson(base), raw)
-  })
+): string {
+  const { exists, root } = parseJsonObjectConfig(filePath, raw)
+  const base: JsonObject = exists ? root : { ...defaults }
+  const hooks = requireHooksObject(filePath, base)
+  for (const [event, handlers] of Object.entries(desired)) {
+    const { kept, ownIndex } = stripAgentPetsHooks(requireEventArray(filePath, event, hooks[event]))
+    kept.splice(ownIndex < 0 ? kept.length : ownIndex, 0, handlers[0])
+    hooks[event] = kept
+  }
+  base.hooks = hooks
+  return serializeJson(base)
 }
 
-export interface HookRemovalResult {
-  status: 'removed' | 'absent' | 'deleted_file'
-  path: string
-  backupPath: string | null
-}
-
-export async function removeAgentPetsHooksFile(
+export function removeAgentPetsHooksText(
   filePath: string,
+  raw: string | null,
   ownedTopLevel: Record<string, unknown> = {},
-): Promise<HookRemovalResult> {
-  return withConfigConflictRetry(filePath, () => removeAgentPetsHooksFileOnce(filePath, ownedTopLevel))
-}
-
-async function removeAgentPetsHooksFileOnce(
-  filePath: string,
-  ownedTopLevel: Record<string, unknown>,
-): Promise<HookRemovalResult> {
-  const { exists, root, raw } = await readJsonObjectConfigAsync(filePath)
-  if (!exists) return { status: 'absent', path: filePath, backupPath: null }
-  if (!isJsonObject(root.hooks)) return { status: 'absent', path: filePath, backupPath: null }
+): { content: string, emptied: boolean } | null {
+  const { exists, root } = parseJsonObjectConfig(filePath, raw)
+  if (!exists || !isJsonObject(root.hooks)) return null
   const hooks = root.hooks
   let changed = false
   for (const event of Object.keys(hooks)) {
@@ -190,73 +179,36 @@ async function removeAgentPetsHooksFileOnce(
     if (next.length === 0) delete hooks[event]
     else hooks[event] = next
   }
-  if (!changed) return { status: 'absent', path: filePath, backupPath: null }
+  if (!changed) return null
   if (Object.keys(hooks).length === 0) delete root.hooks
 
   for (const [key, value] of Object.entries(ownedTopLevel)) {
     if (root[key] === value) delete root[key]
   }
-
-  if (Object.keys(root).length === 0) {
-    const write = await writeConfigSafelyAsync(filePath, serializeJson(root), raw)
-    // Deleting only a symlink would leave the real target as `{}`, so a symlink is kept as an empty config.
-    let isLink = false
-    try { isLink = (await fsp.lstat(filePath)).isSymbolicLink() } catch { /* already gone */ }
-    if (isLink) return { status: 'removed', path: filePath, backupPath: write.backupPath }
-    await fsp.rm(filePath, { force: true })
-    return { status: 'deleted_file', path: filePath, backupPath: write.backupPath }
-  }
-  const write = await writeConfigSafelyAsync(filePath, serializeJson(root), raw)
-  return { status: 'removed', path: filePath, backupPath: write.backupPath }
+  return { content: serializeJson(root), emptied: Object.keys(root).length === 0 }
 }
 
-export async function fileHasAgentPetsHooksAsync(filePath: string): Promise<boolean> {
-  try {
-    return rootHasAgentPetsHooks((await readJsonObjectConfigAsync(filePath)).root)
-  } catch {
-    return false
-  }
-}
-
-function rootHasAgentPetsHooks(root: JsonObject): boolean {
-  if (!isJsonObject(root.hooks)) return false
-  return Object.values(root.hooks).some(groups => (
-    Array.isArray(groups) && groups.some(group => (
-      isJsonObject(group) && Array.isArray(group.hooks) && group.hooks.some(isAgentPetsHook)
-    ))
-  ))
-}
-
-export async function rewriteAgentPetsHookCommands(
-  filePath: string,
-  rewrite: (hook: HookEntry) => boolean,
-): Promise<boolean> {
-  return withConfigConflictRetry(filePath, () => rewriteAgentPetsHookCommandsOnce(filePath, rewrite))
-}
-
-async function rewriteAgentPetsHookCommandsOnce(
-  filePath: string,
-  rewrite: (hook: HookEntry) => boolean,
-): Promise<boolean> {
+// 自動修復與升級看不懂的檔案就略過，不讓啟動流程因此失敗。
+function parsedHooks(filePath: string, raw: string | null): { root: JsonObject, hooks: JsonObject } | null {
   let parsed: ParsedJsonConfig
   try {
-    parsed = await readJsonObjectConfigAsync(filePath)
+    parsed = parseJsonObjectConfig(filePath, raw)
   } catch {
-    return false
+    return null
   }
-  if (!parsed.exists || !isJsonObject(parsed.root.hooks)) return false
+  return parsed.exists && isJsonObject(parsed.root.hooks) ? { root: parsed.root, hooks: parsed.root.hooks } : null
+}
+
+export function rewriteAgentPetsHookCommandsText(
+  filePath: string,
+  raw: string | null,
+  rewrite: (hook: HookEntry) => boolean,
+): string | null {
+  const parsed = parsedHooks(filePath, raw)
+  if (!parsed) return null
   let changed = false
-  for (const groups of Object.values(parsed.root.hooks)) {
-    if (!Array.isArray(groups)) continue
-    for (const group of groups) {
-      if (!isJsonObject(group) || !Array.isArray(group.hooks)) continue
-      for (const hook of group.hooks) {
-        if (isAgentPetsHook(hook) && rewrite(hook as HookEntry)) changed = true
-      }
-    }
-  }
-  if (changed) await writeConfigSafelyAsync(filePath, serializeJson(parsed.root), parsed.raw)
-  return changed
+  for (const hook of ownHooks(parsed.root)) if (rewrite(hook)) changed = true
+  return changed ? serializeJson(parsed.root) : null
 }
 
 export interface RequiredHookEntry {
@@ -267,29 +219,16 @@ export interface RequiredHookEntry {
 }
 
 // The existing command/args are reused: a changed Node path is never a reason to rewrite.
-export function ensureAgentPetsHookEntries(filePath: string, required: readonly RequiredHookEntry[]): Promise<ConfigWriteResult | null> {
-  return withConfigConflictRetry(filePath, () => ensureAgentPetsHookEntriesOnce(filePath, required))
-}
-
-async function ensureAgentPetsHookEntriesOnce(filePath: string, required: readonly RequiredHookEntry[]): Promise<ConfigWriteResult | null> {
-  let parsed: ParsedJsonConfig
-  try {
-    parsed = await readJsonObjectConfigAsync(filePath)
-  } catch {
-    return null
-  }
-  if (!parsed.exists || !isJsonObject(parsed.root.hooks)) return null
-  const hooks = parsed.root.hooks
-  let template: HookEntry | null = null
-  for (const groups of Object.values(hooks)) {
-    if (!Array.isArray(groups)) continue
-    for (const group of groups) {
-      if (!isJsonObject(group) || !Array.isArray(group.hooks)) continue
-      const own = group.hooks.find(isAgentPetsHook)
-      if (own) { template = own as HookEntry; break }
-    }
-    if (template) break
-  }
+// 沒有我們的 hook 時回傳 null；不需改動時原樣回傳 raw。
+export function ensureAgentPetsHookEntriesText(
+  filePath: string,
+  raw: string | null,
+  required: readonly RequiredHookEntry[],
+): string | null {
+  const parsed = parsedHooks(filePath, raw)
+  if (!parsed) return null
+  const { hooks } = parsed
+  const template = ownHooks(parsed.root).next().value
   if (!template) return null
 
   let changed = false
@@ -297,9 +236,7 @@ async function ensureAgentPetsHookEntriesOnce(filePath: string, required: readon
     const current = hooks[entry.event]
     if (current !== undefined && !Array.isArray(current)) continue
     const groups = (current ?? []) as unknown[]
-    const owned = groups
-      .filter((group): group is JsonObject => isJsonObject(group) && Array.isArray(group.hooks))
-      .flatMap(group => (group.hooks as unknown[]).filter(isAgentPetsHook) as HookEntry[])
+    const owned = [...ownHooksInEvent(groups)]
     if (owned.length === 0) {
       const handler: HookEntry = { type: 'command', command: template.command }
       if (Array.isArray(template.args)) handler.args = [...template.args]
@@ -316,174 +253,111 @@ async function ensureAgentPetsHookEntriesOnce(filePath: string, required: readon
       }
     }
   }
-  if (!changed) return { status: 'unchanged', path: filePath, backupPath: null }
-  return writeConfigSafelyAsync(filePath, serializeJson(parsed.root), parsed.raw)
+  return changed ? serializeJson(parsed.root) : raw
+}
+
+export function setJsonKeyText(filePath: string, raw: string | null, key: string, value: unknown): string | null {
+  const { root } = parseJsonObjectConfig(filePath, raw)
+  if (JSON.stringify(root[key]) === JSON.stringify(value) && key in root) return raw
+  root[key] = value
+  return serializeJson(root)
+}
+
+export function removeJsonKeyText(filePath: string, raw: string | null, key: string, expected: unknown): string | null {
+  const { exists, root } = parseJsonObjectConfig(filePath, raw)
+  if (!exists || !(key in root) || JSON.stringify(root[key]) !== JSON.stringify(expected)) return null
+  delete root[key]
+  return serializeJson(root)
+}
+
+// 以下是唯一的 IO：讀一次 → 純函式改寫 → 經 safe-config-write 寫回。
+
+export function editConfigFile(
+  filePath: string,
+  transform: (raw: string | null) => string | null,
+  { skipUnreadable = false }: { skipUnreadable?: boolean } = {},
+): Promise<ConfigWriteResult | null> {
+  return withConfigConflictRetry(filePath, async () => {
+    let raw: string | null
+    try {
+      raw = await readConfigTextAsync(filePath)
+    } catch (error) {
+      if (skipUnreadable) return null
+      throw error
+    }
+    const next = transform(raw)
+    return next === null ? null : writeConfigSafelyAsync(filePath, next, raw)
+  })
+}
+
+export async function mergeAgentPetsHooksFile(
+  filePath: string,
+  desired: Readonly<Record<string, readonly HookMatcherEntry[]>>,
+  defaults: JsonObject = {},
+): Promise<ConfigWriteResult> {
+  return (await editConfigFile(filePath, raw => mergeAgentPetsHooksText(filePath, raw, desired, defaults)))!
+}
+
+export interface HookRemovalResult {
+  status: 'removed' | 'absent' | 'deleted_file'
+  path: string
+  backupPath: string | null
+}
+
+export async function removeAgentPetsHooksFile(
+  filePath: string,
+  ownedTopLevel: Record<string, unknown> = {},
+): Promise<HookRemovalResult> {
+  let emptied = false
+  const write = await editConfigFile(filePath, raw => {
+    const next = removeAgentPetsHooksText(filePath, raw, ownedTopLevel)
+    emptied = next?.emptied ?? false
+    return next?.content ?? null
+  })
+  if (!write) return { status: 'absent', path: filePath, backupPath: null }
+  if (emptied) {
+    // Deleting only a symlink would leave the real target as `{}`, so a symlink is kept as an empty config.
+    let isLink = false
+    try { isLink = (await fsp.lstat(filePath)).isSymbolicLink() } catch { /* already gone */ }
+    if (!isLink) {
+      await fsp.rm(filePath, { force: true })
+      return { status: 'deleted_file', path: filePath, backupPath: write.backupPath }
+    }
+  }
+  return { status: 'removed', path: filePath, backupPath: write.backupPath }
+}
+
+export async function fileHasAgentPetsHooksAsync(filePath: string): Promise<boolean> {
+  try {
+    return !ownHooks((await readJsonObjectConfigAsync(filePath)).root).next().done
+  } catch {
+    return false
+  }
+}
+
+export async function rewriteAgentPetsHookCommands(
+  filePath: string,
+  rewrite: (hook: HookEntry) => boolean,
+): Promise<boolean> {
+  return await editConfigFile(filePath, raw => rewriteAgentPetsHookCommandsText(filePath, raw, rewrite), { skipUnreadable: true }) !== null
+}
+
+export function ensureAgentPetsHookEntries(filePath: string, required: readonly RequiredHookEntry[]): Promise<ConfigWriteResult | null> {
+  return editConfigFile(filePath, raw => ensureAgentPetsHookEntriesText(filePath, raw, required), { skipUnreadable: true })
 }
 
 export function setJsonKeyFile(filePath: string, key: string, value: unknown): Promise<ConfigWriteResult> {
-  return withConfigConflictRetry(filePath, async () => {
-    const { root, raw } = await readJsonObjectConfigAsync(filePath)
-    if (JSON.stringify(root[key]) === JSON.stringify(value) && key in root) {
-      return { status: 'unchanged', path: filePath, backupPath: null }
-    }
-    root[key] = value
-    return writeConfigSafelyAsync(filePath, serializeJson(root), raw)
-  })
+  return editConfigFile(filePath, raw => setJsonKeyText(filePath, raw, key, value)) as Promise<ConfigWriteResult>
 }
 
-export function removeJsonKeyFile(filePath: string, key: string, expected: unknown): Promise<HookRemovalResult> {
-  return withConfigConflictRetry(filePath, async () => {
-    const { exists, root, raw } = await readJsonObjectConfigAsync(filePath)
-    if (!exists || !(key in root) || JSON.stringify(root[key]) !== JSON.stringify(expected)) {
-      return { status: 'absent', path: filePath, backupPath: null }
-    }
-    delete root[key]
-    const write = await writeConfigSafelyAsync(filePath, serializeJson(root), raw)
-    return { status: 'removed', path: filePath, backupPath: write.backupPath }
-  })
-}
-
-// TOML has no parser dependency here, so the single key is patched line by line.
-
-export function enableCodexHooksFeatureText(existing: string): { content: string, added: boolean } {
-  const eol = existing.includes('\r\n') ? '\r\n' : '\n'
-  const lines = existing
-    .split(/\r?\n/)
-    .filter(line => !/^\s*codex_hooks\s*=/.test(line))
-  while (lines.length > 0 && lines[lines.length - 1].trim() === '') lines.pop()
-
-  const featuresIndex = lines.findIndex(line => /^\s*\[features\]\s*$/.test(line))
-  let added = false
-
-  if (featuresIndex === -1) {
-    if (lines.length > 0 && lines[lines.length - 1].trim() !== '') lines.push('')
-    lines.push('[features]')
-    lines.push('hooks = true')
-    added = true
-  } else {
-    let insertIndex = featuresIndex + 1
-    let hooksIndex = -1
-    for (let i = featuresIndex + 1; i < lines.length; i++) {
-      if (/^\s*\[/.test(lines[i])) break
-      insertIndex = i + 1
-      if (/^\s*hooks\s*=/.test(lines[i])) hooksIndex = i
-    }
-    if (hooksIndex === -1) {
-      lines.splice(insertIndex, 0, 'hooks = true')
-      added = true
-    } else {
-      lines[hooksIndex] = 'hooks = true'
-    }
-  }
-
-  return { content: lines.join(eol).replace(/(\r?\n)*$/, eol), added }
-}
-
-export function disableCodexHooksFeatureText(existing: string): string {
-  const eol = existing.includes('\r\n') ? '\r\n' : '\n'
-  const lines = existing.split(/\r?\n/)
-  const featuresIndex = lines.findIndex(line => /^\s*\[features\]\s*$/.test(line))
-  if (featuresIndex === -1) return existing
-  let end = featuresIndex + 1
-  while (end < lines.length && !/^\s*\[/.test(lines[end])) end += 1
-  const body = lines.slice(featuresIndex + 1, end)
-  const kept = body.filter(line => !/^\s*hooks\s*=\s*true\s*(#.*)?$/.test(line))
-  if (kept.length === body.length) return existing
-  const meaningful = kept.some(line => line.trim() !== '')
-  const next = meaningful
-    ? [...lines.slice(0, featuresIndex + 1), ...kept, ...lines.slice(end)]
-    : [...lines.slice(0, featuresIndex), ...lines.slice(end)]
-  const joined = next.join(eol).replace(/(\r?\n){3,}/g, `${eol}${eol}`)
-  return joined.trim() === '' ? '' : joined.replace(/(\r?\n)*$/, eol)
-}
-
-export function leadingExecutable(command: string): string {
-  // `cmd /d /c "<wrapper>"` 只是啟動器；健康檢查要看的是被啟動的 wrapper。
-  const trimmed = command.trim().replace(WINDOWS_CMD_LAUNCHER, '')
-  if (trimmed.startsWith("'")) {
-    // POSIX single quotes; a literal quote is written as '\''.
-    let value = ''
-    let index = 1
-    while (index < trimmed.length) {
-      if (trimmed.startsWith("'\\''", index)) { value += "'"; index += 4; continue }
-      if (trimmed[index] === "'") return value
-      value += trimmed[index]
-      index += 1
-    }
-    return value
-  }
-  if (trimmed.startsWith('"')) {
-    const end = trimmed.indexOf('"', 1)
-    return end > 0 ? trimmed.slice(1, end) : trimmed.slice(1)
-  }
-  // A Windows path may contain spaces without quotes; stop at the hook script marker if present.
-  const marker = trimmed.search(/\s+["']?[^\s"']*agent-hook/)
-  return (marker > 0 ? trimmed.slice(0, marker) : trimmed.split(/\s+/)[0] ?? '').trim()
+export async function removeJsonKeyFile(filePath: string, key: string, expected: unknown): Promise<HookRemovalResult> {
+  const write = await editConfigFile(filePath, raw => removeJsonKeyText(filePath, raw, key, expected))
+  return { status: write ? 'removed' : 'absent', path: filePath, backupPath: write?.backupPath ?? null }
 }
 
 export function configuredHookExecutableFromRoot(root: JsonObject): string | null {
-  if (!isJsonObject(root.hooks)) return null
-  for (const groups of Object.values(root.hooks)) {
-    if (!Array.isArray(groups)) continue
-    for (const group of groups) {
-      if (!isJsonObject(group) || !Array.isArray(group.hooks)) continue
-      for (const hook of group.hooks) {
-        if (!isAgentPetsHook(hook)) continue
-        const command = (hook as HookEntry).command
-        if (typeof command !== 'string') continue
-        return Array.isArray((hook as HookEntry).args) ? command : leadingExecutable(command)
-      }
-    }
+  for (const { command, args } of ownHooks(root)) {
+    if (typeof command === 'string') return Array.isArray(args) ? command : leadingExecutable(command)
   }
   return null
-}
-
-export function isCodexHooksFeatureEnabled(config: string | null): boolean {
-  if (!config) return false
-  const lines = config.split(/\r?\n/)
-  const start = lines.findIndex(line => /^\s*\[features\]\s*$/.test(line))
-  if (start < 0) return false
-  for (let i = start + 1; i < lines.length; i += 1) {
-    if (/^\s*\[/.test(lines[i]!)) break
-    const match = /^\s*hooks\s*=\s*(true|false)\s*(#.*)?$/.exec(lines[i]!)
-    if (match) return match[1] === 'true'
-  }
-  return false
-}
-
-// 不需任何引號、在 cmd.exe 與 PowerShell 都會被解析成同一個路徑的字元集。
-const WINDOWS_BARE_PATH = /^[A-Za-z0-9_.:\\-]+$/
-const WINDOWS_CMD_LAUNCHER = /^cmd(?:\.exe)?\s+\/d\s+\/c\s+/i
-
-// Paths that cannot be quoted safely (newline/NUL everywhere; `"`, `%`, `$` and backtick on Windows) are refused with ConfigRefusedError.
-// Windows 的 Codex 用 PowerShell 執行 hook：`"C:\...\agent-hook.cmd" codex` 是語法錯誤，hook 會被靜默略過，
-// 所以一般路徑不加引號（也與舊版安裝相同，不會讓 Codex 的 hook 信任失效）；含空白或非 ASCII 的路徑才經由 `cmd /d /c "..."`。
-export function codexHookCommand(options: { isWindows: boolean, nodeBin: string, hookScript: string, wrapper: string }): string {
-  const refuse = (value: string, pattern: RegExp) => {
-    if (pattern.test(value)) {
-      throw new ConfigRefusedError('unsafe', value, 'A path contains characters that cannot be quoted safely in a hook command; Agent Pets did not modify the hook configuration.')
-    }
-  }
-  if (options.isWindows) {
-    // `$` 與反引號在 PowerShell 雙引號字串內會被展開，`%` 會被 cmd.exe 展開。
-    refuse(options.wrapper, /["%$`\r\n\0]/)
-    if (WINDOWS_BARE_PATH.test(options.wrapper)) return `${options.wrapper} codex`
-    return `cmd /d /c "${options.wrapper}" codex`
-  }
-  const quote = (value: string) => {
-    refuse(value, /[\r\n\0]/)
-    return `'${value.replace(/'/g, `'\\''`)}'`
-  }
-  return `${quote(options.nodeBin)} ${quote(options.hookScript)} codex`
-}
-
-export function escapeCmdQuotedPath(value: string): string {
-  if (/["\r\n\0]/.test(value)) throw new Error('Path contains characters that cannot be used in a Windows batch file')
-  return value.replace(/%/g, '%%')
-}
-
-// Inverse of the __NODE_EXECUTABLE__ substitution in integrations/agent-hook.cmd.
-export function nodeExecutableFromHookWrapper(content: string): string | null {
-  const match = /^"([^"\r\n]+)" "%SCRIPT_DIR%agent-hook\.mjs"/m.exec(content)
-  return match ? match[1]!.replace(/%%/g, '%') : null
 }

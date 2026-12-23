@@ -1,4 +1,4 @@
-import { t } from '@/i18n'
+import { t } from '#src/i18n.ts'
 
 export function formatProject(project?: string): string {
   if (!project) return ''
@@ -6,12 +6,18 @@ export function formatProject(project?: string): string {
   return parts[parts.length - 1] || project
 }
 
-// Backend window ids/labels vary by provider; anything unrecognised keeps the raw label.
-export function quotaWindowLabel(id: string, label: string): string {
+// Backend window ids/labels vary by provider.
+export function quotaWindowKind(id: string, label: string): 'session' | 'weekly' | 'other' {
   const identity = `${id} ${label}`.toLowerCase()
-  if (identity.includes('session') || identity.includes('five_hour')) return t('fiveHourLimit')
-  if (identity.includes('weekly') || identity.includes('seven_day')) return t('weeklyLimit')
-  return label
+  if (identity.includes('session') || identity.includes('five_hour')) return 'session'
+  if (identity.includes('weekly') || identity.includes('seven_day')) return 'weekly'
+  return 'other'
+}
+
+export function quotaWindowLabel(id: string, label: string): string {
+  const kind = quotaWindowKind(id, label)
+  if (kind === 'session') return t('fiveHourLimit')
+  return kind === 'weekly' ? t('weeklyLimit') : label
 }
 
 // Keep one decimal below 10%, where "0%" vs "0.4%" reads as empty vs nearly empty.

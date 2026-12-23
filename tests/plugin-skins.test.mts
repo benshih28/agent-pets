@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { availablePluginSkinPetIds } from '../electron/plugin-skins.ts'
-import { createPluginSkinPetId, isPluginSkinPetId, isValidPetId, parsePluginSkinPetId } from '../src/utils/pet-id.ts'
+import { createPluginSkinPetId, isPluginSkinPetId, isValidPetId, parsePluginSkinPetId } from '#shared/utils/pet-id.ts'
 
 test('plugin skin pet ids use a dedicated, bounded format without broadening ordinary ids', () => {
   assert.equal(createPluginSkinPetId('skin-pack', 'winter-fox'), 'plugin:skin-pack:winter-fox')

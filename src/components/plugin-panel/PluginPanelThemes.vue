@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { locale, t } from '@/i18n'
-import Button from '@/components/ui/Button.vue'
-import PanelThemeCard from '@/components/panel-theme/PanelThemeCard.vue'
-import { panelThemeMedia, panelThemeState, refreshPanelThemeState } from '@/composables/usePanelTheme'
-import { usePanelThemeActions } from '@/composables/usePanelThemeActions'
-import { useElementVisible } from '@/composables/useElementVisible'
+import { locale, t } from '#src/i18n.ts'
+import Button from '#src/components/ui/Button.vue'
+import PanelThemeCard from '#src/components/panel-theme/PanelThemeCard.vue'
+import { panelThemeMedia, anyPanelThemeSlotSet, panelThemeState, refreshPanelThemeState } from '#src/composables/usePanelTheme.ts'
+import { usePanelThemeActions } from '#src/composables/usePanelThemeActions.ts'
+import { useElementVisible } from '#src/composables/useElementVisible.ts'
 
 // 每個模式只有一個插槽，所以在這裡套用會取代原本啟用的主題。
 const props = defineProps<{ pluginId: string; pluginEnabled: boolean }>()
@@ -15,7 +15,6 @@ const root = ref<HTMLElement | null>(null)
 const visible = useElementVisible(root)
 
 const themes = computed(() => (panelThemeState.value?.themes ?? []).filter(entry => entry.ref.pluginId === props.pluginId))
-const anySlotSet = computed(() => Boolean(panelThemeState.value?.slots.light.ref || panelThemeState.value?.slots.dark.ref))
 
 onMounted(() => { void refreshPanelThemeState() })
 </script>
@@ -37,7 +36,7 @@ onMounted(() => { void refreshPanelThemeState() })
     />
 
     <div class="themes-footer">
-      <Button size="sm" variant="secondary" :disabled="busy || !anySlotSet" data-testid="panel-theme-restore" @click="restoreBuiltIn">{{ t('design.panelTheme.restoreBuiltIn') }}</Button>
+      <Button size="sm" variant="secondary" :disabled="busy || !anyPanelThemeSlotSet" data-testid="panel-theme-restore" @click="restoreBuiltIn">{{ t('design.panelTheme.restoreBuiltIn') }}</Button>
     </div>
     <p class="themes-live" role="status">{{ status }}</p>
     <p v-if="error" class="themes-error" role="alert">{{ error }}</p>

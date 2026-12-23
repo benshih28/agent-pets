@@ -156,3 +156,14 @@ test('fetch returns non-text as base64 and rejects response size above the confi
     maxResponseBytes: 8, timeoutMs: 1000, requestsPerMinute: 30,
   }), { ok: false, error: 'too_large' })
 })
+
+test('a response body that never ends is reported as a timeout result instead of rejecting', async () => {
+  const client = new PluginNetworkClient({
+    now: () => 10_000,
+    lookupAll: async () => [{ address: '93.184.216.34', family: 4 }],
+    request: async () => new Response(new ReadableStream(), { headers: { 'content-type': 'text/plain' } }),
+  })
+  assert.deepEqual(await client.fetch('slow-plugin', 'https://api.example.com/data', undefined, ['api.example.com'], {
+    maxResponseBytes: 8, timeoutMs: 20, requestsPerMinute: 30,
+  }), { ok: false, error: 'timeout' })
+})

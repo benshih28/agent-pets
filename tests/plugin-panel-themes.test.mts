@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { posix } from 'node:path'
 import test from 'node:test'
 import {
   buildPanelThemeState,
@@ -22,9 +23,9 @@ import {
   builtinPanelThemeColors,
   panelThemeInvariantFailure,
   panelThemeInvariantFailures,
-} from '../electron/plugin-panel-themes.ts'
-import { contrastRatio, parsePanelThemeColor, type PanelThemeRgba } from '../electron/panel-theme-color.ts'
-import { PANEL_THEME_COLOR_PROPERTIES } from '../src/types/panel-theme.ts'
+} from '#shared/panel-theme/panel-themes.ts'
+import { contrastRatio, parsePanelThemeColor, type PanelThemeRgba } from '#shared/panel-theme/color.ts'
+import { PANEL_THEME_COLOR_PROPERTIES } from '#shared/types/panel-theme.ts'
 import { DARK_COLORS, LIGHT_COLORS, jpeg, lightTheme, png, theme, webp } from './support/panel-theme-fixtures.mts'
 
 function rejects(value: unknown, pattern?: RegExp): string {
@@ -301,10 +302,11 @@ test('packaged and user image header checks reject bombs, animation, wrong magic
 })
 
 test('the module stays free of Electron and Node imports so the catalog validator can vendor it', () => {
-  for (const file of ['electron/plugin-panel-themes.ts', 'electron/panel-theme-color.ts', 'electron/pet-sprite-validation.ts', 'electron/raster-image.ts']) {
+  const vendored = ['shared/panel-theme/panel-themes.ts', 'shared/panel-theme/color.ts', 'shared/utils/pet-sprite-validation.ts', 'shared/utils/raster-image.ts', 'shared/types/pet-atlas.ts']
+  for (const file of vendored) {
     const source = readFileSync(file, 'utf8')
     assert.doesNotMatch(source, /from 'electron'|require\('electron'\)|from 'node:/, file)
-    for (const match of source.matchAll(/^import (?!type).* from '([^']+)'/gm)) assert.match(match[1]!, /^\.\//, `${file} imports only sibling pure modules`)
+    for (const match of source.matchAll(/^import (?!type)[^']* from '([^']+)'/gm)) assert.ok(vendored.includes(posix.join(posix.dirname(file), match[1]!)), `${file} imports only vendored modules: ${match[1]}`)
   }
 })
 
@@ -337,7 +339,7 @@ test('host invariants: every text token on every surface it appears on, bubbles 
 })
 
 test('the built-in token table matches the --builtin-organic-* values in tokens.css for both modes', () => {
-  const css = readFileSync('src/styles/tokens.css', 'utf8')
+  const css = readFileSync('shared/styles/tokens.css', 'utf8')
   const block = (selector: string) => {
     const start = css.indexOf(`${selector} {`)
     return css.slice(start, css.indexOf('\n}', start))

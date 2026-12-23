@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { t } from '@/i18n'
-import Button from '@/components/ui/Button.vue'
-import Dialog from '@/components/ui/Dialog.vue'
+import { t } from '#src/i18n.ts'
+import Button from '#src/components/ui/Button.vue'
+import Dialog from '#src/components/ui/Dialog.vue'
 
 // Not window.confirm(): the native dialog steals focus, which the main process reads as a blur and hides the panel.
 withDefaults(defineProps<{

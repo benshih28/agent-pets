@@ -1,4 +1,4 @@
-import { createPluginSkinPetId } from '../src/utils/pet-id.ts'
+import { createPluginSkinPetId } from '#shared/utils/pet-id.ts'
 
 export interface PluginSkinAvailabilitySource {
   pluginId: string

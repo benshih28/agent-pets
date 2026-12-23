@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createProgressionChangeGate, createVisibleSender, type DeferrableWindow } from '../electron/ipc/progression-broadcast-gate.ts'
 import { createLatestValueCoalescer } from '../electron/ipc/broadcast-coalescer.ts'
-import type { ProgressionSnapshot } from '../src/types/progression.ts'
+import type { ProgressionSnapshot } from '#shared/types/progression.ts'
 
 const snap = (over: Partial<ProgressionSnapshot> = {}): ProgressionSnapshot => ({ petId: 'a', totalXp: 10, level: 1, xpIntoLevel: 10, xpToNext: 90, evolutionStage: 'baby', currentStreak: 1, longestStreak: 1, updatedAt: 5, ...over })
 

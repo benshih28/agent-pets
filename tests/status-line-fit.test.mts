@@ -13,7 +13,7 @@ import {
   type StatusLineFit,
   type StatusLineFitInput,
 } from '../src/utils/status-line-fit.ts'
-import { PET_CELL_WIDTH } from '../src/types/pet-atlas.ts'
+import { PET_CELL_WIDTH } from '#shared/types/pet-atlas.ts'
 
 // 在隔離 Electron（macOS）以 canvas 量到的字寬；表外的文字用偏寬的每字估計。
 const MEASURED: Record<string, number> = {
@@ -121,7 +121,7 @@ test('multi pet: the name shows at the large size; below it the name, then the q
 
 test('the geometry and fonts match PetStatusLine.css and the tokens', () => {
   const css = `\n${readFileSync(new URL('../src/components/desktop-pet/PetStatusLine.css', import.meta.url), 'utf8')}`
-  const tokens = readFileSync(new URL('../src/styles/tokens.css', import.meta.url), 'utf8')
+  const tokens = readFileSync(new URL('../shared/styles/tokens.css', import.meta.url), 'utf8')
   const rule = (selector: string) => {
     const start = css.indexOf(`\n${selector} {`)
     assert.ok(start >= 0, selector)

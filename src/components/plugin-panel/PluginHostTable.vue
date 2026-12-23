@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { t } from '@/i18n'
-import Button from '@/components/ui/Button.vue'
-import Chip from '@/components/ui/Chip.vue'
-import { usePluginController } from '@/composables/plugin/context'
-import type { PluginPanelPlugin } from '@/types/plugin'
+import { t } from '#src/i18n.ts'
+import Button from '#src/components/ui/Button.vue'
+import Chip from '#src/components/ui/Chip.vue'
+import { usePluginController } from '#src/composables/plugin/context.ts'
+import type { PluginPanelPlugin } from '#shared/types/plugin.ts'
 
 const props = defineProps<{ plugin: PluginPanelPlugin }>()
-const { busy, revokeGrantedHost } = usePluginController()
+const controller = usePluginController()
+const { busy } = controller.shell
+const { revokeGrantedHost } = controller.preferences
 
 // Hosts granted but no longer declared stay visible so they can still be revoked.
 const rows = computed(() => {

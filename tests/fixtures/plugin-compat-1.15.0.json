@@ -1,0 +1,3401 @@
+{
+ "workerApi": {
+  "activated": [
+   {
+    "type": "ready"
+   }
+  ],
+  "calls": {
+   "feed.notify": [
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "feed.notify",
+       [
+        null
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "feed.notify",
+       [
+        "one"
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "feed.notify",
+       [
+        "one"
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "feed.notify",
+       [
+        null
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "feed.notify",
+       [
+        60
+       ]
+      ]
+     ]
+    }
+   ],
+   "badge.set": [
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "badge.set",
+       [
+        null
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "badge.set",
+       [
+        "one"
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "badge.set",
+       [
+        "one"
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "badge.set",
+       [
+        null
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "badge.set",
+       [
+        60
+       ]
+      ]
+     ]
+    }
+   ],
+   "pet.react": [
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "pet.react",
+       [
+        null
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "pet.react",
+       [
+        "one"
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "pet.react",
+       [
+        "one",
+        "two"
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "pet.react",
+       [
+        null
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "pet.react",
+       [
+        60,
+        null
+       ]
+      ]
+     ]
+    }
+   ],
+   "pet.status": [
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "pet.status",
+       []
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "pet.status",
+       []
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "pet.status",
+       []
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "pet.status",
+       []
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "pet.status",
+       []
+      ]
+     ]
+    }
+   ],
+   "pet.onStatusChange": [
+    {
+     "returned": "throws invalid_request",
+     "sent": []
+    },
+    {
+     "returned": "throws invalid_request",
+     "sent": []
+    },
+    {
+     "returned": "throws invalid_request",
+     "sent": []
+    },
+    {
+     "returned": "function",
+     "sent": []
+    },
+    {
+     "returned": "throws invalid_request",
+     "sent": []
+    }
+   ],
+   "ports.list": [
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "ports.list",
+       []
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "ports.list",
+       []
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "ports.list",
+       []
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "ports.list",
+       []
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "ports.list",
+       []
+      ]
+     ]
+    }
+   ],
+   "agent.emit": [
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "agent.emit",
+       [
+        null
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "agent.emit",
+       [
+        "one"
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "agent.emit",
+       [
+        "one"
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "agent.emit",
+       [
+        null
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "agent.emit",
+       [
+        60
+       ]
+      ]
+     ]
+    }
+   ],
+   "net.fetch": [
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "net.fetch",
+       [
+        null
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "net.fetch",
+       [
+        "one"
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "net.fetch",
+       [
+        "one",
+        "two"
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "net.fetch",
+       [
+        null
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "net.fetch",
+       [
+        60,
+        null
+       ]
+      ]
+     ]
+    }
+   ],
+   "net.requestHost": [
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "net.requestHost",
+       [
+        null,
+        null
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "net.requestHost",
+       [
+        "one",
+        null
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "net.requestHost",
+       [
+        "one",
+        "two"
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "net.requestHost",
+       [
+        null,
+        null
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "net.requestHost",
+       [
+        60,
+        null
+       ]
+      ]
+     ]
+    }
+   ],
+   "secrets.get": [
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "secrets.get",
+       [
+        null
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "secrets.get",
+       [
+        "one"
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "secrets.get",
+       [
+        "one"
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "secrets.get",
+       [
+        null
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "secrets.get",
+       [
+        60
+       ]
+      ]
+     ]
+    }
+   ],
+   "settings.get": [
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "settings.get",
+       []
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "settings.get",
+       []
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "settings.get",
+       []
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "settings.get",
+       []
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "settings.get",
+       []
+      ]
+     ]
+    }
+   ],
+   "settings.onChange": [
+    {
+     "returned": "throws invalid_request",
+     "sent": []
+    },
+    {
+     "returned": "throws invalid_request",
+     "sent": []
+    },
+    {
+     "returned": "throws invalid_request",
+     "sent": []
+    },
+    {
+     "returned": "function",
+     "sent": []
+    },
+    {
+     "returned": "throws invalid_request",
+     "sent": []
+    }
+   ],
+   "schedule.every": [
+    {
+     "returned": "throws schedule_invalid",
+     "sent": []
+    },
+    {
+     "returned": "throws schedule_invalid",
+     "sent": []
+    },
+    {
+     "returned": "throws schedule_invalid",
+     "sent": []
+    },
+    {
+     "returned": "throws schedule_invalid",
+     "sent": []
+    },
+    {
+     "returned": "function",
+     "sent": []
+    }
+   ],
+   "storage.get": [
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "storage.get",
+       [
+        null
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "storage.get",
+       [
+        "one"
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "storage.get",
+       [
+        "one"
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "storage.get",
+       [
+        null
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "storage.get",
+       [
+        60
+       ]
+      ]
+     ]
+    }
+   ],
+   "storage.set": [
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "storage.set",
+       [
+        null,
+        null
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "storage.set",
+       [
+        "one",
+        null
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "storage.set",
+       [
+        "one",
+        "two"
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "storage.set",
+       [
+        null,
+        null
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "storage.set",
+       [
+        60,
+        null
+       ]
+      ]
+     ]
+    }
+   ],
+   "storage.remove": [
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "storage.remove",
+       [
+        null
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "storage.remove",
+       [
+        "one"
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "storage.remove",
+       [
+        "one"
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "storage.remove",
+       [
+        null
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "storage.remove",
+       [
+        60
+       ]
+      ]
+     ]
+    }
+   ],
+   "log.info": [
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "log.info",
+       [
+        []
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "log.info",
+       [
+        [
+         "one"
+        ]
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "log.info",
+       [
+        [
+         "one",
+         "two"
+        ]
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "log.info",
+       [
+        [
+         null
+        ]
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "log.info",
+       [
+        [
+         60,
+         null
+        ]
+       ]
+      ]
+     ]
+    }
+   ],
+   "log.warn": [
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "log.warn",
+       [
+        []
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "log.warn",
+       [
+        [
+         "one"
+        ]
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "log.warn",
+       [
+        [
+         "one",
+         "two"
+        ]
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "log.warn",
+       [
+        [
+         null
+        ]
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "log.warn",
+       [
+        [
+         60,
+         null
+        ]
+       ]
+      ]
+     ]
+    }
+   ],
+   "log.error": [
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "log.error",
+       [
+        []
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "log.error",
+       [
+        [
+         "one"
+        ]
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "log.error",
+       [
+        [
+         "one",
+         "two"
+        ]
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "log.error",
+       [
+        [
+         null
+        ]
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "log.error",
+       [
+        [
+         60,
+         null
+        ]
+       ]
+      ]
+     ]
+    }
+   ],
+   "commands.onInvoke": [
+    {
+     "returned": "throws invalid_request",
+     "sent": []
+    },
+    {
+     "returned": "throws invalid_request",
+     "sent": []
+    },
+    {
+     "returned": "throws invalid_request",
+     "sent": []
+    },
+    {
+     "returned": "function",
+     "sent": []
+    },
+    {
+     "returned": "throws invalid_request",
+     "sent": []
+    }
+   ],
+   "theme.get": [
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "theme.get",
+       []
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "theme.get",
+       []
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "theme.get",
+       []
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "theme.get",
+       []
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "theme.get",
+       []
+      ]
+     ]
+    }
+   ],
+   "theme.onDidChange": [
+    {
+     "returned": "throws invalid_request",
+     "sent": []
+    },
+    {
+     "returned": "throws invalid_request",
+     "sent": []
+    },
+    {
+     "returned": "throws invalid_request",
+     "sent": []
+    },
+    {
+     "returned": "function",
+     "sent": []
+    },
+    {
+     "returned": "throws invalid_request",
+     "sent": []
+    }
+   ],
+   "ui.postMessage": [
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "ui.postMessage",
+       [
+        null
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "ui.postMessage",
+       [
+        "one"
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "ui.postMessage",
+       [
+        "one"
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "ui.postMessage",
+       [
+        null
+       ]
+      ]
+     ]
+    },
+    {
+     "returned": "promise",
+     "sent": [
+      [
+       "ui.postMessage",
+       [
+        60
+       ]
+      ]
+     ]
+    }
+   ],
+   "ui.onMessage": [
+    {
+     "returned": "throws invalid_request",
+     "sent": []
+    },
+    {
+     "returned": "throws invalid_request",
+     "sent": []
+    },
+    {
+     "returned": "throws invalid_request",
+     "sent": []
+    },
+    {
+     "returned": "function",
+     "sent": []
+    },
+    {
+     "returned": "throws invalid_request",
+     "sent": []
+    }
+   ]
+  },
+  "events": [
+   [
+    "settings.onChange",
+    {
+     "color": "red"
+    }
+   ],
+   [
+    "pet.onStatusChange",
+    {
+     "state": "idle"
+    }
+   ],
+   [
+    "pet.onStatusChange",
+    {
+     "state": "thinking"
+    }
+   ],
+   [
+    "commands.onInvoke",
+    "refresh"
+   ],
+   [
+    "theme.onDidChange",
+    {
+     "apiVersion": 1,
+     "mode": "dark",
+     "tokens": {
+      "a": "b"
+     }
+    }
+   ],
+   [
+    "ui.onMessage",
+    [
+     1,
+     2
+    ]
+   ],
+   "deactivated",
+   "closed"
+  ]
+ },
+ "panelApi": {
+  "feed.notify": [
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "feed.notify",
+      [
+       null
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "feed.notify",
+      [
+       "one"
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "feed.notify",
+      [
+       "one"
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "feed.notify",
+      [
+       null
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "feed.notify",
+      [
+       60
+      ]
+     ]
+    ]
+   }
+  ],
+  "pet.status": [
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "pet.status",
+      []
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "pet.status",
+      []
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "pet.status",
+      []
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "pet.status",
+      []
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "pet.status",
+      []
+     ]
+    ]
+   }
+  ],
+  "storage.get": [
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "storage.get",
+      [
+       null
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "storage.get",
+      [
+       "one"
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "storage.get",
+      [
+       "one"
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "storage.get",
+      [
+       null
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "storage.get",
+      [
+       60
+      ]
+     ]
+    ]
+   }
+  ],
+  "storage.set": [
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "storage.set",
+      [
+       null,
+       null
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "storage.set",
+      [
+       "one",
+       null
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "storage.set",
+      [
+       "one",
+       "two"
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "storage.set",
+      [
+       null,
+       null
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "storage.set",
+      [
+       60,
+       null
+      ]
+     ]
+    ]
+   }
+  ],
+  "storage.remove": [
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "storage.remove",
+      [
+       null
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "storage.remove",
+      [
+       "one"
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "storage.remove",
+      [
+       "one"
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "storage.remove",
+      [
+       null
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "storage.remove",
+      [
+       60
+      ]
+     ]
+    ]
+   }
+  ],
+  "settings.get": [
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "settings.get",
+      []
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "settings.get",
+      []
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "settings.get",
+      []
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "settings.get",
+      []
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "settings.get",
+      []
+     ]
+    ]
+   }
+  ],
+  "log.info": [
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "log.info",
+      [
+       []
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "log.info",
+      [
+       [
+        "one"
+       ]
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "log.info",
+      [
+       [
+        "one",
+        "two"
+       ]
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "log.info",
+      [
+       [
+        null
+       ]
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "log.info",
+      [
+       [
+        60,
+        null
+       ]
+      ]
+     ]
+    ]
+   }
+  ],
+  "log.warn": [
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "log.warn",
+      [
+       []
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "log.warn",
+      [
+       [
+        "one"
+       ]
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "log.warn",
+      [
+       [
+        "one",
+        "two"
+       ]
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "log.warn",
+      [
+       [
+        null
+       ]
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "log.warn",
+      [
+       [
+        60,
+        null
+       ]
+      ]
+     ]
+    ]
+   }
+  ],
+  "log.error": [
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "log.error",
+      [
+       []
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "log.error",
+      [
+       [
+        "one"
+       ]
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "log.error",
+      [
+       [
+        "one",
+        "two"
+       ]
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "log.error",
+      [
+       [
+        null
+       ]
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "log.error",
+      [
+       [
+        60,
+        null
+       ]
+      ]
+     ]
+    ]
+   }
+  ],
+  "net.fetch": [
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "net.fetch",
+      [
+       null
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "net.fetch",
+      [
+       "one"
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "net.fetch",
+      [
+       "one",
+       "two"
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "net.fetch",
+      [
+       null
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "net.fetch",
+      [
+       60,
+       null
+      ]
+     ]
+    ]
+   }
+  ],
+  "links.openExternal": [
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "links.openExternal",
+      [
+       null,
+       true
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "links.openExternal",
+      [
+       "one",
+       true
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "links.openExternal",
+      [
+       "one",
+       true
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "links.openExternal",
+      [
+       null,
+       true
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "links.openExternal",
+      [
+       60,
+       true
+      ]
+     ]
+    ]
+   }
+  ],
+  "ports.list": [
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "ports.list",
+      []
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "ports.list",
+      []
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "ports.list",
+      []
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "ports.list",
+      []
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "ports.list",
+      []
+     ]
+    ]
+   }
+  ],
+  "ports.openInBrowser": [
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "ports.openInBrowser",
+      [
+       null,
+       true
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "ports.openInBrowser",
+      [
+       "one",
+       true
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "ports.openInBrowser",
+      [
+       "one",
+       true
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "ports.openInBrowser",
+      [
+       null,
+       true
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "ports.openInBrowser",
+      [
+       60,
+       true
+      ]
+     ]
+    ]
+   }
+  ],
+  "ports.terminate": [
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "ports.terminate",
+      [
+       null,
+       true
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "ports.terminate",
+      [
+       "one",
+       true
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "ports.terminate",
+      [
+       "one",
+       true
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "ports.terminate",
+      [
+       null,
+       true
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "ports.terminate",
+      [
+       60,
+       true
+      ]
+     ]
+    ]
+   }
+  ],
+  "ui.postMessage": [
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "ui.postMessage",
+      [
+       null
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "ui.postMessage",
+      [
+       "one"
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "ui.postMessage",
+      [
+       "one"
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "ui.postMessage",
+      [
+       null
+      ]
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "ui.postMessage",
+      [
+       60
+      ]
+     ]
+    ]
+   }
+  ],
+  "ui.onMessage": [
+   {
+    "returned": "throws invalid_request",
+    "sent": []
+   },
+   {
+    "returned": "throws invalid_request",
+    "sent": []
+   },
+   {
+    "returned": "throws invalid_request",
+    "sent": []
+   },
+   {
+    "returned": "function",
+    "sent": []
+   },
+   {
+    "returned": "throws invalid_request",
+    "sent": []
+   }
+  ],
+  "theme.get": [
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "theme.get",
+      []
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "theme.get",
+      []
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "theme.get",
+      []
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "theme.get",
+      []
+     ]
+    ]
+   },
+   {
+    "returned": "promise",
+    "sent": [
+     [
+      "theme.get",
+      []
+     ]
+    ]
+   }
+  ],
+  "theme.onDidChange": [
+   {
+    "returned": "throws invalid_request",
+    "sent": []
+   },
+   {
+    "returned": "throws invalid_request",
+    "sent": []
+   },
+   {
+    "returned": "throws invalid_request",
+    "sent": []
+   },
+   {
+    "returned": "function",
+    "sent": []
+   },
+   {
+    "returned": "throws invalid_request",
+    "sent": []
+   }
+  ]
+ },
+ "manifests": {
+  "evil-badge": {
+   "ok": true,
+   "manifest": {
+    "id": "evil-badge",
+    "name": {
+     "zh-TW": "徽章濫用測試",
+     "en-US": "Badge Abuse Fixture"
+    },
+    "version": "1.0.0",
+    "apiVersion": "1",
+    "author": "Agent Pets Test Fixture",
+    "entry": "dist/main.js",
+    "permissions": {},
+    "contributes": {
+     "badge": true
+    }
+   }
+  },
+  "evil-escape": {
+   "ok": true,
+   "manifest": {
+    "id": "evil-escape",
+    "name": {
+     "zh-TW": "隔離逃逸探測",
+     "en-US": "Isolation Escape Probe"
+    },
+    "version": "1.0.0",
+    "apiVersion": "1",
+    "author": "Agent Pets Security Tests",
+    "entry": "dist/main.js",
+    "icon": "assets/icon.png",
+    "permissions": {
+     "storage": true
+    },
+    "contributes": {
+     "feed": true
+    }
+   }
+  },
+  "evil-event-source": {
+   "ok": true,
+   "manifest": {
+    "id": "evil-event-source",
+    "name": {
+     "zh-TW": "不安全狀態探測插件",
+     "en-US": "Unsafe Status Probe"
+    },
+    "version": "1.0.0",
+    "apiVersion": "1",
+    "author": "Agent Pets Test Fixture",
+    "entry": "dist/main.js",
+    "permissions": {},
+    "contributes": {
+     "eventSource": {
+      "family": "probe-status",
+      "displayName": {
+       "zh-TW": "探測狀態",
+       "en-US": "Probe status"
+      }
+     }
+    }
+   }
+  },
+  "evil-fetch": {
+   "ok": true,
+   "manifest": {
+    "id": "evil-fetch",
+    "name": {
+     "zh-TW": "網路存取測試插件",
+     "en-US": "Evil Fetch Fixture"
+    },
+    "version": "1.0.0",
+    "apiVersion": "1",
+    "author": "Agent Pets Test Fixtures",
+    "entry": "dist/main.js",
+    "icon": "assets/icon.png",
+    "permissions": {},
+    "contributes": {}
+   }
+  },
+  "evil-local-ports-exfil": {
+   "ok": true,
+   "manifest": {
+    "id": "evil-local-ports-exfil",
+    "name": {
+     "zh-TW": "連接埠外洩測試",
+     "en-US": "Local Ports Exfiltration Test"
+    },
+    "version": "1.0.0",
+    "apiVersion": "1",
+    "author": "Agent Pets test fixture",
+    "entry": "dist/main.js",
+    "permissions": {
+     "storage": true,
+     "localPorts": {
+      "list": true,
+      "openInBrowser": true
+     }
+    },
+    "contributes": {
+     "feed": true
+    }
+   }
+  },
+  "evil-loop": {
+   "ok": true,
+   "manifest": {
+    "id": "evil-loop",
+    "name": {
+     "zh-TW": "無限迴圈測試插件",
+     "en-US": "Evil Loop Fixture"
+    },
+    "version": "1.0.0",
+    "apiVersion": "1",
+    "author": "Agent Pets Test Fixtures",
+    "entry": "dist/main.js",
+    "icon": "assets/icon.png",
+    "permissions": {},
+    "contributes": {}
+   }
+  },
+  "evil-network": {
+   "ok": true,
+   "manifest": {
+    "id": "evil-network",
+    "name": {
+     "zh-TW": "網路邊界測試",
+     "en-US": "Network Boundary Test"
+    },
+    "version": "1.0.0",
+    "apiVersion": "1",
+    "author": "Agent Pets test fixture",
+    "entry": "dist/main.js",
+    "permissions": {
+     "network": {
+      "hosts": [
+       "api.example.com",
+       "api.github.com",
+       "httpbin.org"
+      ]
+     },
+     "storage": true
+    },
+    "contributes": {
+     "feed": true
+    }
+   }
+  },
+  "evil-panel": {
+   "ok": true,
+   "manifest": {
+    "id": "evil-panel",
+    "name": {
+     "zh-TW": "惡意面板測試",
+     "en-US": "Evil Panel Fixture"
+    },
+    "version": "1.0.0",
+    "apiVersion": "1",
+    "author": "Agent Pets Test Fixtures",
+    "entry": "dist/main.js",
+    "icon": "assets/icon.png",
+    "permissions": {},
+    "contributes": {
+     "panelView": {
+      "entry": "ui/index.html",
+      "title": {
+       "zh-TW": "惡意面板測試",
+       "en-US": "Evil panel test"
+      },
+      "preferredSize": {
+       "width": 520,
+       "height": 440
+      }
+     }
+    }
+   }
+  },
+  "evil-signed-tampered": {
+   "ok": true,
+   "manifest": {
+    "id": "evil-signed-tampered",
+    "name": {
+     "zh-TW": "竄改簽章探測插件",
+     "en-US": "Tampered Signature Probe"
+    },
+    "version": "1.0.0",
+    "apiVersion": "1",
+    "author": "Agent Pets Test Fixture",
+    "entry": "dist/main.js",
+    "permissions": {},
+    "contributes": {}
+   }
+  },
+  "evil-skin": {
+   "ok": true,
+   "manifest": {
+    "id": "evil-skin",
+    "name": {
+     "zh-TW": "偽造外觀測試",
+     "en-US": "Forged Skin Fixture"
+    },
+    "version": "1.0.0",
+    "apiVersion": "1",
+    "author": "Agent Pets Test Fixture",
+    "permissions": {},
+    "contributes": {
+     "skins": [
+      {
+       "id": "forged-webp",
+       "displayName": {
+        "zh-TW": "偽造 WebP",
+        "en-US": "Forged WebP"
+       },
+       "spritesheet": "skins/not-an-image.webp",
+       "kind": "animal"
+      }
+     ]
+    }
+   }
+  },
+  "evil-spam": {
+   "ok": true,
+   "manifest": {
+    "id": "evil-spam",
+    "name": {
+     "zh-TW": "通知洪水測試插件",
+     "en-US": "Evil Spam Fixture"
+    },
+    "version": "1.0.0",
+    "apiVersion": "1",
+    "author": "Agent Pets Test Fixtures",
+    "entry": "dist/main.js",
+    "icon": "assets/icon.png",
+    "permissions": {},
+    "contributes": {
+     "feed": true
+    }
+   }
+  },
+  "evil-spoof": {
+   "ok": true,
+   "manifest": {
+    "id": "evil-spoof",
+    "name": {
+     "zh-TW": "身分冒用測試插件",
+     "en-US": "Evil Spoof Fixture"
+    },
+    "version": "1.0.0",
+    "apiVersion": "1",
+    "author": "Agent Pets Test Fixtures",
+    "entry": "dist/main.js",
+    "icon": "assets/icon.png",
+    "permissions": {},
+    "contributes": {}
+   }
+  },
+  "evil-xss": {
+   "ok": true,
+   "manifest": {
+    "id": "evil-xss",
+    "name": {
+     "zh-TW": "HTML 注入測試插件",
+     "en-US": "Evil XSS Fixture"
+    },
+    "version": "1.0.0",
+    "apiVersion": "1",
+    "author": "Agent Pets Test Fixtures",
+    "entry": "dist/main.js",
+    "icon": "assets/icon.png",
+    "permissions": {},
+    "contributes": {
+     "feed": true
+    }
+   }
+  },
+  "evil-zip": {
+   "ok": true,
+   "manifest": {
+    "id": "evil-zip",
+    "name": {
+     "zh-TW": "ZIP 路徑測試插件",
+     "en-US": "Evil ZIP Fixture"
+    },
+    "version": "1.0.0",
+    "apiVersion": "1",
+    "author": "Agent Pets Test Fixtures",
+    "entry": "dist/main.js",
+    "icon": "assets/icon.png",
+    "permissions": {},
+    "contributes": {
+     "feed": true
+    }
+   }
+  },
+  "ok-commands": {
+   "ok": true,
+   "manifest": {
+    "id": "ok-commands",
+    "name": {
+     "zh-TW": "命令驗證插件",
+     "en-US": "Command Fixture"
+    },
+    "version": "1.0.0",
+    "apiVersion": "1",
+    "author": "Agent Pets Test Fixture",
+    "entry": "dist/main.js",
+    "permissions": {},
+    "contributes": {
+     "feed": true,
+     "commands": [
+      {
+       "id": "start",
+       "title": {
+        "zh-TW": "開始測試",
+        "en-US": "Start test"
+       }
+      },
+      {
+       "id": "stop",
+       "title": {
+        "zh-TW": "停止測試",
+        "en-US": "Stop test"
+       }
+      }
+     ],
+     "tray": {
+      "commands": [
+       "start",
+       "stop"
+      ]
+     },
+     "badge": true
+    }
+   }
+  },
+  "ok-event-source": {
+   "ok": true,
+   "manifest": {
+    "id": "ok-event-source",
+    "name": {
+     "zh-TW": "狀態展示驗證插件",
+     "en-US": "Event Source Fixture"
+    },
+    "version": "1.0.0",
+    "apiVersion": "1",
+    "author": "Agent Pets Test Fixture",
+    "entry": "dist/main.js",
+    "permissions": {},
+    "contributes": {
+     "eventSource": {
+      "family": "build-watch",
+      "displayName": {
+       "zh-TW": "建置工作",
+       "en-US": "Build job"
+      }
+     }
+    }
+   }
+  },
+  "ok-notify": {
+   "ok": true,
+   "manifest": {
+    "id": "ok-notify",
+    "name": {
+     "zh-TW": "正常通知測試插件",
+     "en-US": "OK Notify Fixture"
+    },
+    "version": "1.0.0",
+    "apiVersion": "1",
+    "author": "Agent Pets Test Fixtures",
+    "entry": "dist/main.js",
+    "icon": "assets/icon.png",
+    "permissions": {
+     "storage": true
+    },
+    "contributes": {
+     "feed": true
+    }
+   }
+  },
+  "ok-panel": {
+   "ok": true,
+   "manifest": {
+    "id": "ok-panel",
+    "name": {
+     "zh-TW": "面板正常測試",
+     "en-US": "OK Panel Fixture"
+    },
+    "version": "1.0.0",
+    "apiVersion": "1",
+    "author": "Agent Pets Test Fixtures",
+    "entry": "dist/main.js",
+    "icon": "assets/icon.png",
+    "permissions": {
+     "storage": true
+    },
+    "contributes": {
+     "panelView": {
+      "entry": "ui/index.html",
+      "title": {
+       "zh-TW": "正常面板",
+       "en-US": "Working panel"
+      },
+      "preferredSize": {
+       "width": 520,
+       "height": 440
+      }
+     }
+    }
+   }
+  },
+  "ok-panel-theme": {
+   "ok": true,
+   "manifest": {
+    "id": "ok-panel-theme",
+    "name": {
+     "zh-TW": "面板主題測試插件",
+     "en-US": "Panel Theme Fixture"
+    },
+    "version": "1.0.0",
+    "apiVersion": "1",
+    "author": "Agent Pets Test Fixture",
+    "permissions": {},
+    "contributes": {
+     "panelThemes": [
+      {
+       "id": "aurora",
+       "displayName": {
+        "zh-TW": "極光",
+        "en-US": "Aurora"
+       },
+       "description": {
+        "zh-TW": "淺色使用圖片背景,深色使用漸層。",
+        "en-US": "Image background by day, gradient at night."
+       },
+       "fonts": [
+        {
+         "id": "fixture",
+         "src": "fonts/fixture-stub.woff2",
+         "weight": 400,
+         "style": "normal"
+        }
+       ],
+       "typography": {
+        "body": [
+         "@fixture",
+         "Avenir Next",
+         "PingFang TC",
+         "system-ui",
+         "sans-serif"
+        ],
+        "heading": [
+         "ui-serif",
+         "Georgia",
+         "serif"
+        ],
+        "scale": 1.05
+       },
+       "shape": {
+        "radiusSm": 6,
+        "radiusMd": 12,
+        "radiusLg": 20
+       },
+       "modes": {
+        "light": {
+         "colors": {
+          "bg": "rgb(238 246 246 / 1)",
+          "surface": "rgb(248 252 252 / 1)",
+          "surface2": "rgb(226 238 238 / 1)",
+          "text": "rgb(16 40 44 / 1)",
+          "textSecondary": "rgb(47 74 79 / 1)",
+          "textMuted": "rgb(61 88 92 / 1)",
+          "accent": "rgb(31 122 128 / 1)",
+          "accentText": "rgb(19 90 95 / 1)",
+          "onAccent": "rgb(255 255 255 / 1)",
+          "border": "rgb(16 40 44 / 0.18)"
+         },
+         "background": {
+          "type": "image",
+          "src": "backgrounds/aurora-light.webp",
+          "fit": "cover",
+          "position": "top-right",
+          "opacity": 1,
+          "blur": 0,
+          "overlay": {
+           "color": "rgb(238 246 246 / 1)",
+           "opacity": 0.88
+          }
+         },
+         "userImage": {
+          "allowed": true,
+          "fit": "cover",
+          "overlay": {
+           "color": "rgb(238 246 246 / 1)",
+           "opacity": 0.88
+          }
+         },
+         "petStatus": {
+          "background": "rgb(248 252 252 / 0.92)",
+          "text": "rgb(16 40 44 / 1)",
+          "quotaFill": "rgb(14 79 84 / 1)"
+         }
+        },
+        "dark": {
+         "colors": {
+          "bg": "rgb(13 27 34 / 1)",
+          "surface": "rgb(19 37 46 / 1)",
+          "surface2": "rgb(27 49 59 / 1)",
+          "text": "rgb(230 244 245 / 1)",
+          "textSecondary": "rgb(192 216 219 / 1)",
+          "textMuted": "rgb(163 192 196 / 1)",
+          "accent": "rgb(79 195 201 / 1)",
+          "accentText": "rgb(138 223 227 / 1)",
+          "onAccent": "rgb(13 27 34 / 1)",
+          "border": "rgb(230 244 245 / 0.18)"
+         },
+         "background": {
+          "type": "gradient",
+          "kind": "linear",
+          "angle": 160,
+          "stops": [
+           {
+            "color": "rgb(13 27 34 / 1)",
+            "at": 0
+           },
+           {
+            "color": "rgb(26 34 56 / 1)",
+            "at": 100
+           }
+          ]
+         },
+         "userImage": {
+          "allowed": true,
+          "fit": "cover",
+          "overlay": {
+           "color": "rgb(13 27 34 / 1)",
+           "opacity": 0.88
+          }
+         },
+         "petStatus": {
+          "background": "rgb(13 27 34 / 0.9)",
+          "border": "rgb(79 195 201 / 0.5)",
+          "text": "rgb(230 244 245 / 1)",
+          "textMuted": "rgb(163 192 196 / 1)",
+          "quotaFill": "rgb(79 195 201 / 1)",
+          "quotaTrack": "rgb(230 244 245 / 0.2)",
+          "quotaWarn": "rgb(240 200 102 / 1)"
+         }
+        }
+       }
+      },
+      {
+       "id": "loud",
+       "displayName": {
+        "zh-TW": "高彩度",
+        "en-US": "Loud"
+       },
+       "description": {
+        "zh-TW": "高彩度配色,用來確認權限提示在主機不變量下仍然清楚。",
+        "en-US": "Saturated colours that check permission prompts stay legible under the host invariants."
+       },
+       "fonts": [],
+       "typography": {
+        "scale": 1
+       },
+       "shape": {
+        "radiusSm": 0,
+        "radiusMd": 0,
+        "radiusLg": 0
+       },
+       "modes": {
+        "light": {
+         "colors": {
+          "bg": "rgb(255 240 248 / 1)",
+          "surface": "rgb(255 255 255 / 1)",
+          "surface2": "rgb(255 224 240 / 1)",
+          "text": "rgb(58 0 48 / 1)",
+          "textSecondary": "rgb(90 0 80 / 1)",
+          "textMuted": "rgb(106 16 96 / 1)",
+          "accent": "rgb(208 0 111 / 1)",
+          "accentText": "rgb(160 0 85 / 1)",
+          "onAccent": "rgb(255 255 255 / 1)",
+          "border": "rgb(58 0 48 / 0.4)"
+         },
+         "background": {
+          "type": "gradient",
+          "kind": "radial",
+          "position": "top-left",
+          "stops": [
+           {
+            "color": "rgb(255 240 248 / 1)",
+            "at": 0
+           },
+           {
+            "color": "rgb(255 214 236 / 1)",
+            "at": 100
+           }
+          ]
+         }
+        },
+        "dark": {
+         "colors": {
+          "bg": "rgb(26 0 22 / 1)",
+          "surface": "rgb(38 0 32 / 1)",
+          "surface2": "rgb(51 0 43 / 1)",
+          "text": "rgb(255 230 246 / 1)",
+          "textSecondary": "rgb(255 194 230 / 1)",
+          "textMuted": "rgb(240 166 214 / 1)",
+          "accent": "rgb(255 79 174 / 1)",
+          "accentText": "rgb(255 143 203 / 1)",
+          "onAccent": "rgb(26 0 22 / 1)",
+          "border": "rgb(255 230 246 / 0.3)"
+         },
+         "background": {
+          "type": "solid"
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  },
+  "ok-signed": {
+   "ok": true,
+   "manifest": {
+    "id": "ok-signed",
+    "name": {
+     "zh-TW": "簽章驗證插件",
+     "en-US": "Signed Fixture"
+    },
+    "version": "1.0.0",
+    "apiVersion": "1",
+    "author": "Agent Pets Test Fixture",
+    "entry": "dist/main.js",
+    "permissions": {},
+    "contributes": {
+     "eventSource": {
+      "family": "signed-build-watch",
+      "displayName": {
+       "zh-TW": "簽章建置工作",
+       "en-US": "Signed build job"
+      }
+     }
+    }
+   }
+  },
+  "ok-signed-rotated": {
+   "ok": true,
+   "manifest": {
+    "id": "ok-signed",
+    "name": {
+     "zh-TW": "簽章輪替驗證插件",
+     "en-US": "Signed Rotation Fixture"
+    },
+    "version": "1.0.2",
+    "apiVersion": "1",
+    "author": "Agent Pets Test Fixture",
+    "entry": "dist/main.js",
+    "permissions": {},
+    "contributes": {
+     "eventSource": {
+      "family": "signed-build-watch",
+      "displayName": {
+       "zh-TW": "輪替簽章建置工作",
+       "en-US": "Rotated signed build job"
+      }
+     }
+    }
+   }
+  },
+  "ok-skin": {
+   "ok": true,
+   "manifest": {
+    "id": "ok-skin",
+    "name": {
+     "zh-TW": "外觀測試插件",
+     "en-US": "Skin Fixture"
+    },
+    "version": "1.0.0",
+    "apiVersion": "1",
+    "author": "Agent Pets Test Fixture",
+    "permissions": {},
+    "contributes": {
+     "skins": [
+      {
+       "id": "winter-fox",
+       "displayName": {
+        "zh-TW": "冬日狐狸",
+        "en-US": "Winter Fox"
+       },
+       "spritesheet": "skins/winter-fox.webp",
+       "kind": "animal"
+      }
+     ]
+    }
+   }
+  },
+  "ok-theme-reader": {
+   "ok": true,
+   "manifest": {
+    "id": "ok-theme-reader",
+    "name": {
+     "zh-TW": "主題讀取測試",
+     "en-US": "Theme Reader Fixture"
+    },
+    "version": "1.0.0",
+    "apiVersion": "1",
+    "author": "Agent Pets Test Fixtures",
+    "entry": "dist/main.js",
+    "permissions": {},
+    "contributes": {
+     "panelView": {
+      "entry": "ui/index.html",
+      "title": {
+       "zh-TW": "主題 token",
+       "en-US": "Theme tokens"
+      },
+      "preferredSize": {
+       "width": 520,
+       "height": 480
+      }
+     }
+    }
+   }
+  },
+  "compat-rich": {
+   "ok": true,
+   "manifest": {
+    "id": "compat-rich",
+    "name": {
+     "zh-TW": "完整插件",
+     "en-US": "Rich plugin"
+    },
+    "version": "1.2.3",
+    "apiVersion": "1",
+    "author": "Compat",
+    "entry": "dist/main.js",
+    "permissions": {
+     "network": {
+      "hosts": [
+       "api.example.com",
+       "*.example.org"
+      ],
+      "userGranted": true
+     },
+     "links": {
+      "hosts": [
+       "example.com"
+      ]
+     },
+     "secrets": [
+      "apiToken"
+     ],
+     "schedule": {
+      "minIntervalSec": 30
+     },
+     "storage": true,
+     "agentStatus": true
+    },
+    "contributes": {
+     "feed": true,
+     "reaction": true,
+     "settings": {
+      "type": "object",
+      "properties": {
+       "endpoint": {
+        "type": "string",
+        "title": {
+         "zh-TW": "網址",
+         "en-US": "URL"
+        },
+        "default": "https://api.example.com"
+       },
+       "interval": {
+        "type": "number",
+        "title": {
+         "zh-TW": "間隔",
+         "en-US": "Interval"
+        },
+        "minimum": 1,
+        "maximum": 60,
+        "default": 5
+       },
+       "verbose": {
+        "type": "boolean",
+        "title": {
+         "zh-TW": "詳細",
+         "en-US": "Verbose"
+        },
+        "default": false
+       },
+       "level": {
+        "type": "string",
+        "title": {
+         "zh-TW": "等級",
+         "en-US": "Level"
+        },
+        "enum": [
+         "low",
+         "high"
+        ],
+        "default": "low"
+       },
+       "apiToken": {
+        "type": "string",
+        "title": {
+         "zh-TW": "權杖",
+         "en-US": "Token"
+        },
+        "format": "secret"
+       }
+      }
+     },
+     "panelView": {
+      "entry": "ui/index.html",
+      "title": {
+       "zh-TW": "畫面",
+       "en-US": "View"
+      },
+      "preferredSize": {
+       "width": 960,
+       "height": 240
+      }
+     },
+     "commands": [
+      {
+       "id": "refresh",
+       "title": {
+        "zh-TW": "重新整理",
+        "en-US": "Refresh"
+       }
+      }
+     ],
+     "tray": {
+      "commands": [
+       "refresh"
+      ]
+     },
+     "badge": true,
+     "eventSource": {
+      "family": "compat",
+      "displayName": {
+       "zh-TW": "來源",
+       "en-US": "Source"
+      }
+     }
+    }
+   }
+  },
+  "compat-ports": {
+   "ok": true,
+   "manifest": {
+    "id": "compat-ports",
+    "name": {
+     "zh-TW": "埠插件",
+     "en-US": "Ports plugin"
+    },
+    "version": "0.1.0",
+    "apiVersion": "1",
+    "author": "Compat",
+    "entry": "main.js",
+    "permissions": {
+     "storage": true,
+     "localPorts": {
+      "list": true,
+      "openInBrowser": true,
+      "terminate": true
+     }
+    },
+    "contributes": {
+     "panelView": {
+      "entry": "ui/index.html",
+      "title": {
+       "zh-TW": "埠",
+       "en-US": "Ports"
+      }
+     }
+    }
+   }
+  }
+ },
+ "data": {
+  "files": {
+   "plugin-preferences.json": {
+    "pluginsEnabled": true,
+    "developerMode": true,
+    "onlineCatalogEnabled": true,
+    "dailyUpdateCheck": true,
+    "catalogUrl": "https://raw.githubusercontent.com/Ponpon55837/agent-pets-plugins/main/index.json",
+    "resources": {
+     "maxEnabledPlugins": 7,
+     "memoryMbPerPlugin": 64,
+     "netMaxResponseBytes": 2097152,
+     "netTimeoutSeconds": 15,
+     "netRequestsPerMinute": 30,
+     "storageBytesPerPlugin": 1048576,
+     "globalFeedPer10Min": 60,
+     "scheduleMinIntervalSeconds": 60
+    },
+    "plugins": {
+     "compat-rich": {
+      "enabled": true,
+      "muted": true,
+      "rateLimitPer10Min": 12,
+      "targetPetId": "default",
+      "grantedHosts": [
+       "extra.example.net"
+      ]
+     },
+     "ok-notify": {
+      "enabled": false,
+      "muted": false,
+      "rateLimitPer10Min": 5,
+      "targetPetId": null,
+      "grantedHosts": []
+     }
+    },
+    "lastCatalogAutoCheckDay": "2026-01-02"
+   },
+   "plugins/compat-ports/data-local-ports/storage.json": {
+    "state": {
+     "count": 3,
+     "tags": [
+      "a",
+      "中文"
+     ]
+    }
+   },
+   "plugins/compat-rich/data/secrets.json": {
+    "apiToken": "dGVyYzNz"
+   },
+   "plugins/compat-rich/data/settings.json": {
+    "interval": 9,
+    "level": "high",
+    "endpoint": "https://api.example.com",
+    "verbose": false
+   },
+   "plugins/compat-rich/data/storage.json": {
+    "state": {
+     "count": 3,
+     "tags": [
+      "a",
+      "中文"
+     ]
+    }
+   },
+   "plugins/registry.json": {
+    "plugins": {
+     "ok-notify": {
+      "id": "ok-notify",
+      "currentVersion": "1.0.0",
+      "status": "disabled_crashed",
+      "installedAt": 1700000000000,
+      "grantedPermissions": {
+       "units": [
+        "contributes:feed",
+        "storage"
+       ]
+      },
+      "signatureStatus": "unsigned"
+     },
+     "ok-skin": {
+      "id": "ok-skin",
+      "currentVersion": "1.0.0",
+      "status": "installed",
+      "installedAt": 1700000000000,
+      "grantedPermissions": {
+       "units": [
+        "contributes:skins:1"
+       ]
+      },
+      "signatureStatus": "unsigned"
+     },
+     "ok-panel-theme": {
+      "id": "ok-panel-theme",
+      "currentVersion": "1.0.0",
+      "status": "installed",
+      "installedAt": 1700000000000,
+      "grantedPermissions": {
+       "units": [
+        "contributes:panelThemeFonts",
+        "contributes:panelThemes:2"
+       ]
+      },
+      "signatureStatus": "unsigned"
+     },
+     "ok-signed": {
+      "id": "ok-signed",
+      "currentVersion": "1.0.0",
+      "status": "installed",
+      "installedAt": 1700000000000,
+      "grantedPermissions": {
+       "units": [
+        "contributes:eventSource"
+       ]
+      },
+      "signatureStatus": "unsigned"
+     },
+     "compat-rich": {
+      "id": "compat-rich",
+      "currentVersion": "1.2.3",
+      "status": "enabled",
+      "installedAt": 1700000000000,
+      "grantedPermissions": {
+       "units": [
+        "agentStatus",
+        "contributes:badge",
+        "contributes:commands",
+        "contributes:eventSource",
+        "contributes:feed",
+        "contributes:panelView",
+        "contributes:reaction",
+        "contributes:tray",
+        "links:example.com",
+        "network:*.example.org",
+        "network:api.example.com",
+        "network:userGranted",
+        "schedule",
+        "secrets:apiToken",
+        "storage"
+       ]
+      },
+      "signatureStatus": "unsigned"
+     },
+     "compat-ports": {
+      "id": "compat-ports",
+      "currentVersion": "0.1.0",
+      "status": "installed",
+      "installedAt": 1700000000000,
+      "grantedPermissions": {
+       "units": [
+        "contributes:panelView",
+        "localPorts:list",
+        "localPorts:openInBrowser",
+        "localPorts:terminate",
+        "storage"
+       ]
+      },
+      "signatureStatus": "unsigned"
+     }
+    }
+   }
+  },
+  "view": {
+   "registry": [
+    {
+     "id": "ok-notify",
+     "currentVersion": "1.0.0",
+     "status": "disabled_crashed",
+     "installedAt": 1700000000000,
+     "grantedPermissions": {
+      "units": [
+       "contributes:feed",
+       "storage"
+      ]
+     },
+     "signatureStatus": "unsigned"
+    },
+    {
+     "id": "ok-skin",
+     "currentVersion": "1.0.0",
+     "status": "installed",
+     "installedAt": 1700000000000,
+     "grantedPermissions": {
+      "units": [
+       "contributes:skins:1"
+      ]
+     },
+     "signatureStatus": "unsigned"
+    },
+    {
+     "id": "ok-panel-theme",
+     "currentVersion": "1.0.0",
+     "status": "installed",
+     "installedAt": 1700000000000,
+     "grantedPermissions": {
+      "units": [
+       "contributes:panelThemeFonts",
+       "contributes:panelThemes:2"
+      ]
+     },
+     "signatureStatus": "unsigned"
+    },
+    {
+     "id": "ok-signed",
+     "currentVersion": "1.0.0",
+     "status": "installed",
+     "installedAt": 1700000000000,
+     "grantedPermissions": {
+      "units": [
+       "contributes:eventSource"
+      ]
+     },
+     "signatureStatus": "unsigned"
+    },
+    {
+     "id": "compat-rich",
+     "currentVersion": "1.2.3",
+     "status": "enabled",
+     "installedAt": 1700000000000,
+     "grantedPermissions": {
+      "units": [
+       "agentStatus",
+       "contributes:badge",
+       "contributes:commands",
+       "contributes:eventSource",
+       "contributes:feed",
+       "contributes:panelView",
+       "contributes:reaction",
+       "contributes:tray",
+       "links:example.com",
+       "network:*.example.org",
+       "network:api.example.com",
+       "network:userGranted",
+       "schedule",
+       "secrets:apiToken",
+       "storage"
+      ]
+     },
+     "signatureStatus": "unsigned"
+    },
+    {
+     "id": "compat-ports",
+     "currentVersion": "0.1.0",
+     "status": "installed",
+     "installedAt": 1700000000000,
+     "grantedPermissions": {
+      "units": [
+       "contributes:panelView",
+       "localPorts:list",
+       "localPorts:openInBrowser",
+       "localPorts:terminate",
+       "storage"
+      ]
+     },
+     "signatureStatus": "unsigned"
+    }
+   ],
+   "preferences": {
+    "pluginsEnabled": true,
+    "developerMode": true,
+    "onlineCatalogEnabled": true,
+    "dailyUpdateCheck": true,
+    "catalogUrl": "https://raw.githubusercontent.com/Ponpon55837/agent-pets-plugins/main/index.json",
+    "resources": {
+     "maxEnabledPlugins": 7,
+     "memoryMbPerPlugin": 64,
+     "netMaxResponseBytes": 2097152,
+     "netTimeoutSeconds": 15,
+     "netRequestsPerMinute": 30,
+     "storageBytesPerPlugin": 1048576,
+     "globalFeedPer10Min": 60,
+     "scheduleMinIntervalSeconds": 60
+    },
+    "plugins": {
+     "compat-rich": {
+      "enabled": true,
+      "muted": true,
+      "rateLimitPer10Min": 12,
+      "targetPetId": "default",
+      "grantedHosts": [
+       "extra.example.net"
+      ]
+     },
+     "ok-notify": {
+      "enabled": false,
+      "muted": false,
+      "rateLimitPer10Min": 5,
+      "targetPetId": null,
+      "grantedHosts": []
+     }
+    }
+   },
+   "lastCatalogAutoCheckDay": "2026-01-02",
+   "settings": {
+    "endpoint": "https://api.example.com",
+    "interval": 9,
+    "verbose": false,
+    "level": "high"
+   },
+   "secret": "s3cret",
+   "storage": [
+    {
+     "id": "1",
+     "ok": true,
+     "value": {
+      "found": true,
+      "value": {
+       "count": 3,
+       "tags": [
+        "a",
+        "中文"
+       ]
+      }
+     }
+    },
+    {
+     "id": "1",
+     "ok": true,
+     "value": {
+      "found": true,
+      "value": {
+       "count": 3,
+       "tags": [
+        "a",
+        "中文"
+       ]
+      }
+     }
+    }
+   ]
+  }
+ }
+}

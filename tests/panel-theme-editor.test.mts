@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { PET_STATUS_TOKENS, buildPanelThemeState, emptyPanelThemeState, panelThemeModeIssues, resolvePanelThemes, type PanelThemeIssue } from '../electron/plugin-panel-themes.ts'
-import { validateUserPanelTheme } from '../electron/panel-theme-diagnostics.ts'
-import { userPanelThemeContribution } from '../electron/panel-theme-user.ts'
+import { PET_STATUS_TOKENS, buildPanelThemeState, emptyPanelThemeState, panelThemeModeIssues, resolvePanelThemes, type PanelThemeIssue } from '#shared/panel-theme/panel-themes.ts'
+import { validateUserPanelTheme } from '#shared/panel-theme/diagnostics.ts'
+import { userPanelThemeContribution } from '#shared/panel-theme/user-theme.ts'
 import {
   EDITOR_UNDO_LIMIT,
   applyFix,
@@ -27,11 +27,11 @@ import {
 } from '../src/utils/panel-theme-editor.ts'
 import { panelThemeTargetProperties } from '../src/utils/panel-theme-css.ts'
 import { describeIssue, surfaceLabel } from '../src/utils/panel-theme-issue-text.ts'
-import { PANEL_THEME_COLOR_PROPERTIES, PANEL_THEME_MODES } from '../src/types/panel-theme.ts'
-import { USER_PANEL_THEME_COLOR_KEYS } from '../src/types/panel-theme-user.ts'
-import { fillTemplate } from '../src/i18n.ts'
-import themeEditorZhTW from '../src/locales/themeEditor/zh-TW.json' with { type: 'json' }
-import themeEditorEnUS from '../src/locales/themeEditor/en-US.json' with { type: 'json' }
+import { PANEL_THEME_COLOR_PROPERTIES, PANEL_THEME_MODES } from '#shared/types/panel-theme.ts'
+import { USER_PANEL_THEME_COLOR_KEYS } from '#shared/types/panel-theme-user.ts'
+import { fillTemplate } from '#shared/i18n.ts'
+import themeEditorZhTW from '#shared/locales/themeEditor/zh-TW.json' with { type: 'json' }
+import themeEditorEnUS from '#shared/locales/themeEditor/en-US.json' with { type: 'json' }
 import { DARK_COLORS, LIGHT_COLORS, builtinDefinition, theme } from './support/panel-theme-fixtures.mts'
 
 const resolver = {

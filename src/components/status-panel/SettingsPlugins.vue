@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import PluginPanel from '@/components/PluginPanel.vue'
+import PluginPanel from '#src/components/PluginPanel.vue'
 
 defineProps<{ requestedPluginId: string; requestNonce?: number }>()
 </script>

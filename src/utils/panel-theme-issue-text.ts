@@ -1,4 +1,4 @@
-import type { PanelThemeDiagnostic } from '../types/panel-theme-user.ts'
+import type { PanelThemeDiagnostic } from '#shared/types/panel-theme-user.ts'
 
 export type IssueTranslate = (key: string, params?: Record<string, string | number>) => string
 

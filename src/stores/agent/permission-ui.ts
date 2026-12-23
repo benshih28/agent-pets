@@ -6,8 +6,11 @@ import type {
   PermissionOutcome,
   PermissionOutcomeKind,
   PermissionRequestView,
-} from '@/types/permission'
-import { classifyDecideResponse, inferVanishedOutcome, outcomeVisibleMs } from '@/utils/permission-view'
+} from '#shared/types/permission.ts'
+import { backend } from '#src/backend.ts'
+import type { useSoundCues } from '#src/stores/agent/sound-cues.ts'
+import { AGENT_STATE_PRESENTATION } from '#src/utils/agent-state-presentation.ts'
+import { classifyDecideResponse, inferVanishedOutcome, outcomeVisibleMs } from '#src/utils/permission-view.ts'
 
 type OutcomeSubject = Pick<PermissionRequestView, 'requestId' | 'agentId' | 'action' | 'projectId'>
 
@@ -24,7 +27,10 @@ function isActiveRequestView(request: unknown, now: number): request is Permissi
     && Array.isArray(candidate.allowedDecisions)
 }
 
-export function usePermissionUi(settleWaitingPermission: (agentId: string, sessionId: string) => void) {
+export function usePermissionUi(
+  settleWaitingPermission: (agentId: string, sessionId: string) => void,
+  emitCue: ReturnType<typeof useSoundCues>['emitCue'],
+) {
   const permissionRequests = shallowRef<PermissionRequestView[]>([])
   const permissionRequest = computed(() => permissionRequests.value[0] ?? null)
 
@@ -72,12 +78,15 @@ export function usePermissionUi(settleWaitingPermission: (agentId: string, sessi
       showPermissionOutcome(request, inferVanishedOutcome(request, now))
     }
     if (next.length > 0 && permissionOutcome.value?.kind !== 'error') dismissPermissionOutcome()
+    // Broker 的請求不一定伴隨狀態事件，所以新請求自己也要出聲；重複的由播放端節流。
+    const known = new Set(permissionRequests.value.map(request => request.requestId))
     permissionRequests.value = next
+    if (next.some(request => !known.has(request.requestId))) emitCue(AGENT_STATE_PRESENTATION['waiting-permission'].cue)
   }
 
   async function initializePermissionRequests(): Promise<void> {
     try {
-      setPermissionRequests(await window.electronAPI?.initializePermissionRequests())
+      setPermissionRequests(await backend()?.initializePermissionRequests())
     } catch {
       permissionRequests.value = []
     }
@@ -92,7 +101,7 @@ export function usePermissionUi(settleWaitingPermission: (agentId: string, sessi
     decidingRequestIds.add(requestId)
     let result: PermissionDecideResult
     try {
-      result = classifyDecideResponse(await window.electronAPI?.decidePermission(requestId, decision))
+      result = classifyDecideResponse(await backend()?.decidePermission(requestId, decision))
     } catch (error) {
       console.warn('[permission] decision IPC failed', error instanceof Error ? error.name : 'unknown')
       result = { ok: false, kind: 'error' }

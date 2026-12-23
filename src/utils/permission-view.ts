@@ -3,7 +3,24 @@ import type {
   PermissionOutcomeKind,
   PermissionRequestStatus,
   PermissionRequestView,
-} from '@/types/permission'
+  PermissionRisk,
+} from '#shared/types/permission.ts'
+import type { TranslationKey } from '#shared/i18n.ts'
+
+export const PERMISSION_OUTCOME_LABEL_KEYS = {
+  expired: 'permission.outcomeExpired',
+  cancelled: 'permission.outcomeCancelled',
+  delivery_failed: 'permission.outcomeDeliveryFailed',
+  conflict: 'permission.outcomeConflict',
+  error: 'permission.outcomeError',
+} as const satisfies Record<PermissionOutcomeKind, TranslationKey>
+
+export const PERMISSION_RISK_LABEL_KEYS = {
+  high: 'permissionRiskHigh',
+  medium: 'permissionRiskMedium',
+  low: 'permissionRiskLow',
+  unknown: 'permissionRiskUnknown',
+} as const satisfies Record<PermissionRisk, TranslationKey>
 
 export const PERMISSION_URGENT_MS = 15_000
 
@@ -62,10 +79,6 @@ export function classifyDecideResponse(
 
 /** Buttons stay inert this long after a request appears, so a click aimed at the previous one cannot land on it. */
 export const PERMISSION_CLICK_GUARD_MS = 300
-
-export function isPermissionClickArmed(shownAt: number, now: number): boolean {
-  return now - shownAt >= PERMISSION_CLICK_GUARD_MS
-}
 
 export interface PermissionQueueGroup {
   first: PermissionRequestView

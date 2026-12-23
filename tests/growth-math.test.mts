@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { displayPercent, etaDaysToLevel, isAlmostLevelUp, streakAtRisk, xpRemaining } from '../src/utils/growth-math.ts'
-import { dateOffset, previousLocalDate } from '../src/utils/local-date.ts'
+import { dateOffset, previousLocalDate } from '#shared/utils/local-date.ts'
 
 test('remaining XP and bar width follow xpToNext - xpIntoLevel', () => {
   assert.equal(xpRemaining(64, 100), 36)

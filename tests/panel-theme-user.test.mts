@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { PANEL_THEME_COLOR_TOKENS, parsePanelThemes } from '../electron/plugin-panel-themes.ts'
+import { PANEL_THEME_COLOR_TOKENS, PANEL_THEME_FONT_SCALE_MAX, PANEL_THEME_FONT_SCALE_MIN, parsePanelThemes } from '#shared/panel-theme/panel-themes.ts'
 import {
   parseUserPanelThemeDefinition,
   parseUserPanelThemeExport,
@@ -8,10 +8,10 @@ import {
   parseUserPanelThemeRecord,
   userPanelThemeContribution,
   userPanelThemeExport,
-} from '../electron/panel-theme-user.ts'
-import { PANEL_THEME_DIAGNOSTIC_MAX_ISSUES, validateUserPanelTheme } from '../electron/panel-theme-diagnostics.ts'
-import { PANEL_THEME_COLOR_KEY_PROPERTIES } from '../src/types/panel-theme.ts'
-import { USER_PANEL_THEME_COLOR_KEYS, USER_PANEL_THEME_FONT_STACK_IDS } from '../src/types/panel-theme-user.ts'
+} from '#shared/panel-theme/user-theme.ts'
+import { PANEL_THEME_DIAGNOSTIC_MAX_ISSUES, validateUserPanelTheme } from '#shared/panel-theme/diagnostics.ts'
+import { PANEL_THEME_COLOR_KEY_PROPERTIES } from '#shared/types/panel-theme.ts'
+import { USER_PANEL_THEME_COLOR_KEYS, USER_PANEL_THEME_FONT_STACK_IDS } from '#shared/types/panel-theme-user.ts'
 import { builtinDefinition } from './support/panel-theme-fixtures.mts'
 
 type JsonObject = Record<string, unknown>
@@ -180,4 +180,15 @@ test('export and import round-trip only name and definition; import is strict', 
   assert.equal(parseUserPanelThemeRecord(record, record.id)?.name, 'Mine')
   assert.equal(parseUserPanelThemeRecord(record, 'u-ffffffffffff'), null)
   assert.equal(parseUserPanelThemeRecord({ ...record, extra: 1 }, record.id), null)
+})
+
+test('the exported font scale bounds are the ones the validator accepts', () => {
+  for (const [scale, ok] of [
+    [PANEL_THEME_FONT_SCALE_MIN, true], [PANEL_THEME_FONT_SCALE_MAX, true],
+    [PANEL_THEME_FONT_SCALE_MIN - 0.01, false], [PANEL_THEME_FONT_SCALE_MAX + 0.01, false],
+  ] as const) {
+    const definition = builtinDefinition() as unknown as JsonObject
+    node(definition, 'typography').scale = Math.round(scale * 100) / 100
+    assert.equal(parseUserPanelThemeDefinition(definition).ok, ok, String(scale))
+  }
 })

@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import test from 'node:test'
 
 const root = new URL('../src/', import.meta.url)
-const tokens = readFileSync(new URL('styles/tokens.css', root), 'utf8')
+const tokens = readFileSync(new URL('../shared/styles/tokens.css', root), 'utf8')
 const defined = new Set([...tokens.matchAll(/(--[a-z0-9-]+)\s*:/g)].map(match => match[1]))
 
 const files = [

@@ -1,24 +1,22 @@
+import type { PermissionAuditRecord } from '../electron/permission-audit.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import type { AddressInfo } from 'node:net'
 import { PermissionBroker } from '../electron/permission-broker.ts'
-import {
-  createPermissionAdapterServer,
-  mapOpenCodeDecision,
-  PermissionAdapterRelay,
-  type PermissionAdapterSource,
-} from '../electron/permission-adapter-server.ts'
+import { createPermissionAdapterServer } from '../electron/permission-adapter-server.ts'
+import { PermissionAdapterRelay } from '../electron/permission/relay.ts'
+import type { PermissionAdapterSource } from '../electron/permission/wire.ts'
 import { linkDirectory } from './support/fs-capabilities.mts'
-import { removeTempTree } from './support/temp-dir.mts'
+import { tempDirectory } from './support/temp-dir.mts'
 
 const TOKEN = 'a'.repeat(64)
 
 async function withServer(
   run: (context: {
     broker: PermissionBroker
+    audit: PermissionAuditRecord[]
     relay: PermissionAdapterRelay
     post: (path: string, body: unknown, token?: string) => Promise<Response>
     raw: (path: string, init: RequestInit) => Promise<Response>
@@ -26,7 +24,9 @@ async function withServer(
   options: { isSourceEnabled?: (source: PermissionAdapterSource) => boolean, now?: () => number } = {},
 ) {
   const relay = new PermissionAdapterRelay()
+  const audit: PermissionAuditRecord[] = []
   const broker = new PermissionBroker({
+    onAudit: record => { audit.push(record) },
     randomId: (() => {
       let id = 0
       return () => `generated-${++id}`
@@ -60,7 +60,7 @@ async function withServer(
   const raw = (path: string, init: RequestInit) => fetch(`http://127.0.0.1:${port}${path}`, init)
 
   try {
-    await run({ broker, relay, post, raw })
+    await run({ audit, broker, relay, post, raw })
   } finally {
     broker.shutdown()
     relay.shutdown()
@@ -159,7 +159,7 @@ test('request, decision, and acknowledgement complete exactly once', async () =>
 })
 
 test('duplicate create is idempotent and external Agent resolution cancels delivery', async () => {
-  await withServer(async ({ broker, post }) => {
+  await withServer(async ({ audit, broker, post }) => {
     const first = await post('/v1/permission/request', permission())
     const firstReceipt = await first.json() as { requestId: string }
     const duplicate = await post('/v1/permission/request', permission())
@@ -173,13 +173,8 @@ test('duplicate create is idempotent and external Agent resolution cancels deliv
     const resolved = await post('/v1/permission/resolved', permission())
     assert.equal(resolved.status, 204)
     assert.deepEqual(await deciding, { ok: false, error: 'conflict', status: 'cancelled' })
-    assert.equal(broker.getAuditRecords()[0]?.terminalReason, 'agent_resolved')
+    assert.equal(audit[0]?.terminalReason, 'agent_resolved')
   })
-})
-
-test('OpenCode decisions never map to permanent allow', () => {
-  assert.equal(mapOpenCodeDecision('allow_once'), 'once')
-  assert.equal(mapOpenCodeDecision('deny'), 'reject')
 })
 
 test('title and patterns both reach the broker view, redacted and bounded', async () => {
@@ -320,7 +315,7 @@ test('the same Claude request asked again after it finished becomes a new reques
 })
 
 test('resolved-session takes down only that Claude session, and a late decision poll gets 410', async () => {
-  await withServer(async ({ broker, post }) => {
+  await withServer(async ({ audit, broker, post }) => {
     await post('/v1/permission/request', claudePermission())
     await post('/v1/permission/request', claudePermission({ permissionId: 'd'.repeat(32), scope: 'agent-2' }))
     await post('/v1/permission/request', claudePermission({ instanceId: 'claude-other', sessionId: 'other', permissionId: 'e'.repeat(32) }))
@@ -336,7 +331,18 @@ test('resolved-session takes down only that Claude session, and a late decision 
     const left = broker.listRequests()
     assert.deepEqual(left.map(request => request.sessionId).sort(), ['other', 'ses-1'])
     assert.equal((await post('/v1/permission/decision', claudePermission())).status, 410)
-    assert.ok(broker.getAuditRecords().every(record => record.terminalReason === 'agent_resolved'))
+    assert.ok(audit.every(record => record.terminalReason === 'agent_resolved'))
+  })
+})
+
+test('identifiers may contain colons without mixing up instances', async () => {
+  await withServer(async ({ broker, post }) => {
+    const request = (instanceId: string, permissionId: string) => permission({ instanceId, permissionId, sessionId: `${instanceId}-${permissionId}` })
+    await post('/v1/permission/request', request('a', 'b:c'))
+    await post('/v1/permission/request', request('a:b', 'c'))
+    assert.equal(broker.listRequests().length, 2)
+    assert.equal((await post('/v1/permission/resolved-session', { source: 'opencode-cli', instanceId: 'a' })).status, 204)
+    assert.deepEqual(broker.listRequests().map(({ sessionId }) => sessionId), ['a:b-c'])
   })
 })
 
@@ -399,53 +405,49 @@ test('a new prompt or PreToolUse in the same agent scope takes older Claude prom
   })
 })
 
-test('a file edit is medium only inside the project and never for execution-relevant paths', async () => {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-edit-risk-')))
+test('a file edit is medium only inside the project and never for execution-relevant paths', async (t) => {
+  const root = fs.realpathSync(tempDirectory(t, 'agent-pets-edit-risk-'))
   const project = path.join(root, 'project')
-  try {
-    fs.mkdirSync(path.join(project, 'src'), { recursive: true })
-    fs.mkdirSync(path.join(root, 'outside'))
-    linkDirectory(path.join(root, 'outside'), path.join(project, 'linked'))
-    await withServer(async ({ broker, post }) => {
-      const cases: Array<[string, unknown, string, string?]> = [
-        ['Write', path.join(project, 'src', 'app.ts'), 'medium', path.join('src', 'app.ts')],
-        ['Edit', 'src/new-file.ts', 'medium', path.join('src', 'new-file.ts')],
-        ['NotebookEdit', path.join(project, 'nb.ipynb'), 'medium', 'nb.ipynb'],
-        ['Write', path.join(root, 'outside', 'x.ts'), 'high'],
-        ['Write', path.join(project, '..', 'escape.ts'), 'high'],
-        ['Write', path.join(project, 'linked', 'x.ts'), 'high'],
-        ['Edit', path.join(project, '.git', 'hooks', 'pre-commit'), 'high'],
-        ['Edit', path.join(project, '.Git', 'hooks', 'pre-commit'), 'high'],
-        ['Write', path.join(project, '.claude', 'settings.json'), 'high'],
-        ['Write', path.join(project, '.husky', 'pre-push'), 'high'],
-        ['Write', path.join(project, '.vscode', 'tasks.json'), 'high'],
-        ['Write', path.join(project, 'node_modules', '.bin', 'tsc'), 'high'],
-        ['Write', path.join(project, '.zshrc'), 'high'],
-        ['Write', path.join(project, '.envrc'), 'high'],
-        ['Write', undefined, 'high'],
-      ]
-      for (const [index, [tool, filePath, risk, relative]] of cases.entries()) {
-        const response = await post('/v1/permission/request', claudePermission({
-          permissionId: `${index}`.padStart(32, 'c'), scope: `edit-${index}`, permission: tool,
-          project, filePath, detail: typeof filePath === 'string' ? filePath : undefined,
-        }))
-        assert.equal(response.status, 201, String(filePath))
-        const { requestId } = await response.json() as { requestId: string }
-        const view = broker.listRequests().find(request => request.requestId === requestId)!
-        assert.equal(view.risk, risk, `${tool} ${String(filePath)}`)
-        assert.equal(view.hotkeyEligible, risk === 'medium', String(filePath))
-        if (relative) assert.equal(view.description, relative)
-      }
-      const long = await post('/v1/permission/request', claudePermission({
-        permissionId: 'z'.repeat(32), scope: 'long', permission: 'Write',
-        project: `/${'a'.repeat(5000)}`, filePath: `/${'a'.repeat(5000)}/x.ts`,
+  fs.mkdirSync(path.join(project, 'src'), { recursive: true })
+  fs.mkdirSync(path.join(root, 'outside'))
+  linkDirectory(path.join(root, 'outside'), path.join(project, 'linked'))
+  await withServer(async ({ broker, post }) => {
+    const cases: Array<[string, unknown, string, string?]> = [
+      ['Write', path.join(project, 'src', 'app.ts'), 'medium', path.join('src', 'app.ts')],
+      ['Edit', 'src/new-file.ts', 'medium', path.join('src', 'new-file.ts')],
+      ['NotebookEdit', path.join(project, 'nb.ipynb'), 'medium', 'nb.ipynb'],
+      ['Write', path.join(root, 'outside', 'x.ts'), 'high'],
+      ['Write', path.join(project, '..', 'escape.ts'), 'high'],
+      ['Write', path.join(project, 'linked', 'x.ts'), 'high'],
+      ['Edit', path.join(project, '.git', 'hooks', 'pre-commit'), 'high'],
+      ['Edit', path.join(project, '.Git', 'hooks', 'pre-commit'), 'high'],
+      ['Write', path.join(project, '.claude', 'settings.json'), 'high'],
+      ['Write', path.join(project, '.husky', 'pre-push'), 'high'],
+      ['Write', path.join(project, '.vscode', 'tasks.json'), 'high'],
+      ['Write', path.join(project, 'node_modules', '.bin', 'tsc'), 'high'],
+      ['Write', path.join(project, '.zshrc'), 'high'],
+      ['Write', path.join(project, '.envrc'), 'high'],
+      ['Write', undefined, 'high'],
+    ]
+    for (const [index, [tool, filePath, risk, relative]] of cases.entries()) {
+      const response = await post('/v1/permission/request', claudePermission({
+        permissionId: `${index}`.padStart(32, 'c'), scope: `edit-${index}`, permission: tool,
+        project, filePath, detail: typeof filePath === 'string' ? filePath : undefined,
       }))
-      const { requestId } = await long.json() as { requestId: string }
-      assert.equal(broker.listRequests().find(request => request.requestId === requestId)!.risk, 'high')
-    })
-  } finally {
-    removeTempTree(root)
-  }
+      assert.equal(response.status, 201, String(filePath))
+      const { requestId } = await response.json() as { requestId: string }
+      const view = broker.listRequests().find(request => request.requestId === requestId)!
+      assert.equal(view.risk, risk, `${tool} ${String(filePath)}`)
+      assert.equal(view.hotkeyEligible, risk === 'medium', String(filePath))
+      if (relative) assert.equal(view.description, relative)
+    }
+    const long = await post('/v1/permission/request', claudePermission({
+      permissionId: 'z'.repeat(32), scope: 'long', permission: 'Write',
+      project: `/${'a'.repeat(5000)}`, filePath: `/${'a'.repeat(5000)}/x.ts`,
+    }))
+    const { requestId } = await long.json() as { requestId: string }
+    assert.equal(broker.listRequests().find(request => request.requestId === requestId)!.risk, 'high')
+  })
 })
 
 test('body failures are all 400 invalid_request (no 413), and auth failures keep their codes', async () => {

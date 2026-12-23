@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import test from 'node:test'
-import { IPC_CHANNELS } from '../electron/ipc/channels.ts'
+import { IPC } from '#shared/ipc/contract.ts'
 
 // The Pinia store cannot be loaded under node --test (needs a renderer `window`), so these source checks guard the contract.
 
@@ -24,15 +24,8 @@ function functionBody(source: string, signature: string): string {
   throw new Error(`unterminated ${signature}`)
 }
 
-test('project-pet IPC handlers only trust the panel window', () => {
-  const registrar = read('electron/ipc/project-pets.ts')
-  for (const channel of ['project-pets-list', 'project-pets-get-enabled']) {
-    const key = Object.entries(IPC_CHANNELS).find(([, value]) => value === channel)?.[0]
-    assert.ok(key, `missing ${channel} channel constant`)
-    const start = registrar.indexOf(`IPC_CHANNELS.${key}`)
-    assert.ok(start >= 0, `missing ${channel} handler`)
-    assert.match(registrar, new RegExp(`handleTrusted\\(deps\\.ipcMain, IPC_CHANNELS\\.${key}, deps\\.getPanelWindow, deps\\.assertTrustedIpcSender`), channel)
-  }
+test('project-pet IPC only trusts the panel window', () => {
+  for (const [name, { sender }] of Object.entries(IPC.projectPets)) assert.equal(sender, 'panel', name)
 })
 
 test('loadPets does not reach project-pet IPC, since the pet window calls it', () => {

@@ -1,6 +1,6 @@
 # 插件與 IPC 錯誤碼
 
-Host API 與 IPC 結果錯誤碼分別定義於 `src/types/plugin.ts` 和 `src/types/ipc.ts`。單元測試 `plugin contribution and error registries match their public docs` 會比對兩張表、常數清單與公開插件型別宣告。
+Host API 與 IPC 結果錯誤碼分別定義於 `shared/types/plugin.ts` 和 `shared/types/ipc.ts`。單元測試 `plugin contribution and error registries match their public docs` 會比對兩張表、常數清單與公開插件型別宣告。
 
 ## 插件 Host API 錯誤碼
 

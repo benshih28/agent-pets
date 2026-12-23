@@ -1,8 +1,8 @@
-import type { AgentSource, AgentState, AgentStatusEvent, AgentTokenUsage } from '../src/types/agent'
-import { AGENT_STATES, ALL_SOURCES } from '../src/types/agent.ts'
-import { EXTERNAL_ONLY_PERMISSION_NOTICE } from '../src/types/capabilities.ts'
+import type { AgentSource, AgentState, AgentStatusEvent, AgentTokenUsage } from '#shared/types/agent.ts'
+import { AGENT_STATES, ALL_SOURCES } from '#shared/types/agent.ts'
+import { EXTERNAL_ONLY_PERMISSION_NOTICE } from '#shared/types/capabilities.ts'
 import { parseHostHints } from './host-app.ts'
-import { asRecord, isRecord } from './value-guards.ts'
+import { asRecord, isRecord } from '#shared/utils/value-guards.ts'
 
 // 上限是事件入口的契約：其他模組都 import 這裡的值，才不會接受入口已拒收的資料。
 export const MAX_SESSION_ID_LENGTH = 256

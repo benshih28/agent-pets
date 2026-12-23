@@ -1,17 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AchievementStore } from '../electron/achievements.ts'
 import {
   ACHIEVEMENT_DEFINITIONS,
   evaluateAchievements,
   type AchievementEvaluationContext,
-} from '../src/types/achievement.ts'
-import type { AgentStatusEvent } from '../src/types/agent.ts'
-import type { ProgressionSnapshot } from '../src/types/progression.ts'
-import { removeTempTree } from './support/temp-dir.mts'
+} from '#shared/types/achievement.ts'
+import { INTEGRATION_TEST_EVENT, type AgentStatusEvent } from '#shared/types/agent.ts'
+import type { ProgressionSnapshot } from '#shared/types/progression.ts'
+import { tempDirectory } from './support/temp-dir.mts'
+import type { TestContext } from 'node:test'
 
 const BASE_TIME = Date.UTC(2026, 0, 1, 12)
 
@@ -38,8 +37,8 @@ function event(
   }
 }
 
-function withStore<T>(work: (store: AchievementStore, path: string) => T): T {
-  const directory = mkdtempSync(join(tmpdir(), 'agent-pets-achievements-'))
+function withStore<T>(t: TestContext, work: (store: AchievementStore, path: string) => T): T {
+  const directory = tempDirectory(t, 'agent-pets-achievements-')
   const path = join(directory, 'achievements.sqlite')
   const clock = BASE_TIME
   const store = new AchievementStore(path, {
@@ -51,7 +50,6 @@ function withStore<T>(work: (store: AchievementStore, path: string) => T): T {
     return work(store, path)
   } finally {
     store.close()
-    removeTempTree(directory)
   }
 }
 
@@ -87,8 +85,8 @@ test('registry exposes the fourteen versioned, presentation-only rules', () => {
   assert.equal(unlocked.find(item => item.id === 'one_million')?.tokenQuality, 'estimated')
 })
 
-test('unlocks are idempotent per pet and survive a store restart', () => {
-  const directory = mkdtempSync(join(tmpdir(), 'agent-pets-achievements-restart-'))
+test('unlocks are idempotent per pet and survive a store restart', (t) => {
+  const directory = tempDirectory(t, 'agent-pets-achievements-restart-')
   const path = join(directory, 'achievements.sqlite')
   const first = new AchievementStore(path, { localDate, localHour })
   const firstUnlocks = first.recordEvent(event('success', BASE_TIME, 'first-session'), 'wolf')
@@ -101,11 +99,20 @@ test('unlocks are idempotent per pet and survive a store restart', () => {
   assert.equal(second.getSnapshot('wolf').totalUnlocked, 1)
   assert.equal(second.recordEvent(event('success', BASE_TIME, 'second-session'), 'wolf').length, 0)
   second.close()
-  removeTempTree(directory)
 })
 
-test('Night Owl uses the injected local hour boundary', () => {
-  withStore((store) => {
+test('achievements unlocked by one event share one time, however long the evaluation takes', (t) => {
+  let clock = BASE_TIME
+  const file = join(tempDirectory(t, 'agent-pets-achievements-'), 'achievements.sqlite')
+  const store = new AchievementStore(file, { now: () => clock++, localDate, localHour: () => 2 })
+  t.after(() => store.close())
+  const unlocks = store.recordEvent(event('success', BASE_TIME, 'one'), 'aang-airbender')
+  assert.deepEqual(unlocks.map(unlock => unlock.achievementId).sort(), ['hello_world', 'night_owl'])
+  assert.equal(new Set(unlocks.map(unlock => unlock.unlockedAt)).size, 1)
+})
+
+test('Night Owl uses the injected local hour boundary', (t) => {
+  withStore(t, (store) => {
     const beforeBoundary = store.recordEvent(
       event('success', Date.UTC(2026, 0, 2, 4, 59), 'night-session'),
       'wolf',
@@ -120,8 +127,8 @@ test('Night Owl uses the injected local hour boundary', () => {
   })
 })
 
-test('token achievement records quality and ignores replayed source events', () => {
-  withStore((store) => {
+test('token achievement records quality and ignores replayed source events', (t) => {
+  withStore(t, (store) => {
     const exactEvent = event('thinking', BASE_TIME, 'token-session', {
       source: 'opencode-cli',
       adapterId: 'opencode',
@@ -144,8 +151,8 @@ test('token achievement records quality and ignores replayed source events', () 
   })
 })
 
-test('adapter, busy-day, streak, and active-day rules use pet-scoped aggregates', () => {
-  withStore((store) => {
+test('adapter, busy-day, streak, and active-day rules use pet-scoped aggregates', (t) => {
+  withStore(t, (store) => {
     const adapters = [
       ['codex', 'codex-session'],
       ['claude-code', 'claude-session'],
@@ -197,8 +204,8 @@ test('adapter, busy-day, streak, and active-day rules use pet-scoped aggregates'
   })
 })
 
-test('history reconciliation backfills unique sessions without duplicate unlocks', () => {
-  withStore((store) => {
+test('history reconciliation backfills unique sessions without duplicate unlocks', (t) => {
+  withStore(t, (store) => {
     const existing = event('success', BASE_TIME, 'session-0', { projectId: 'a'.repeat(32) })
     assert.equal(store.recordEvent(existing, 'wolf').some(unlock => unlock.achievementId === 'hello_world'), true)
     const facts = Array.from({ length: 100 }, (_, index) => ({
@@ -216,8 +223,8 @@ test('history reconciliation backfills unique sessions without duplicate unlocks
   })
 })
 
-test('progress comes from the same facts as the unlock rules and never exceeds the target', () => {
-  const directory = mkdtempSync(join(tmpdir(), 'agent-pets-achievements-progress-'))
+test('progress comes from the same facts as the unlock rules and never exceeds the target', (t) => {
+  const directory = tempDirectory(t, 'agent-pets-achievements-progress-')
   const store = new AchievementStore(join(directory, 'achievements.sqlite'), { localDate, localHour })
   try {
     store.recordEvent(event('success', BASE_TIME, 'one'), 'wolf')
@@ -232,12 +239,11 @@ test('progress comes from the same facts as the unlock rules and never exceeds t
     for (const item of snapshot.achievements) assert.ok(item.progress.current <= item.progress.target)
   } finally {
     store.close()
-    removeTempTree(directory)
   }
 })
 
-test('pet counters stay equal to a full recompute and replays return early', () => {
-  withStore((store) => {
+test('pet counters stay equal to a full recompute and replays return early', (t) => {
+  withStore(t, (store) => {
     const db = (store as unknown as { database: { prepare(sql: string): { get(...p: unknown[]): Record<string, number> } } }).database
     let seed = 11
     const rand = () => { seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0; return seed / 2 ** 32 }
@@ -263,58 +269,55 @@ test('pet counters stay equal to a full recompute and replays return early', () 
   })
 })
 
-test('v2 migration backfills counters and adds pet_id indexes to a v1 database', () => {
-  const directory = mkdtempSync(join(tmpdir(), 'agent-pets-achievements-v2-'))
+test('v2 migration backfills counters and adds pet_id indexes to a v1 database', (t) => {
+  const directory = tempDirectory(t, 'agent-pets-achievements-v2-')
   const path = join(directory, 'achievements.sqlite')
-  try {
-    const first = new AchievementStore(path, { now: () => BASE_TIME, localDate, localHour })
-    for (let i = 0; i < 5; i += 1) first.recordEvent(event('success', BASE_TIME + i, `m${i}`, { source: 'opencode-cli', tokenUsage: { input: 100, output: 20, quality: 'exact' }, eventId: `e${i}` }), 'aang-airbender')
-    const raw = (first as unknown as { database: { exec(sql: string): void } }).database
-    raw.exec('DROP TABLE pet_counters; DROP INDEX idx_token_usage_pet; DROP INDEX idx_completed_sessions_pet; DELETE FROM schema_migrations WHERE version = 2;')
-    first.close()
-    const second = new AchievementStore(path, { now: () => BASE_TIME, localDate, localHour })
-    const db = (second as unknown as { database: { prepare(sql: string): { get(...p: unknown[]): Record<string, number>, all(...p: unknown[]): Array<Record<string, string>> } } }).database
-    const row = db.prepare('SELECT * FROM pet_counters WHERE pet_id = ?').get('aang-airbender')
-    assert.equal(row.completed_sessions, 5)
-    assert.equal(row.token_rows, 5)
-    assert.equal(row.token_total, 600)
-    const plan = db.prepare('EXPLAIN QUERY PLAN SELECT COUNT(*) FROM token_usage WHERE pet_id = ?').all('aang-airbender').map(r => r.detail).join(' ')
-    assert.match(plan, /idx_token_usage_pet/)
-    assert.equal(second.getSnapshot('aang-airbender').totalUnlocked >= 0, true)
-    assert.deepEqual(second.getPragmaState(), { journalMode: 'wal', synchronous: 1 })
-    second.close()
-  } finally {
-    removeTempTree(directory)
-  }
+  const first = new AchievementStore(path, { now: () => BASE_TIME, localDate, localHour })
+  for (let i = 0; i < 5; i += 1) first.recordEvent(event('success', BASE_TIME + i, `m${i}`, { source: 'opencode-cli', tokenUsage: { input: 100, output: 20, quality: 'exact' }, eventId: `e${i}` }), 'aang-airbender')
+  const raw = (first as unknown as { database: { exec(sql: string): void } }).database
+  raw.exec('DROP TABLE pet_counters; DROP INDEX idx_token_usage_pet; DROP INDEX idx_completed_sessions_pet; DELETE FROM schema_migrations WHERE version = 2;')
+  first.close()
+  const second = new AchievementStore(path, { now: () => BASE_TIME, localDate, localHour })
+  const db = (second as unknown as { database: { prepare(sql: string): { get(...p: unknown[]): Record<string, number>, all(...p: unknown[]): Array<Record<string, string>> } } }).database
+  const row = db.prepare('SELECT * FROM pet_counters WHERE pet_id = ?').get('aang-airbender')
+  assert.equal(row.completed_sessions, 5)
+  assert.equal(row.token_rows, 5)
+  assert.equal(row.token_total, 600)
+  const plan = db.prepare('EXPLAIN QUERY PLAN SELECT COUNT(*) FROM token_usage WHERE pet_id = ?').all('aang-airbender').map(r => r.detail).join(' ')
+  assert.match(plan, /idx_token_usage_pet/)
+  assert.equal(second.getSnapshot('aang-airbender').totalUnlocked >= 0, true)
+  assert.deepEqual(second.getPragmaState(), { journalMode: 'wal', synchronous: 1 })
+  second.close()
 })
 
-test('local-log tokens count once across rescans and streaming growth, and unlock one_million', () => {
-  withStore((store) => {
+test('local-log tokens count once across rescans and streaming growth, and unlock one_million', (t) => {
+  withStore(t, (store) => {
     const compactBefore = BASE_TIME - 91 * 24 * 60 * 60 * 1000
     const records = Array.from({ length: 4 }, (_, i) => ({
       adapterId: 'claude-code', sourceEventId: `msg-${i}`, occurredAt: BASE_TIME - i * 1_000, input: 200_000, output: 40_000,
     }))
-    const first = store.syncLocalTokenUsage(records, { compactBefore, evaluatePetId: 'wolf' })
+    const first = store.syncLocalTokenUsage(records, { compactBefore })
     assert.equal(first.changed, true)
-    assert.equal(first.unlocks.length, 0)
+    assert.equal(store.evaluateTokenAchievements('wolf').length, 0)
     const progress = () => store.getSnapshot('wolf').achievements.find(item => item.id === 'one_million')
     assert.equal(progress()?.progress?.current, 960_000)
-    const rescan = store.syncLocalTokenUsage(records, { compactBefore, evaluatePetId: 'wolf' })
-    assert.deepEqual(rescan, { changed: false, unlocks: [] })
+    const rescan = store.syncLocalTokenUsage(records, { compactBefore })
+    assert.deepEqual(rescan, { changed: false })
+    assert.deepEqual(store.evaluateTokenAchievements('wolf'), [])
     assert.equal(progress()?.progress?.current, 960_000)
-    const grown = store.syncLocalTokenUsage([{ ...records[0]!, output: 80_000 }], { compactBefore, evaluatePetId: 'wolf' })
-    assert.equal(grown.unlocks.find(unlock => unlock.achievementId === 'one_million')?.tokenQuality, 'exact')
+    store.syncLocalTokenUsage([{ ...records[0]!, output: 80_000 }], { compactBefore })
+    assert.equal(store.evaluateTokenAchievements('wolf').find(unlock => unlock.achievementId === 'one_million')?.tokenQuality, 'exact')
     assert.equal(progress()?.progress?.current, 1_000_000)
     assert.equal(store.getSnapshot('aang-airbender').achievements.find(item => item.id === 'one_million')?.progress?.current, 1_000_000)
     assert.equal(store.syncLocalTokenUsage([
       { adapterId: 'opencode', sourceEventId: 'x', occurredAt: BASE_TIME, input: 5 },
       { adapterId: 'codex', sourceEventId: 'old', occurredAt: compactBefore - 1, input: 5 },
-    ], { compactBefore, evaluatePetId: null }).changed, false)
+    ], { compactBefore }).changed, false)
   })
 })
 
-test('live Codex and Claude event tokens are ignored so local logs stay the single source', () => {
-  withStore((store) => {
+test('live Codex and Claude event tokens are ignored so local logs stay the single source', (t) => {
+  withStore(t, (store) => {
     for (const [source, adapterId] of [['codex', 'codex'], ['claude', 'claude-code'], ['claude-desktop', undefined]] as const) {
       store.recordEvent(event('thinking', BASE_TIME, `s-${source}`, {
         source, ...(adapterId ? { adapterId } : {}), eventId: `e-${source}`, tokenUsage: { input: 2_000_000, output: 0, quality: 'exact' },
@@ -324,14 +327,14 @@ test('live Codex and Claude event tokens are ignored so local logs stay the sing
   })
 })
 
-test('compaction drops old dedupe rows but keeps the running total', () => {
-  withStore((store, path) => {
+test('compaction drops old dedupe rows but keeps the running total', (t) => {
+  withStore(t, (store, path) => {
     const day = 24 * 60 * 60 * 1000
     store.syncLocalTokenUsage([
       { adapterId: 'codex', sourceEventId: 'old', occurredAt: BASE_TIME - 10 * day, input: 70 },
       { adapterId: 'codex', sourceEventId: 'new', occurredAt: BASE_TIME, input: 30 },
-    ], { compactBefore: 0, evaluatePetId: null })
-    store.syncLocalTokenUsage([], { compactBefore: BASE_TIME - 5 * day, evaluatePetId: null })
+    ], { compactBefore: 0 })
+    store.syncLocalTokenUsage([], { compactBefore: BASE_TIME - 5 * day })
     const db = (store as unknown as { database: { prepare(sql: string): { get(): Record<string, number> } } }).database
     assert.equal(db.prepare('SELECT COUNT(*) AS total FROM local_token_usage').get().total, 1)
     assert.equal(store.getSnapshot('wolf').achievements.find(item => item.id === 'one_million')?.progress?.current, 100)
@@ -339,18 +342,27 @@ test('compaction drops old dedupe rows but keeps the running total', () => {
   })
 })
 
-test('ledger syncs without evaluation, then one evaluation per scan unlocks', () => {
-  withStore((store) => {
+test('ledger syncs without evaluation, then one evaluation per scan unlocks', (t) => {
+  withStore(t, (store) => {
     const compactBefore = 0
     for (let batch = 0; batch < 3; batch += 1) {
       const result = store.syncLocalTokenUsage(
         [{ adapterId: 'codex', sourceEventId: `b${batch}`, occurredAt: BASE_TIME, input: 400_000 }],
-        { compactBefore, evaluatePetId: null },
+        { compactBefore },
       )
-      assert.deepEqual(result.unlocks, [])
+      assert.deepEqual(result, { changed: true })
     }
     const unlocks = store.evaluateTokenAchievements('wolf')
     assert.equal(unlocks.find(unlock => unlock.achievementId === 'one_million')?.tokenQuality, 'exact')
     assert.deepEqual(store.evaluateTokenAchievements('wolf'), [])
+  })
+})
+
+test('integration test events unlock nothing and count no completion', (t) => {
+  withStore(t, (store) => {
+    const test = event('success', BASE_TIME, 'probe', { originalEvent: INTEGRATION_TEST_EVENT })
+    assert.deepEqual(store.recordEvent(test, 'wolf'), [])
+    assert.equal(store.getSnapshot('wolf').totalUnlocked, 0)
+    assert.ok(store.recordEvent(event('success', BASE_TIME, 'real'), 'wolf').length > 0)
   })
 })

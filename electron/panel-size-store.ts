@@ -1,6 +1,6 @@
 import fs from 'node:fs'
-import { writeJsonAtomic } from './desktop-preferences.ts'
-import { parsePanelUserSize, serializePanelUserSize, type PanelSize } from '../src/utils/panel-layout.ts'
+import { writeJsonAtomic } from './storage/json-file.ts'
+import { parsePanelUserSize, serializePanelUserSize, type PanelSize } from '#shared/utils/panel-layout.ts'
 
 export class PanelSizeStore {
   private timer: ReturnType<typeof setTimeout> | null = null

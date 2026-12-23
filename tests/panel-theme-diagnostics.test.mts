@@ -1,19 +1,17 @@
 import assert from 'node:assert/strict'
 import * as fs from 'node:fs'
-import * as os from 'node:os'
-import * as path from 'node:path'
 import test from 'node:test'
-import { panelThemeModeCheckInput, panelThemeModeIssues, panelThemeModeIssuesReading, type PanelThemeIssue, type PanelThemeModeCheckInput } from '../electron/plugin-panel-themes.ts'
-import { userPanelThemeContribution } from '../electron/panel-theme-user.ts'
-import { PANEL_THEME_STATE_PREFERRED_HUES, validateUserPanelTheme } from '../electron/panel-theme-diagnostics.ts'
-import { formatPanelThemeColor, oklchToRgb, rgbToOklch } from '../electron/panel-theme-color.ts'
+import { panelThemeModeCheckInput, panelThemeModeIssues, panelThemeModeIssuesReading, type PanelThemeIssue, type PanelThemeModeCheckInput } from '#shared/panel-theme/panel-themes.ts'
+import { userPanelThemeContribution } from '#shared/panel-theme/user-theme.ts'
+import { PANEL_THEME_STATE_PREFERRED_HUES, validateUserPanelTheme } from '#shared/panel-theme/diagnostics.ts'
+import { formatPanelThemeColor, oklchToRgb, rgbToOklch } from '#shared/panel-theme/color.ts'
 import { canonicalJson, CANONICAL_JSON_MAX_DEPTH, ContentHashCache } from '../electron/main/panel-theme-cache.ts'
 import { PanelThemeRuntime } from '../electron/main/panel-theme-runtime.ts'
 import { UserPanelThemeStore, UserPanelThemeStoreError } from '../electron/panel-theme-user-store.ts'
-import { USER_PANEL_THEME_COLOR_KEYS, USER_PANEL_THEME_MAX_BYTES, type UserPanelThemeDefinition } from '../src/types/panel-theme-user.ts'
-import type { PanelThemeMode } from '../src/types/panel-theme.ts'
+import { USER_PANEL_THEME_COLOR_KEYS, USER_PANEL_THEME_MAX_BYTES, type UserPanelThemeDefinition } from '#shared/types/panel-theme-user.ts'
+import type { PanelThemeMode } from '#shared/types/panel-theme.ts'
 import { builtinDefinition } from './support/panel-theme-fixtures.mts'
-import { removeTempTree } from './support/temp-dir.mts'
+import { tempDirectory } from './support/temp-dir.mts'
 
 function lcg(seed: number) {
   let state = seed
@@ -195,7 +193,7 @@ test('the worst-case draft (every key mid-grey) validates far faster than the ex
   assert.ok(ratio < 0.1, `validation ${current.toFixed(1)} ms vs exhaustive ${reference.toFixed(1)} ms (ratio ${ratio.toFixed(3)})`)
 })
 
-test('a deeply nested payload is rejected by the structural parse before anything is hashed', () => {
+test('a deeply nested payload is rejected by the structural parse before anything is hashed', (t) => {
   const depth = 8000
   let deep: unknown = 1
   for (let level = 0; level < depth; level += 1) deep = [deep]
@@ -209,34 +207,30 @@ test('a deeply nested payload is rejected by the structural parse before anythin
   for (let level = 0; level < CANONICAL_JSON_MAX_DEPTH; level += 1) nested = [nested]
   assert.doesNotThrow(() => canonicalJson(nested))
 
-  const userData = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-diagnostics-')))
-  try {
-    const runtime = new PanelThemeRuntime({
-      userDataDirectory: userData,
-      pluginRoot: () => userData,
-      readRegularFileWithin: async () => null,
-      send: () => {},
-      sendPetStatus: () => {},
-      rendererOrigin: () => null,
-      sendPluginTheme: () => {},
-      schedulePluginTheme: callback => callback(),
-    })
-    const validation = runtime.validate(payload)
-    assert.equal(validation.valid, false)
-    assert.equal(validation.schemaError?.path, 'typography')
-    const cache = (runtime as unknown as { validationCache: ContentHashCache<unknown> }).validationCache
-    assert.equal(cache.size, 0)
-    runtime.validate(builtinDefinition())
-    assert.equal(cache.size, 1)
-    assert.equal(cache.stats.misses, 1)
+  const userData = fs.realpathSync(tempDirectory(t, 'agent-pets-diagnostics-'))
+  const runtime = new PanelThemeRuntime({
+    userDataDirectory: userData,
+    pluginRoot: () => userData,
+    readRegularFileWithin: async () => null,
+    send: () => {},
+    sendPetStatus: () => {},
+    rendererOrigin: () => null,
+    sendPluginTheme: () => {},
+    schedulePluginTheme: callback => callback(),
+  })
+  const validation = runtime.validate(payload)
+  assert.equal(validation.valid, false)
+  assert.equal(validation.schemaError?.path, 'typography')
+  const cache = (runtime as unknown as { validationCache: ContentHashCache<unknown> }).validationCache
+  assert.equal(cache.size, 0)
+  runtime.validate(builtinDefinition())
+  assert.equal(cache.size, 1)
+  assert.equal(cache.stats.misses, 1)
 
-    const store = new UserPanelThemeStore(userData)
-    let error: unknown
-    try { store.create('Deep', payload) } catch (caught) { error = caught }
-    assert.ok(error instanceof UserPanelThemeStoreError)
-    assert.equal(error.code, 'invalid_definition')
-    assert.equal(error.validation?.schemaError?.path, 'typography')
-  } finally {
-    removeTempTree(userData)
-  }
+  const store = new UserPanelThemeStore(userData)
+  let error: unknown
+  try { store.create('Deep', payload) } catch (caught) { error = caught }
+  assert.ok(error instanceof UserPanelThemeStoreError)
+  assert.equal(error.code, 'invalid_definition')
+  assert.equal(error.validation?.schemaError?.path, 'typography')
 })

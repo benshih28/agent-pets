@@ -1,20 +1,20 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { ProjectRoutingStore } from '../electron/project-routing.ts'
-import { removeTempTree } from './support/temp-dir.mts'
+import { tempDirectory } from './support/temp-dir.mts'
+import type { TestContext } from 'node:test'
 
-function databasePath(): { filePath: string; directory: string; project: string } {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-project-routing-'))
+function databasePath(t: TestContext): { filePath: string; directory: string; project: string } {
+  const directory = tempDirectory(t, 'agent-pets-project-routing-')
   const project = path.join(directory, 'workspace')
   fs.mkdirSync(project)
   return { filePath: path.join(directory, 'project-routing.sqlite'), directory, project }
 }
 
-test('project identity is anonymous, stable across path variants, and persists bindings', () => {
-  const database = databasePath()
+test('project identity is anonymous, stable across path variants, and persists bindings', (t) => {
+  const database = databasePath(t)
   const available = new Set(['aang-airbender', 'wolf'])
   const first = new ProjectRoutingStore(database.filePath, { now: () => 1_700_000_000_000 })
   try {
@@ -46,12 +46,11 @@ test('project identity is anonymous, stable across path variants, and persists b
     reopened.close()
     const rawDatabase = fs.readFileSync(database.filePath)
     assert.equal(rawDatabase.includes(Buffer.from(database.project)), false)
-    removeTempTree(database.directory)
   }
 })
 
-test('project pet bindings accept the dedicated plugin skin id format', () => {
-  const database = databasePath()
+test('project pet bindings accept the dedicated plugin skin id format', (t) => {
+  const database = databasePath(t)
   const pluginSkinId = 'plugin:skin-pack:winter-fox'
   const available = new Set(['aang-airbender', pluginSkinId])
   const store = new ProjectRoutingStore(database.filePath)
@@ -62,12 +61,11 @@ test('project pet bindings accept the dedicated plugin skin id format', () => {
     assert.deepEqual(store.route(project.projectId, available), { petId: pluginSkinId, fallback: false })
   } finally {
     store.close()
-    removeTempTree(database.directory)
   }
 })
 
-test('trackSeen resolves without hitting the filesystem twice and throttles the write', () => {
-  const database = databasePath()
+test('trackSeen resolves without hitting the filesystem twice and throttles the write', (t) => {
+  const database = databasePath(t)
   let now = 1_700_000_000_000
   const store = new ProjectRoutingStore(database.filePath, { now: () => now })
   try {
@@ -86,12 +84,11 @@ test('trackSeen resolves without hitting the filesystem twice and throttles the 
     assert.equal(afterThrottleExpires?.lastSeenAt, now)
   } finally {
     store.close()
-    removeTempTree(database.directory)
   }
 })
 
-test('archiveProject removes a project from listProjects', () => {
-  const database = databasePath()
+test('archiveProject removes a project from listProjects', (t) => {
+  const database = databasePath(t)
   const available = new Set(['aang-airbender'])
   const store = new ProjectRoutingStore(database.filePath, { now: () => 1_700_000_000_000 })
   try {
@@ -105,12 +102,11 @@ test('archiveProject removes a project from listProjects', () => {
     assert.equal(store.archiveProject('not-a-valid-id'), false)
   } finally {
     store.close()
-    removeTempTree(database.directory)
   }
 })
 
-test('disabling routing suppresses new resolution but keeps stored bindings for the UI', () => {
-  const database = databasePath()
+test('disabling routing suppresses new resolution but keeps stored bindings for the UI', (t) => {
+  const database = databasePath(t)
   const available = new Set(['aang-airbender', 'wolf'])
   const store = new ProjectRoutingStore(database.filePath, { now: () => 1_700_000_000_000 })
   try {
@@ -132,12 +128,11 @@ test('disabling routing suppresses new resolution but keeps stored bindings for 
     assert.ok(store.resolvePath(database.project))
   } finally {
     store.close()
-    removeTempTree(database.directory)
   }
 })
 
-test('the enabled flag persists across reopening the store', () => {
-  const database = databasePath()
+test('the enabled flag persists across reopening the store', (t) => {
+  const database = databasePath(t)
   const first = new ProjectRoutingStore(database.filePath)
   try {
     first.setEnabled(false)
@@ -149,12 +144,11 @@ test('the enabled flag persists across reopening the store', () => {
     assert.equal(reopened.isEnabled(), false)
   } finally {
     reopened.close()
-    removeTempTree(database.directory)
   }
 })
 
-test('invalid and missing project paths fail closed without touching the filesystem', () => {
-  const database = databasePath()
+test('invalid and missing project paths fail closed without touching the filesystem', (t) => {
+  const database = databasePath(t)
   const store = new ProjectRoutingStore(database.filePath)
   try {
     assert.equal(store.resolvePath('relative/project'), null)
@@ -165,6 +159,19 @@ test('invalid and missing project paths fail closed without touching the filesys
     assert.equal(store.registerPath(missing)?.displayName, 'does-not-exist')
   } finally {
     store.close()
-    removeTempTree(database.directory)
   }
+})
+
+test('an archived project comes back when its workspace is seen again', (t) => {
+  const database = databasePath(t)
+  const available = new Set(['aang-airbender'])
+  let now = 1_700_000_000_000
+  const store = new ProjectRoutingStore(database.filePath, { now: () => now })
+  t.after(() => store.close())
+  const registered = store.registerPath(database.project, now, available)!
+  assert.equal(store.archiveProject(registered.projectId), true)
+
+  now += 24 * 60 * 60 * 1000
+  store.trackSeen(database.project, now)
+  assert.deepEqual(store.listProjects(available).map(project => project.projectId), [registered.projectId])
 })

@@ -1,14 +1,12 @@
 import assert from 'node:assert/strict'
 import * as fs from 'node:fs'
-import * as os from 'node:os'
 import * as path from 'node:path'
 import test from 'node:test'
 import { acquireSingleInstanceLock, RELAUNCH_FLAG, resolveRelaunchOptions } from '../electron/relaunch.ts'
-import { removeTempTree } from './support/temp-dir.mts'
+import { tempDirectory } from './support/temp-dir.mts'
 
 test('relaunch uses the portable launcher on windows, default exec path elsewhere', (t) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'relaunch-'))
-  t.after(() => removeTempTree(directory))
+  const directory = tempDirectory(t, 'relaunch-')
   const portable = path.join(directory, 'AgentPets.exe')
   fs.writeFileSync(portable, '')
 

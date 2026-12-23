@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict'
 import * as fs from 'node:fs'
-import * as os from 'node:os'
 import * as path from 'node:path'
 import test from 'node:test'
 import { zipSync } from 'fflate'
 import { parsePluginManifest } from '../electron/plugin-manifest.ts'
 import { PluginRegistry } from '../electron/plugin-registry.ts'
-import { removeTempTree } from './support/temp-dir.mts'
+import { tempDirectory } from './support/temp-dir.mts'
 
 const docsDirectory = path.resolve('docs/plugins')
 
@@ -62,7 +61,7 @@ test('P16 public examples cover the documented timer APIs and skin-only package'
   assert.equal(spritesheet.subarray(8, 12).toString('ascii'), 'WEBP')
 })
 
-test('skin-pack example is accepted and installed by PluginRegistry', () => {
+test('skin-pack example is accepted and installed by PluginRegistry', (t) => {
   const exampleDirectory = path.join(docsDirectory, 'examples/skin-pack')
   const files: Record<string, Uint8Array> = {}
   function collect(directory: string, relativeDirectory = ''): void {
@@ -74,17 +73,13 @@ test('skin-pack example is accepted and installed by PluginRegistry', () => {
     }
   }
   collect(exampleDirectory)
-  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-doc-skin-pack-'))
-  try {
-    const registry = new PluginRegistry(userData)
-    const planned = registry.planInstall(zipSync(files, { level: 6 }))
-    assert.equal(planned.ok, true, planned.ok ? '' : planned.error)
-    if (!planned.ok) return
-    assert.equal(planned.value.pluginId, 'skin-pack')
-    assert.equal(registry.install(planned.value.token).ok, true)
-  } finally {
-    removeTempTree(userData)
-  }
+  const userData = tempDirectory(t, 'agent-pets-doc-skin-pack-')
+  const registry = new PluginRegistry(userData)
+  const planned = registry.planInstall(zipSync(files, { level: 6 }))
+  assert.equal(planned.ok, true, planned.ok ? '' : planned.error)
+  if (!planned.ok) return
+  assert.equal(planned.value.pluginId, 'skin-pack')
+  assert.equal(registry.install(planned.value.token).ok, true)
 })
 
 test('P16 API and contribution docs describe command, Tray, badge, and skin behavior in both locales', () => {

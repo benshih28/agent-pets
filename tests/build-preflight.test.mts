@@ -115,3 +115,12 @@ test('build preflight does not stop an unrelated macOS Agent Pets.app in another
     null,
   )
 })
+
+test('build preflight falls back to the command line when Windows omits the executable path', () => {
+  const match = (commandLine: string) => isProjectAgentPetsProcess({ ProcessId: 1, CommandLine: commandLine }, workspace)
+
+  assert.equal(match(`"${workspace}\\release\\win-unpacked\\Agent Pets.exe"`), 'release/win-unpacked/Agent Pets.exe (command line)')
+  assert.equal(match(`${workspace}\\release\\AgentPets-0.8.0.exe`), 'release portable AgentPets executable (command line)')
+  assert.equal(match(`"${workspace}\\node_modules\\electron\\dist\\electron.exe" .`), 'workspace Electron process (command line)')
+  assert.equal(match(`${workspace}\\node_modules\\vite\\bin\\vite.js`), null)
+})

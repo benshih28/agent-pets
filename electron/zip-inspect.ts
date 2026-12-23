@@ -1,4 +1,5 @@
 import { inflateSync } from 'fflate'
+import { hasControlCharacter } from '#shared/utils/plain-text.ts'
 
 // One parser for both inspection and extraction is the point: a second parser (e.g. fflate's unzipSync)
 // can pick a different EOCD or follow a ZIP64 locator and extract files the pre-scan never saw.
@@ -56,7 +57,6 @@ const DOS_REPARSE_POINT = 0x400
 const FLAG_ENCRYPTED = 0x1
 const FLAG_STRONG_ENCRYPTION = 0x40
 const SUPPORTED_METHODS = new Set([0, 8])
-const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/
 
 function u16(bytes: Uint8Array, offset: number): number {
   return bytes[offset] | (bytes[offset + 1] << 8)
@@ -92,7 +92,7 @@ function decodeName(bytes: Uint8Array): string | null {
   // legacy code pages are rejected because their meaning depends on the reader's locale.
   try {
     const name = utf8.decode(bytes)
-    return name.length > 0 && !CONTROL_CHARACTERS.test(name) ? name : null
+    return name.length > 0 && !hasControlCharacter(name) ? name : null
   } catch {
     return null
   }

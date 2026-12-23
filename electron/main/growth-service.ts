@@ -1,23 +1,21 @@
 import type { AchievementStore } from '../achievements.ts'
 import type { ProgressionStore } from '../progression.ts'
 import { createProgressionChangeGate, createVisibleSender } from '../ipc/progression-broadcast-gate.ts'
-import { IPC_CHANNELS } from '../ipc/channels.ts'
-import type { HistoryTokenUsageRecord } from '../../src/types/history'
-import type { AchievementUnlock } from '../../src/types/achievement'
-import type { AgentStatusEvent } from '../../src/types/agent'
-import type { ProgressionAwardEvent, ProgressionEventResult, ProgressionSnapshot } from '../../src/types/progression'
-import type { GrowthResetResult } from '../../src/types/growth-maintenance.ts'
-import { DEFAULT_PET_ID } from '../../src/utils/pet-id.ts'
-import type { MainState } from './state.ts'
+import { IPC } from '#shared/ipc/contract.ts'
+import { broadcast, emit } from '../ipc/emit.ts'
+import type { HistoryTokenUsageRecord } from '#shared/types/history.ts'
+import type { AchievementSnapshot, AchievementUnlock } from '#shared/types/achievement.ts'
+import type { AgentStatusEvent } from '#shared/types/agent.ts'
+import type { ProgressionAwardEvent, ProgressionEventResult, ProgressionInsights, ProgressionSnapshot } from '#shared/types/progression.ts'
+import type { GrowthResetResult } from '#shared/types/growth-maintenance.ts'
+import { DEFAULT_PET_ID } from '#shared/utils/pet-id.ts'
+import { DAY_MS } from '#shared/utils/time.ts'
+import { isRewardableEvent, tokenLedgerCompactBefore } from '../achievements/rules.ts'
+import type { HistoryStore } from '../history.ts'
 
 // Init can fail transiently (antivirus/cloud-sync briefly holding the file); retry with backoff instead of silently disabling achievements.
 export const ACHIEVEMENT_STORE_RETRY_DELAYS_MS = [3_000, 10_000, 30_000]
 export const ACHIEVEMENT_PROGRESS_DEBOUNCE_MS = 1_000
-const DAY_MS = 24 * 60 * 60 * 1000
-
-export type GrowthState = Pick<MainState,
-  | 'progressionStore' | 'achievementStore' | 'achievementStoreRetryTimer' | 'achievementStoreRetryAttempt'
-  | 'historyStore' | 'desktopNotifications'>
 
 export interface GrowthWindow {
   isDestroyed(): boolean
@@ -26,7 +24,8 @@ export interface GrowthWindow {
 }
 
 export interface GrowthServiceDeps {
-  state: GrowthState
+  history(): Pick<HistoryStore, 'getAchievementReconciledAt' | 'setAchievementReconciledAt' | 'getAchievementCompletedSessions'> | null
+  notifyUnlock(unlock: AchievementUnlock): void
   getWindows(): ReadonlyArray<GrowthWindow | null>
   openProgressionStore(): ProgressionStore
   openAchievementStore(): AchievementStore
@@ -39,43 +38,50 @@ export interface GrowthServiceDeps {
 }
 
 export interface GrowthService {
+  progression(): ProgressionStore | null
+  achievements(): AchievementStore | null
+  achievementRetries(): number
   startProgression(): void
   startAchievements(): void
   handleEvent(event: AgentStatusEvent): void
   activePetId(): string
   setActivePet(petId: string): ProgressionSnapshot | null
+  /** 省略寵物時取目前啟用的；儲存不可用時為 null。 */
+  insights(petId?: string): ProgressionInsights | null
+  achievementSnapshot(petId?: string): AchievementSnapshot | null
+  /** 歷史匯出裡的成長區段：只含已解鎖的成就。 */
+  exportSnapshot(petId: string): { progression: ProgressionSnapshot | null; achievements: Array<{ id: string; unlockedAt: number | null }> }
   syncLocalTokenUsage(records: readonly HistoryTokenUsageRecord[], retentionDays: number): void
   evaluateLocalTokens(): void
   reconcileFromHistory(): void
   resetGrowth(): GrowthResetResult
-  broadcastProgression(snapshot?: ProgressionSnapshot): void
-  broadcastProgressionIfChanged(snapshot: ProgressionSnapshot): void
-  broadcastProgressionAwards(result: ProgressionEventResult): void
-  broadcastAchievements(petId?: string): void
-  broadcastAchievementUnlock(unlock: AchievementUnlock): void
+  broadcastProgression(): void
+  broadcastAchievements(): void
   resyncProgression(window: GrowthWindow): void
-  logAchievementDiagnostic(label: string, error: unknown, extra?: unknown): void
   /** 釋放順序：progression close → 重試計時器 → achievement close。 */
   dispose(): void
 }
 
 export function createGrowthService(deps: GrowthServiceDeps): GrowthService {
-  const { state } = deps
   const now = deps.now ?? (() => Date.now())
   const schedule = deps.setTimeout ?? ((callback, delay) => setTimeout(callback, delay))
   const cancel = deps.clearTimeout ?? (handle => clearTimeout(handle))
   const progressionGate = createProgressionChangeGate()
   const progressionSender = createVisibleSender<GrowthWindow>()
+  let progressionStore: ProgressionStore | null = null
+  let achievementStore: AchievementStore | null = null
+  let retryTimer: ReturnType<typeof setTimeout> | null = null
+  let retryAttempt = 0
   let achievementProgressTimer: ReturnType<typeof setTimeout> | null = null
   let localTokenLedgerChanged = false
 
   function activePetId(): string {
-    return state.progressionStore?.getActivePetId() ?? DEFAULT_PET_ID
+    return progressionStore?.getActivePetId() ?? DEFAULT_PET_ID
   }
 
   function sendProgressionTo(window: GrowthWindow): void {
-    const snapshot = state.progressionStore?.getSnapshot()
-    if (snapshot) window.webContents.send(IPC_CHANNELS.progressionUpdated, snapshot)
+    const snapshot = progressionStore?.getSnapshot()
+    if (snapshot) emit(window, IPC.progression.onProgressionUpdated, snapshot)
   }
 
   function resyncProgression(window: GrowthWindow): void {
@@ -83,11 +89,11 @@ export function createGrowthService(deps: GrowthServiceDeps): GrowthService {
   }
 
   function broadcastProgression(snapshot?: ProgressionSnapshot): void {
-    const next = snapshot ?? state.progressionStore?.getSnapshot()
+    const next = snapshot ?? progressionStore?.getSnapshot()
     if (!next) return
     progressionGate.record(next)
     for (const window of deps.getWindows()) {
-      progressionSender.send(window, w => w.webContents.send(IPC_CHANNELS.progressionUpdated, next))
+      progressionSender.send(window, w => emit(w, IPC.progression.onProgressionUpdated, next))
     }
   }
 
@@ -108,76 +114,80 @@ export function createGrowthService(deps: GrowthServiceDeps): GrowthService {
       stageBefore: result.stageBefore,
       stageAfter: result.snapshot.evolutionStage,
     }
-    for (const window of deps.getWindows()) {
-      if (window && !window.isDestroyed()) {
-        window.webContents.send(IPC_CHANNELS.progressionAwarded, payload)
-      }
+    broadcast(deps.getWindows(), IPC.progression.onProgressionAwarded, payload)
+  }
+
+  function achievementSnapshot(petId = activePetId()): AchievementSnapshot | null {
+    return achievementStore?.getSnapshot(petId, progressionStore?.getSnapshot(petId)) ?? null
+  }
+
+  function insights(petId = activePetId()): ProgressionInsights | null {
+    return progressionStore?.getInsights(petId) ?? null
+  }
+
+  function exportSnapshot(petId: string): ReturnType<GrowthService['exportSnapshot']> {
+    const achievements = achievementSnapshot(petId)?.achievements ?? []
+    return {
+      progression: progressionStore?.getSnapshot(petId) ?? null,
+      achievements: achievements.filter(item => item.unlocked).map(item => ({ id: item.id, unlockedAt: item.unlockedAt ?? null })),
     }
   }
 
   function broadcastAchievements(petId?: string): void {
-    const targetPet = petId ?? activePetId()
-    const snapshot = state.achievementStore?.getSnapshot(
-      targetPet,
-      state.progressionStore?.getSnapshot(targetPet),
-    )
+    const snapshot = achievementSnapshot(petId)
     if (!snapshot) return
-    for (const window of deps.getWindows()) {
-      if (window && !window.isDestroyed()) window.webContents.send(IPC_CHANNELS.achievementsUpdated, snapshot)
-    }
+    broadcast(deps.getWindows(), IPC.progression.onAchievementsUpdated, snapshot)
   }
 
   function broadcastAchievementUnlock(unlock: AchievementUnlock): void {
-    state.desktopNotifications?.showAchievement(unlock)
-    for (const window of deps.getWindows()) {
-      if (window && !window.isDestroyed()) window.webContents.send(IPC_CHANNELS.achievementUnlocked, unlock)
-    }
+    deps.notifyUnlock(unlock)
+    broadcast(deps.getWindows(), IPC.progression.onAchievementUnlocked, unlock)
     // The gallery must stay scoped to the selected pet rather than jumping to the routed background pet.
     broadcastAchievements()
   }
 
   function logAchievementDiagnostic(label: string, error: unknown, extra?: unknown): void {
-    deps.logMain('error', 'achievements', `[${label}] attempt=${state.achievementStoreRetryAttempt}`, { error, extra })
+    deps.logMain('error', 'achievements', `[${label}] attempt=${retryAttempt}`, { error, extra })
   }
 
   function setActivePet(petId: string): ProgressionSnapshot | null {
-    if (!state.progressionStore) return null
-    const snapshot = state.progressionStore.setActivePet(petId)
+    if (!progressionStore) return null
+    const snapshot = progressionStore.setActivePet(petId)
     broadcastProgression(snapshot)
     broadcastAchievements(petId)
     return snapshot
   }
 
   function startProgression(): void {
-    if (state.progressionStore) return
+    if (progressionStore) return
     try {
-      state.progressionStore = deps.openProgressionStore()
+      progressionStore = deps.openProgressionStore()
     } catch (error) {
       // A missing SQLite runtime must not prevent the pet from starting; no in-memory fallback is presented as durable XP.
       deps.logError('Progression storage is unavailable', error)
-      state.progressionStore = null
+      progressionStore = null
     }
   }
 
   function scheduleAchievementStoreRetry(): void {
-    if (state.achievementStoreRetryTimer) return
-    const delay = ACHIEVEMENT_STORE_RETRY_DELAYS_MS[state.achievementStoreRetryAttempt]
+    if (retryTimer) return
+    const delay = ACHIEVEMENT_STORE_RETRY_DELAYS_MS[retryAttempt]
     if (delay === undefined) return
-    state.achievementStoreRetryAttempt += 1
-    state.achievementStoreRetryTimer = schedule(() => {
-      state.achievementStoreRetryTimer = null
+    retryAttempt += 1
+    retryTimer = schedule(() => {
+      retryTimer = null
       startAchievements()
     }, delay)
   }
 
   function startAchievements(): void {
-    if (state.achievementStore) return
+    if (achievementStore) return
     try {
-      state.achievementStore = deps.openAchievementStore()
-      state.achievementStoreRetryAttempt = 0
-      if (state.achievementStoreRetryTimer) {
-        cancel(state.achievementStoreRetryTimer)
-        state.achievementStoreRetryTimer = null
+      achievementStore = deps.openAchievementStore()
+      retryAttempt = 0
+      if (retryTimer) {
+        cancel(retryTimer)
+        retryTimer = null
       }
       // A retry can succeed after the renderer's init call came back null; push the snapshot so the gallery recovers without a reload.
       broadcastAchievements()
@@ -186,7 +196,7 @@ export function createGrowthService(deps: GrowthServiceDeps): GrowthService {
       // A broken achievement database must never prevent XP, permissions, history, or event ingest.
       deps.logError('Achievement storage is unavailable', error)
       logAchievementDiagnostic('init', error)
-      state.achievementStore = null
+      achievementStore = null
       scheduleAchievementStoreRetry()
     }
   }
@@ -194,7 +204,7 @@ export function createGrowthService(deps: GrowthServiceDeps): GrowthService {
   function handleEvent(event: AgentStatusEvent): void {
     let progressionResult: ProgressionEventResult | undefined
     try {
-      progressionResult = state.progressionStore?.handleEvent(event, event.routedPetId)
+      progressionResult = progressionStore?.handleEvent(event, event.routedPetId)
       if (progressionResult) {
         broadcastProgressionIfChanged(progressionResult.snapshot)
         broadcastProgressionAwards(progressionResult)
@@ -206,11 +216,11 @@ export function createGrowthService(deps: GrowthServiceDeps): GrowthService {
       // Heartbeat events carry no new fact: do not open the achievement transaction for them.
       if (
         deps.achievementsEnabled()
-        && state.achievementStore
-        && (event.state === 'success' || event.tokenUsage !== undefined)
+        && achievementStore
+        && isRewardableEvent(event)
       ) {
         const routedPetId = event.routedPetId ?? progressionResult?.snapshot.petId ?? activePetId()
-        const unlocks = state.achievementStore.recordEvent(event, routedPetId, progressionResult?.snapshot)
+        const unlocks = achievementStore.recordEvent(event, routedPetId, progressionResult?.snapshot)
         unlocks.forEach(broadcastAchievementUnlock)
       }
     } catch (error) {
@@ -221,14 +231,12 @@ export function createGrowthService(deps: GrowthServiceDeps): GrowthService {
 
   // The ledger always updates so no token is lost while achievements are off; unlock evaluation runs only for the active pet when enabled.
   function syncLocalTokenUsage(records: readonly HistoryTokenUsageRecord[], retentionDays: number): void {
-    const store = state.achievementStore
+    const store = achievementStore
     if (!store) return
     try {
       // Ledger only: a first import arrives in many small batches, so unlock evaluation runs once per scan.
       const result = store.syncLocalTokenUsage(records, {
-        // One day of slack past the scanner's own retention cutoff.
-        compactBefore: now() - (retentionDays + 1) * DAY_MS,
-        evaluatePetId: null,
+        compactBefore: tokenLedgerCompactBefore(now(), retentionDays),
       })
       if (result.changed) localTokenLedgerChanged = true
     } catch (error) {
@@ -240,12 +248,12 @@ export function createGrowthService(deps: GrowthServiceDeps): GrowthService {
   function evaluateLocalTokens(): void {
     if (!localTokenLedgerChanged) return
     localTokenLedgerChanged = false
-    const store = state.achievementStore
+    const store = achievementStore
     if (!store) return
     try {
       if (deps.achievementsEnabled()) {
         const petId = activePetId()
-        const unlocks = store.evaluateTokenAchievements(petId, state.progressionStore?.getSnapshot(petId))
+        const unlocks = store.evaluateTokenAchievements(petId, progressionStore?.getSnapshot(petId))
         unlocks.forEach(broadcastAchievementUnlock)
         if (unlocks.length > 0) return
       }
@@ -263,22 +271,19 @@ export function createGrowthService(deps: GrowthServiceDeps): GrowthService {
   }
 
   function reconcileFromHistory(): void {
-    if (
-      !state.achievementStore
-      || !state.historyStore
-      || !deps.achievementsEnabled()
-    ) return
+    const history = deps.history()
+    if (!achievementStore || !history || !deps.achievementsEnabled()) return
     try {
       // Incremental: sessions since the last reconcile, minus one day of overlap for late-arriving events.
       const startedAt = now()
-      const previous = state.historyStore.getAchievementReconciledAt()
+      const previous = history.getAchievementReconciledAt()
       // 重設成長資料之後只看重設時間以後的 session，否則歷史會把剛清掉的成就補回來。
-      const since = Math.max(previous > 0 ? previous - DAY_MS : 0, state.achievementStore.getGrowthResetAt())
-      const unlocks = state.achievementStore.reconcileCompletedSessions(
-        state.historyStore.getAchievementCompletedSessions(since),
-        petId => state.progressionStore?.getSnapshot(petId),
+      const since = Math.max(previous > 0 ? previous - DAY_MS : 0, achievementStore.getGrowthResetAt())
+      const unlocks = achievementStore.reconcileCompletedSessions(
+        history.getAchievementCompletedSessions(since),
+        petId => progressionStore?.getSnapshot(petId),
       )
-      state.historyStore.setAchievementReconciledAt(startedAt)
+      history.setAchievementReconciledAt(startedAt)
       unlocks.forEach(broadcastAchievementUnlock)
     } catch (error) {
       deps.logError('Achievement history reconciliation failed', error)
@@ -290,8 +295,8 @@ export function createGrowthService(deps: GrowthServiceDeps): GrowthService {
   // 進度端丟錯就讓成就端回復。唯一的縫隙是進度端提交後成就端 COMMIT 失敗，此時回報 failed，重設可重複執行。
   // 重設時間寫在成就資料庫內、同一個交易提交，之後 reconcile／本機 token 同步都以它為下限。
   function resetGrowth(): GrowthResetResult {
-    const progression = state.progressionStore
-    const achievements = state.achievementStore
+    const progression = progressionStore
+    const achievements = achievementStore
     // 成就資料庫暫時開不起來時不做半套：重設時間存在那裡，缺它就補不了防回灌保護。
     if (!progression || !achievements) return { ok: false, error: 'unavailable' }
     const cutoff = now()
@@ -305,40 +310,42 @@ export function createGrowthService(deps: GrowthServiceDeps): GrowthService {
     localTokenLedgerChanged = false
     if (achievementProgressTimer) cancel(achievementProgressTimer)
     achievementProgressTimer = null
-    try { state.historyStore?.setAchievementReconciledAt(cutoff) } catch (error) { deps.logError('Growth reset marker failed', error) }
+    try { deps.history()?.setAchievementReconciledAt(cutoff) } catch (error) { deps.logError('Growth reset marker failed', error) }
     broadcastProgression()
     broadcastAchievements()
     return { ok: true }
   }
 
   function dispose(): void {
-    state.progressionStore?.close()
-    state.progressionStore = null
-    if (state.achievementStoreRetryTimer) cancel(state.achievementStoreRetryTimer)
-    state.achievementStoreRetryTimer = null
+    progressionStore?.close()
+    progressionStore = null
+    if (retryTimer) cancel(retryTimer)
+    retryTimer = null
     if (achievementProgressTimer) cancel(achievementProgressTimer)
     achievementProgressTimer = null
-    state.achievementStore?.close()
-    state.achievementStore = null
+    achievementStore?.close()
+    achievementStore = null
   }
 
   return {
+    progression: () => progressionStore,
+    achievements: () => achievementStore,
+    achievementRetries: () => retryAttempt,
     startProgression,
     startAchievements,
     handleEvent,
     activePetId,
     setActivePet,
+    insights,
+    achievementSnapshot,
+    exportSnapshot,
     syncLocalTokenUsage,
     evaluateLocalTokens,
     reconcileFromHistory,
     resetGrowth,
     broadcastProgression,
-    broadcastProgressionIfChanged,
-    broadcastProgressionAwards,
-    broadcastAchievements,
-    broadcastAchievementUnlock,
+    broadcastAchievements: () => broadcastAchievements(),
     resyncProgression,
-    logAchievementDiagnostic,
     dispose,
   }
 }

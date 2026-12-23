@@ -1,4 +1,4 @@
-import type { PluginPanelViewClosedEvent, PluginPanelViewCloseReason } from '../types/plugin'
+import type { PluginPanelViewClosedEvent, PluginPanelViewCloseReason } from '#shared/types/plugin.ts'
 
 export function isCurrentPluginPanelViewClose(
   event: PluginPanelViewClosedEvent,
@@ -6,10 +6,6 @@ export function isCurrentPluginPanelViewClose(
   openToken: number,
 ): boolean {
   return Boolean(event && event.pluginId === pluginId && event.openToken === openToken)
-}
-
-export function shouldResetPluginPanelMaximized(previousPluginId: string, nextPluginId: string): boolean {
-  return previousPluginId !== nextPluginId || !nextPluginId
 }
 
 export interface PluginPanelWindowSize { width: number; height: number }

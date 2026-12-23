@@ -1,9 +1,8 @@
 import { onScopeDispose, ref } from 'vue'
-import { t } from '@/i18n'
-import { SOURCE_LABELS, type AgentSource } from '@/types/agent'
-import { formatProject } from '@/utils/format'
-import { formatElapsedShort, toastDurationFor, type ToastTone } from '@/utils/pet-toast'
-import { createToastCountdown, type ToastCountdown } from '@/utils/toast-countdown'
+import { t } from '#src/i18n.ts'
+import { SOURCE_LABELS, type AgentSource } from '#shared/types/agent.ts'
+import { formatProject } from '#src/utils/format.ts'
+import { formatElapsedShort, toastDurationFor, type ToastTone } from '#src/utils/pet-toast.ts'
 
 export interface PetToast {
   id: number
@@ -12,7 +11,7 @@ export interface PetToast {
   meta: string
   detail?: string
   count: number
-  countdown: ToastCountdown
+  durationMs: number
 }
 
 const TOAST_TITLE_KEYS = {
@@ -27,7 +26,6 @@ export function useToastQueue() {
   const toast = ref<PetToast | null>(null)
   const toastPaused = ref(false)
   const toastRemainingMs = ref(0)
-  let toastPausedRemainingMs: number | null = null
   let toastTimer: ReturnType<typeof setTimeout> | null = null
   let toastProgressTimer: ReturnType<typeof setTimeout> | null = null
   let toastSequence = 0
@@ -61,12 +59,10 @@ export function useToastQueue() {
     toast.value = null
     toastRemainingMs.value = 0
     toastPaused.value = false
-    toastPausedRemainingMs = null
   }
 
   function pauseToast() {
     if (!toast.value || toastPaused.value) return
-    toastPausedRemainingMs = toastRemainingMs.value
     toastPaused.value = true
     clearToastTimers()
   }
@@ -74,9 +70,9 @@ export function useToastQueue() {
   function resumeToast() {
     const current = toast.value
     if (!current || !toastPaused.value) return
-    const remaining = toastPausedRemainingMs ?? 0
+    // 暫停期間計時器已停，toastRemainingMs 就是剩下的時間。
+    const remaining = toastRemainingMs.value
     toastPaused.value = false
-    toastPausedRemainingMs = null
     if (remaining <= 0) dismissToast()
     else armToastTimers(current.id, remaining)
   }
@@ -90,8 +86,6 @@ export function useToastQueue() {
     const label = SOURCE_LABELS[source]
     const proj = formatProject(project)
     const durationMs = toastDurationFor(tone)
-    const countdown = createToastCountdown(tone, Date.now(), durationMs)
-    if (!countdown) return
 
     const previous = toast.value
     const count = tone === 'success' && previous?.tone === 'success' ? previous.count + 1 : 1
@@ -103,12 +97,11 @@ export function useToastQueue() {
       meta: count > 1 ? '' : proj ? `${label} · ${proj}` : label,
       ...(count === 1 && elapsed ? { detail: t('pet.toastElapsed', { time: elapsed }) } : {}),
       count,
-      countdown,
+      durationMs,
     }
 
     toast.value = nextToast
     toastPaused.value = false
-    toastPausedRemainingMs = null
     armToastTimers(nextToast.id, durationMs)
   }
 

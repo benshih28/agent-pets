@@ -1,15 +1,48 @@
 // 主程序是桌面偏好的唯一真相（Tray 與兩個視窗才會一致）；renderer 只保存鏡像。
 import { computed, ref, type Ref } from 'vue'
-import { setLocale as applyLocale } from '@/i18n'
-import type { AgentSession } from '@/types/agent'
-import type { DesktopPreferences, DesktopPreferencesPatch, LaunchAtStartupStatus } from '@/types/desktop'
-import type { DesktopVisibilityCapabilities } from '@/types/desktop-visibility'
-import type { AppLocale } from '@/types/locale'
-import { CLAUDE_PERMISSION_WAIT_DEFAULT_SECONDS } from '@/types/permission'
-import { SOUND_DEFAULTS } from '@/types/sound'
-import { isDesktopEffectActive } from '@/utils/desktop-effects'
-import { readStored, writeStored } from '@/utils/local-storage'
-import { STORAGE_KEYS } from '@/utils/storage-keys'
+import { backend } from '#src/backend.ts'
+import { setLocale as applyLocale } from '#src/i18n.ts'
+import type { AgentSession } from '#shared/types/agent.ts'
+import type { DesktopPreferences, DesktopPreferencesPatch, LaunchAtStartupStatus } from '#shared/types/desktop.ts'
+import type { DesktopVisibilityCapabilities } from '#shared/types/desktop-visibility.ts'
+import type { AppLocale } from '#shared/types/locale.ts'
+import { CLAUDE_PERMISSION_WAIT_DEFAULT_SECONDS } from '#shared/types/permission.ts'
+import { SOUND_DEFAULTS } from '#shared/types/sound.ts'
+import { isDesktopEffectActive } from '#src/utils/desktop-effects.ts'
+import { readStored, writeStored } from '#src/utils/local-storage.ts'
+import { STORAGE_KEYS } from '#src/utils/storage-keys.ts'
+
+/** 主程序偏好在 renderer 的鏡像與送達前的預設值；store 成員名就是這些 key。 */
+const MIRROR_DEFAULTS = Object.freeze({
+  soundEnabled: SOUND_DEFAULTS.soundEnabled,
+  soundVolume: SOUND_DEFAULTS.soundVolume,
+  soundOnPermission: SOUND_DEFAULTS.soundOnPermission,
+  soundOnError: SOUND_DEFAULTS.soundOnError,
+  soundOnSuccess: SOUND_DEFAULTS.soundOnSuccess,
+  dndEnabled: false,
+  notificationsEnabled: true,
+  permissionBubbleEnabled: true,
+  claudePermissionRespondEnabled: false,
+  claudePermissionWaitSeconds: CLAUDE_PERMISSION_WAIT_DEFAULT_SECONDS,
+  presentationMcpEnabled: true,
+  achievementsEnabled: true,
+  edgeModeEnabled: false,
+  shimejiEnabled: false,
+  captureExclusionEnabled: false,
+  fullscreenAutoHideEnabled: false,
+  rightClickHideEnabled: false,
+  completionMarkersEnabled: true,
+  sessionJumpEnabled: true,
+  sessionJumpSwitchAppEnabled: true,
+  launchAtStartup: false,
+  launchAtStartupSupported: false,
+  launchAtStartupStatus: 'unsupported' as LaunchAtStartupStatus,
+}) satisfies Partial<DesktopPreferences>
+
+type MirrorKey = keyof typeof MIRROR_DEFAULTS
+type SettableKey = MirrorKey & keyof DesktopPreferencesPatch
+type PreferenceMirrors = { [K in MirrorKey]: Ref<DesktopPreferences[K]> }
+const MIRROR_KEYS = Object.keys(MIRROR_DEFAULTS) as MirrorKey[]
 
 export interface DesktopPreferencesDeps {
   reactionsEnabled: Ref<boolean>
@@ -25,35 +58,24 @@ export interface DesktopPreferencesDeps {
 export function useDesktopPreferences(deps: DesktopPreferencesDeps) {
   const { reactionsEnabled, bubbleEnabled, ambientEnabled, activityBubbleEnabled } = deps
 
+  const mirrors = Object.fromEntries(
+    MIRROR_KEYS.map(key => [key, ref(MIRROR_DEFAULTS[key])]),
+  ) as unknown as PreferenceMirrors
+  const {
+    soundEnabled,
+    dndEnabled,
+    permissionBubbleEnabled,
+    completionMarkersEnabled,
+    sessionJumpEnabled,
+    sessionJumpSwitchAppEnabled,
+    launchAtStartupSupported,
+  } = mirrors
   // 主程序的偏好送達前先用 localStorage 快取。
-  const soundEnabled = ref(readStored(STORAGE_KEYS.sound))
-  const soundVolume = ref(SOUND_DEFAULTS.soundVolume)
-  const soundOnPermission = ref(SOUND_DEFAULTS.soundOnPermission)
-  const soundOnError = ref(SOUND_DEFAULTS.soundOnError)
-  const soundOnSuccess = ref(SOUND_DEFAULTS.soundOnSuccess)
-
-  const dndEnabled = ref(false)
-  const notificationsEnabled = ref(true)
-  const permissionBubbleEnabled = ref(true)
-  const claudePermissionRespondEnabled = ref(false)
-  const claudePermissionWaitSeconds = ref(CLAUDE_PERMISSION_WAIT_DEFAULT_SECONDS)
-  const presentationMcpEnabled = ref(true)
-  const achievementsEnabled = ref(true)
-  const edgeModeEnabled = ref(false)
-  const shimejiEnabled = ref(false)
-  const captureExclusionEnabled = ref(false)
-  const fullscreenAutoHideEnabled = ref(false)
-  const rightClickHideEnabled = ref(false)
-  const completionMarkersEnabled = ref(true)
-  const sessionJumpEnabled = ref(true)
-  const sessionJumpSwitchAppEnabled = ref(true)
+  soundEnabled.value = readStored(STORAGE_KEYS.sound)
   const desktopVisibilityCapabilities = ref<DesktopVisibilityCapabilities>({
     captureExclusion: { supported: false, mode: 'unsupported' },
     fullscreenAutoHide: { supported: false, mode: 'unsupported' },
   })
-  const launchAtStartup = ref(false)
-  const launchAtStartupSupported = ref(false)
-  const launchAtStartupStatus = ref<LaunchAtStartupStatus>('unsupported')
   const desktopPreferencesReady = ref(false)
   const reactionsActive = computed(() => isDesktopEffectActive(
     desktopPreferencesReady.value,
@@ -88,31 +110,11 @@ export function useDesktopPreferences(deps: DesktopPreferencesDeps) {
 
   function applyDesktopPreferences(preferences: DesktopPreferences) {
     applyLocale(preferences.locale)
-    dndEnabled.value = preferences.dndEnabled
-    notificationsEnabled.value = preferences.notificationsEnabled
-    permissionBubbleEnabled.value = preferences.permissionBubbleEnabled
-    claudePermissionRespondEnabled.value = preferences.claudePermissionRespondEnabled
-    claudePermissionWaitSeconds.value = preferences.claudePermissionWaitSeconds
-    presentationMcpEnabled.value = preferences.presentationMcpEnabled
-    achievementsEnabled.value = preferences.achievementsEnabled
-    edgeModeEnabled.value = preferences.edgeModeEnabled
-    shimejiEnabled.value = preferences.shimejiEnabled
-    captureExclusionEnabled.value = preferences.captureExclusionEnabled
-    fullscreenAutoHideEnabled.value = preferences.fullscreenAutoHideEnabled
-    rightClickHideEnabled.value = preferences.rightClickHideEnabled
-    completionMarkersEnabled.value = preferences.completionMarkersEnabled !== false
+    for (const key of MIRROR_KEYS) {
+      (mirrors[key] as Ref<unknown>).value = preferences[key] ?? MIRROR_DEFAULTS[key]
+    }
     if (!completionMarkersEnabled.value) deps.clearUnreadResults()
-    sessionJumpEnabled.value = preferences.sessionJumpEnabled !== false
-    sessionJumpSwitchAppEnabled.value = preferences.sessionJumpSwitchAppEnabled !== false
     desktopVisibilityCapabilities.value = preferences.visibilityCapabilities
-    soundEnabled.value = preferences.soundEnabled
-    soundVolume.value = preferences.soundVolume
-    soundOnPermission.value = preferences.soundOnPermission
-    soundOnError.value = preferences.soundOnError
-    soundOnSuccess.value = preferences.soundOnSuccess
-    launchAtStartup.value = preferences.launchAtStartup
-    launchAtStartupSupported.value = preferences.launchAtStartupSupported
-    launchAtStartupStatus.value = preferences.launchAtStartupStatus ?? 'unsupported'
     desktopPreferencesReady.value = true
     writeStored(STORAGE_KEYS.sound, preferences.soundEnabled)
     if (preferences.dndEnabled) deps.clearPresentation()
@@ -120,13 +122,14 @@ export function useDesktopPreferences(deps: DesktopPreferencesDeps) {
   }
 
   async function initializeDesktopPreferences() {
-    if (!window.electronAPI?.initializeDesktopPreferences) {
+    const api = backend()
+    if (!api) {
       desktopPreferencesReady.value = true
       return
     }
     try {
       applyDesktopPreferences(
-        await window.electronAPI.initializeDesktopPreferences(soundEnabled.value),
+        await api.initializeDesktopPreferences(soundEnabled.value),
       )
     } catch {
       console.error('Failed to initialize desktop preferences')
@@ -134,8 +137,9 @@ export function useDesktopPreferences(deps: DesktopPreferencesDeps) {
   }
 
   function updateDesktopPreferences(patch: DesktopPreferencesPatch) {
-    if (!window.electronAPI?.setDesktopPreferences) return
-    void window.electronAPI.setDesktopPreferences(patch)
+    const api = backend()
+    if (!api) return
+    void api.setDesktopPreferences(patch)
       .then(applyDesktopPreferences)
       .catch(() => {
         console.error('Failed to update desktop preferences')
@@ -143,83 +147,42 @@ export function useDesktopPreferences(deps: DesktopPreferencesDeps) {
       })
   }
 
-  function setDndEnabled(enabled: boolean) {
-    dndEnabled.value = enabled
-    updateDesktopPreferences({ dndEnabled: enabled })
+  /** 樂觀更新鏡像，再交給主程序；`before` 放各偏好自己的副作用。 */
+  function mirrorSetter<K extends SettableKey>(key: K, before?: (value: DesktopPreferences[K]) => void) {
+    return (value: DesktopPreferences[K]): void => {
+      (mirrors[key] as Ref<DesktopPreferences[K]>).value = value
+      before?.(value)
+      updateDesktopPreferences({ [key]: value } as DesktopPreferencesPatch)
+    }
   }
 
-  function setNotificationsEnabled(enabled: boolean) {
-    notificationsEnabled.value = enabled
-    updateDesktopPreferences({ notificationsEnabled: enabled })
-  }
-
-  function setPermissionBubbleEnabled(enabled: boolean) {
-    permissionBubbleEnabled.value = enabled
-    updateDesktopPreferences({ permissionBubbleEnabled: enabled })
-  }
-
-  function setClaudePermissionRespondEnabled(enabled: boolean) {
-    claudePermissionRespondEnabled.value = enabled
-    updateDesktopPreferences({ claudePermissionRespondEnabled: enabled })
-  }
-
-  function setClaudePermissionWaitSeconds(seconds: number) {
-    claudePermissionWaitSeconds.value = seconds
-    updateDesktopPreferences({ claudePermissionWaitSeconds: seconds })
-  }
-
-  function setPresentationMcpEnabled(enabled: boolean) {
-    presentationMcpEnabled.value = enabled
+  const setDndEnabled = mirrorSetter('dndEnabled')
+  const setNotificationsEnabled = mirrorSetter('notificationsEnabled')
+  const setPermissionBubbleEnabled = mirrorSetter('permissionBubbleEnabled')
+  const setClaudePermissionRespondEnabled = mirrorSetter('claudePermissionRespondEnabled')
+  const setClaudePermissionWaitSeconds = mirrorSetter('claudePermissionWaitSeconds')
+  const setPresentationMcpEnabled = mirrorSetter('presentationMcpEnabled', (enabled) => {
     if (!enabled) deps.clearMcpPresentation()
-    updateDesktopPreferences({ presentationMcpEnabled: enabled })
-  }
-
-  function setAchievementsEnabled(enabled: boolean) {
-    achievementsEnabled.value = enabled
-    updateDesktopPreferences({ achievementsEnabled: enabled })
-  }
-
-  function setEdgeModeEnabled(enabled: boolean) {
-    edgeModeEnabled.value = enabled
-    updateDesktopPreferences({ edgeModeEnabled: enabled })
-  }
-
-  function setShimejiEnabled(enabled: boolean) {
-    shimejiEnabled.value = enabled
-    updateDesktopPreferences({ shimejiEnabled: enabled })
-  }
+  })
+  const setAchievementsEnabled = mirrorSetter('achievementsEnabled')
+  const setEdgeModeEnabled = mirrorSetter('edgeModeEnabled')
+  const setShimejiEnabled = mirrorSetter('shimejiEnabled')
+  const setRightClickHideEnabled = mirrorSetter('rightClickHideEnabled')
+  const setCompletionMarkersEnabled = mirrorSetter('completionMarkersEnabled', (enabled) => {
+    if (!enabled) deps.clearUnreadResults()
+  })
+  const setSessionJumpEnabled = mirrorSetter('sessionJumpEnabled')
+  const setSessionJumpSwitchAppEnabled = mirrorSetter('sessionJumpSwitchAppEnabled')
+  const applyCaptureExclusion = mirrorSetter('captureExclusionEnabled')
+  const applyFullscreenAutoHide = mirrorSetter('fullscreenAutoHideEnabled')
+  const applyLaunchAtStartup = mirrorSetter('launchAtStartup')
 
   function setCaptureExclusionEnabled(enabled: boolean) {
-    if (!desktopVisibilityCapabilities.value.captureExclusion.supported) return
-    captureExclusionEnabled.value = enabled
-    updateDesktopPreferences({ captureExclusionEnabled: enabled })
+    if (desktopVisibilityCapabilities.value.captureExclusion.supported) applyCaptureExclusion(enabled)
   }
 
   function setFullscreenAutoHideEnabled(enabled: boolean) {
-    if (!desktopVisibilityCapabilities.value.fullscreenAutoHide.supported) return
-    fullscreenAutoHideEnabled.value = enabled
-    updateDesktopPreferences({ fullscreenAutoHideEnabled: enabled })
-  }
-
-  function setRightClickHideEnabled(enabled: boolean) {
-    rightClickHideEnabled.value = enabled
-    updateDesktopPreferences({ rightClickHideEnabled: enabled })
-  }
-
-  function setCompletionMarkersEnabled(enabled: boolean) {
-    completionMarkersEnabled.value = enabled
-    if (!enabled) deps.clearUnreadResults()
-    updateDesktopPreferences({ completionMarkersEnabled: enabled })
-  }
-
-  function setSessionJumpEnabled(enabled: boolean) {
-    sessionJumpEnabled.value = enabled
-    updateDesktopPreferences({ sessionJumpEnabled: enabled })
-  }
-
-  function setSessionJumpSwitchAppEnabled(enabled: boolean) {
-    sessionJumpSwitchAppEnabled.value = enabled
-    updateDesktopPreferences({ sessionJumpSwitchAppEnabled: enabled })
+    if (desktopVisibilityCapabilities.value.fullscreenAutoHide.supported) applyFullscreenAutoHide(enabled)
   }
 
   function canSwitchToSessionApp(session: Pick<AgentSession, 'host'> | undefined): boolean {
@@ -232,40 +195,16 @@ export function useDesktopPreferences(deps: DesktopPreferencesDeps) {
   }
 
   function setLaunchAtStartup(enabled: boolean) {
-    if (!launchAtStartupSupported.value) return
-    launchAtStartup.value = enabled
-    updateDesktopPreferences({ launchAtStartup: enabled })
+    if (launchAtStartupSupported.value) applyLaunchAtStartup(enabled)
   }
 
   function openLoginItemsSettings() {
-    void window.electronAPI?.openLoginItemsSettings?.().catch(() => {})
+    void backend()?.openLoginItemsSettings().catch(() => {})
   }
 
   return {
-    soundEnabled,
-    soundVolume,
-    soundOnPermission,
-    soundOnError,
-    soundOnSuccess,
-    dndEnabled,
-    notificationsEnabled,
-    permissionBubbleEnabled,
-    claudePermissionRespondEnabled,
-    claudePermissionWaitSeconds,
-    presentationMcpEnabled,
-    achievementsEnabled,
-    edgeModeEnabled,
-    shimejiEnabled,
-    captureExclusionEnabled,
-    fullscreenAutoHideEnabled,
-    rightClickHideEnabled,
-    completionMarkersEnabled,
-    sessionJumpEnabled,
-    sessionJumpSwitchAppEnabled,
+    ...mirrors,
     desktopVisibilityCapabilities,
-    launchAtStartup,
-    launchAtStartupSupported,
-    launchAtStartupStatus,
     desktopPreferencesReady,
     reactionsActive,
     bubbleActive,

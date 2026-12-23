@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { t } from '@/i18n'
-import PluginPanelThemes from '@/components/plugin-panel/PluginPanelThemes.vue'
+import { t } from '#src/i18n.ts'
+import PluginPanelThemes from '#src/components/plugin-panel/PluginPanelThemes.vue'
 
 defineProps<{ pluginId: string }>()
 </script>

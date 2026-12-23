@@ -1,5 +1,7 @@
-import type { PluginErrorCode } from '../src/types/plugin.ts'
-import { isPluginId, isPluginCommandId } from '../src/types/id-patterns.ts'
+import { enabledContext } from './plugin-active-context.ts'
+import { readClock } from './read-clock.ts'
+import type { PluginErrorCode } from '#shared/types/plugin-errors.ts'
+import { isPluginId, isPluginCommandId } from '#shared/types/id-patterns.ts'
 
 export interface PluginCommandContext {
   enabled: boolean
@@ -34,13 +36,11 @@ export class PluginCommandController {
       || !isPluginCommandId(commandId)) {
       return { ok: false, error: 'invalid_request' }
     }
-    let context: PluginCommandContext | null = null
-    try { context = this.getContext(pluginId) } catch {}
-    if (!context || !context.pluginsEnabled || !context.enabled) return { ok: false, error: 'disabled' }
+    const context = enabledContext(this.getContext, pluginId)
+    if (!context) return { ok: false, error: 'disabled' }
     if (!context.commandIds.includes(commandId)) return { ok: false, error: 'not_permitted' }
-    let now: number
-    try { now = this.now() } catch { return { ok: false, error: 'disabled' } }
-    if (!Number.isSafeInteger(now) || now < 0) return { ok: false, error: 'disabled' }
+    const now = readClock(this.now)
+    if (now === null) return { ok: false, error: 'disabled' }
     const key = `${pluginId}:${commandId}`
     const previous = this.lastDispatchAt.get(key)
     if (previous !== undefined && now - previous < COMMAND_RATE_LIMIT_MS) return { ok: false, error: 'rate_limited' }
@@ -48,5 +48,9 @@ export class PluginCommandController {
     let dispatched = false
     try { dispatched = this.dispatch(pluginId, commandId) } catch {}
     return dispatched ? { ok: true, value: { accepted: true } } : { ok: false, error: 'host_unavailable' }
+  }
+
+  clearPlugin(pluginId: string): void {
+    for (const key of this.lastDispatchAt.keys()) if (key.startsWith(`${pluginId}:`)) this.lastDispatchAt.delete(key)
   }
 }

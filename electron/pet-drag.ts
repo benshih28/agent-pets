@@ -1,5 +1,5 @@
-import { clamp } from '../src/utils/number.ts'
-import { QUOTA_TOOLTIP_HEADROOM_H } from '../src/utils/pet-window-size.ts'
+import { clamp } from '#shared/utils/number.ts'
+import { QUOTA_TOOLTIP_HEADROOM_H } from '#shared/utils/pet-window-size.ts'
 import type { WindowBounds, WorkArea } from './pet-window-mode.ts'
 
 export const PET_WINDOW_HEADROOM_PX = QUOTA_TOOLTIP_HEADROOM_H

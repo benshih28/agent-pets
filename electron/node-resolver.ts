@@ -4,7 +4,7 @@ import * as path from 'node:path'
 const pathWin32 = path.win32
 import { execFile, execFileSync } from 'node:child_process'
 import semver from 'semver'
-import { NODE_RANGE } from '../src/utils/node-requirement.ts'
+import { NODE_RANGE } from '#shared/utils/node-requirement.ts'
 
 // GUI apps launched from Finder/Dock get a minimal PATH, so a bare "node" silently fails.
 // The non-interactive shell is tried first so rc-file prompts cannot hang us.

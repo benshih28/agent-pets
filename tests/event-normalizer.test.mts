@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { normalizeAgentStatusEvent } from '../electron/event-normalizer.ts'
-import { GENERIC_HTTP_CAPABILITIES } from '../src/types/capabilities.ts'
+import { GENERIC_HTTP_CAPABILITIES } from '#shared/types/capabilities.ts'
 
 test('generic HTTP capabilities cannot respond to permissions', () => {
   assert.equal(GENERIC_HTTP_CAPABILITIES.permissions, 'none')

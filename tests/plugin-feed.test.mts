@@ -11,7 +11,7 @@ import {
   type PluginFeedGlobalState,
   type PluginFeedPluginState,
 } from '../electron/plugin-feed.ts'
-import type { PluginFeedItem } from '../src/types/plugin.ts'
+import type { PluginFeedItem } from '#shared/types/plugin.ts'
 
 interface Harness {
   controller: PluginFeedController
@@ -584,4 +584,10 @@ test('retention: center records are cloned on insert and on list', () => {
   assert.ok(listed)
   listed.item.title = 'mutated'
   assert.equal(harness.controller.listNotifications()[0]?.item.title, 'original')
+})
+
+test('a system notification reports the new unread count by itself', () => {
+  const harness = createHarness()
+  addNotice(harness.controller, 'sample', 'skin changed')
+  assert.deepEqual(harness.unreadUpdates, [1])
 })

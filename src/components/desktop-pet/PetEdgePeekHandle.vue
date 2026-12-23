@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { tPlural, t } from '@/i18n'
-import { useAgentStore } from '@/stores/agentStore'
-import PetAnimation from '@/components/PetAnimation.vue'
+import { tPlural, t } from '#src/i18n.ts'
+import { useAgentStore } from '#src/stores/agentStore.ts'
+import PetAnimation from '#src/components/PetAnimation.vue'
 
 defineProps<{
   freeze: boolean
@@ -73,4 +73,4 @@ function expand(): void {
   </div>
 </template>
 
-<style scoped src="@/components/desktop-pet/PetEdgePeekHandle.css"></style>
+<style scoped src="#src/components/desktop-pet/PetEdgePeekHandle.css"></style>

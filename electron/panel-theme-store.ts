@@ -1,7 +1,5 @@
-import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { renameSyncWithRetry } from './fs-rename.ts'
-import { writeJsonAtomic } from './desktop-preferences.ts'
+import { RecoverableJsonFile } from './storage/json-file.ts'
 import {
   PANEL_THEME_FITS,
   PANEL_THEME_MODES,
@@ -12,9 +10,11 @@ import {
   type PanelThemeStoreData,
   type PanelThemeStoredUserImage,
   type PanelThemeUserImageOptions,
-} from '../src/types/panel-theme.ts'
-import { isPanelThemeOwnerId } from '../src/types/panel-theme-user.ts'
-import { isRecord } from './value-guards.ts'
+} from '#shared/types/panel-theme.ts'
+import { PANEL_THEME_OVERLAY_CEILING } from '#shared/panel-theme/panel-themes.ts'
+import { isPanelThemeOwnerId } from '#shared/types/panel-theme-user.ts'
+import { isRecord } from '#shared/utils/value-guards.ts'
+import { PANEL_THEME_USER_IMAGE_MAX_BYTES, PANEL_THEME_USER_IMAGE_MAX_SIDE } from '#shared/panel-theme/panel-themes.ts'
 
 export const PANEL_THEME_STORE_FILENAME = 'panel-theme.json'
 export const PANEL_THEME_STORE_MAX_BYTES = 64 * 1024
@@ -38,10 +38,6 @@ export function emptyPanelThemeStoreData(): PanelThemeStoreData {
   return { version: 1, slots: { light: null, dark: null }, userImages: {} }
 }
 
-function isErrorCode(error: unknown, code: string): boolean {
-  return Boolean(error && typeof error === 'object' && 'code' in error && error.code === code)
-}
-
 export function isPanelThemeRef(value: unknown): value is PanelThemeRef {
   return isRecord(value) && Object.keys(value).length === 2
     && isPanelThemeOwnerId(value.pluginId)
@@ -49,7 +45,7 @@ export function isPanelThemeRef(value: unknown): value is PanelThemeRef {
 }
 
 export function isPanelThemeDim(value: unknown, minimum: number): value is number {
-  return typeof value === 'number' && Number.isFinite(value) && value >= minimum && value <= 0.95
+  return typeof value === 'number' && Number.isFinite(value) && value >= minimum && value <= PANEL_THEME_OVERLAY_CEILING
     && /^0\.\d{1,2}$/.test(String(value))
 }
 
@@ -66,9 +62,9 @@ function parseStoredImage(value: unknown): PanelThemeStoredUserImage | null {
   const { file, type, width, height, bytes, importedAt } = value
   if (typeof file !== 'string' || !PANEL_THEME_USER_IMAGE_FILE.test(file)
     || typeof type !== 'string' || !IMAGE_TYPES.has(type)
-    || typeof width !== 'number' || !Number.isSafeInteger(width) || width < 1 || width > 8192
-    || typeof height !== 'number' || !Number.isSafeInteger(height) || height < 1 || height > 8192
-    || typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes < 1 || bytes > 20 * 1024 * 1024
+    || typeof width !== 'number' || !Number.isSafeInteger(width) || width < 1 || width > PANEL_THEME_USER_IMAGE_MAX_SIDE
+    || typeof height !== 'number' || !Number.isSafeInteger(height) || height < 1 || height > PANEL_THEME_USER_IMAGE_MAX_SIDE
+    || typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes < 1 || bytes > PANEL_THEME_USER_IMAGE_MAX_BYTES
     || typeof importedAt !== 'string' || !ISO_8601.test(importedAt)
     || !isPanelThemeUserImageOptions({ fit: value.fit, position: value.position, dim: value.dim, blur: value.blur }, 0.5)) return null
   return {
@@ -100,9 +96,7 @@ export function parsePanelThemeStoreData(value: unknown): PanelThemeStoreData | 
       for (const mode of PANEL_THEME_MODES) {
         const image = parseStoredImage(modes[mode])
         if (!image || count >= PANEL_THEME_MAX_USER_IMAGES) continue
-        data.userImages[pluginId] ??= {}
-        data.userImages[pluginId]![themeId] ??= {}
-        data.userImages[pluginId]![themeId]![mode] = image
+        putImage(data, { pluginId, themeId, mode, image })
         count += 1
       }
     }
@@ -114,47 +108,34 @@ function cloneData(data: PanelThemeStoreData): PanelThemeStoreData {
   return structuredClone(data)
 }
 
-interface StoredRead { value: unknown; backupRequired: boolean; unsafe: boolean }
-
-function readStored(filePath: string): StoredRead {
-  let linkStat: fs.Stats
-  try {
-    linkStat = fs.lstatSync(filePath)
-  } catch (error) {
-    return { value: undefined, backupRequired: false, unsafe: !isErrorCode(error, 'ENOENT') }
-  }
-  if (linkStat.isSymbolicLink() || !linkStat.isFile()) return { value: undefined, backupRequired: false, unsafe: true }
-  if (linkStat.size > PANEL_THEME_STORE_MAX_BYTES) return { value: undefined, backupRequired: true, unsafe: false }
-  let descriptor: number | null = null
-  try {
-    const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0
-    descriptor = fs.openSync(filePath, fs.constants.O_RDONLY | noFollow)
-    const stat = fs.fstatSync(descriptor)
-    if (!stat.isFile() || stat.dev !== linkStat.dev || stat.ino !== linkStat.ino) {
-      return { value: undefined, backupRequired: false, unsafe: true }
-    }
-    if (stat.size > PANEL_THEME_STORE_MAX_BYTES) return { value: undefined, backupRequired: true, unsafe: false }
-    const contents = fs.readFileSync(descriptor, 'utf8')
-    try {
-      return { value: JSON.parse(contents) as unknown, backupRequired: false, unsafe: false }
-    } catch {
-      return { value: undefined, backupRequired: true, unsafe: false }
-    }
-  } catch (error) {
-    return { value: undefined, backupRequired: false, unsafe: !isErrorCode(error, 'ENOENT') }
-  } finally {
-    if (descriptor !== null) {
-      try { fs.closeSync(descriptor) } catch {}
-    }
-  }
+interface StoredImageEntry {
+  pluginId: string
+  themeId: string
+  mode: PanelThemeMode
+  image: PanelThemeStoredUserImage
 }
 
-function countImages(data: PanelThemeStoreData): number {
-  let count = 0
-  for (const themes of Object.values(data.userImages)) {
-    for (const modes of Object.values(themes)) count += Object.keys(modes).length
-  }
-  return count
+function userImageEntries(data: PanelThemeStoreData): StoredImageEntry[] {
+  return Object.entries(data.userImages).flatMap(([pluginId, themes]) =>
+    Object.entries(themes).flatMap(([themeId, modes]) =>
+      PANEL_THEME_MODES.flatMap((mode) => {
+        const image = modes[mode]
+        return image ? [{ pluginId, themeId, mode, image }] : []
+      })))
+}
+
+function putImage(data: PanelThemeStoreData, { pluginId, themeId, mode, image }: StoredImageEntry): void {
+  data.userImages[pluginId] ??= {}
+  data.userImages[pluginId]![themeId] ??= {}
+  data.userImages[pluginId]![themeId]![mode] = image
+}
+
+// 空掉的主題與插件節點一併移除。
+function deleteImage(data: PanelThemeStoreData, { pluginId, themeId, mode }: Omit<StoredImageEntry, 'image'>): void {
+  const themes = data.userImages[pluginId]!
+  delete themes[themeId]![mode]
+  if (Object.keys(themes[themeId]!).length === 0) delete themes[themeId]
+  if (Object.keys(themes).length === 0) delete data.userImages[pluginId]
 }
 
 export interface PanelThemeStoreValidity {
@@ -165,14 +146,16 @@ export interface PanelThemeStoreValidity {
 }
 
 export class PanelThemeStore {
-  private readonly filePath: string
+  private readonly file: RecoverableJsonFile<PanelThemeStoreData>
   private stored: PanelThemeStoreData | null = null
-  private corruptBackupRequired = false
-  private unsafeFile = false
 
   constructor(userDataDirectory: string) {
     if (!path.isAbsolute(userDataDirectory)) throw new TypeError('Panel theme store requires an absolute userData directory')
-    this.filePath = path.join(userDataDirectory, PANEL_THEME_STORE_FILENAME)
+    this.file = new RecoverableJsonFile(path.join(userDataDirectory, PANEL_THEME_STORE_FILENAME), {
+      maxBytes: PANEL_THEME_STORE_MAX_BYTES,
+      parse: parsePanelThemeStoreData,
+      unsafeError: () => new PanelThemeStoreFileError(),
+    })
   }
 
   /** 損毀或不安全的檔案一律視為全部內建。 */
@@ -182,7 +165,7 @@ export class PanelThemeStore {
 
   isUnsafe(): boolean {
     this.load()
-    return this.unsafeFile
+    return this.file.unsafe
   }
 
   setSlot(mode: PanelThemeMode, ref: PanelThemeRef | null): PanelThemeStoreData {
@@ -201,10 +184,8 @@ export class PanelThemeStore {
   setUserImage(ref: PanelThemeRef, mode: PanelThemeMode, image: PanelThemeStoredUserImage): string | null {
     const next = cloneData(this.load())
     const previous = next.userImages[ref.pluginId]?.[ref.themeId]?.[mode]
-    if (!previous && countImages(next) >= PANEL_THEME_MAX_USER_IMAGES) throw new RangeError('too many stored panel theme images')
-    next.userImages[ref.pluginId] ??= {}
-    next.userImages[ref.pluginId]![ref.themeId] ??= {}
-    next.userImages[ref.pluginId]![ref.themeId]![mode] = { ...image }
+    if (!previous && userImageEntries(next).length >= PANEL_THEME_MAX_USER_IMAGES) throw new RangeError('too many stored panel theme images')
+    putImage(next, { pluginId: ref.pluginId, themeId: ref.themeId, mode, image: { ...image } })
     this.persist(next)
     return previous && previous.file !== image.file ? previous.file : null
   }
@@ -220,12 +201,9 @@ export class PanelThemeStore {
 
   clearUserImage(ref: PanelThemeRef, mode: PanelThemeMode): string | null {
     const next = cloneData(this.load())
-    const themes = next.userImages[ref.pluginId]
-    const image = themes?.[ref.themeId]?.[mode]
-    if (!themes || !image) return null
-    delete themes[ref.themeId]![mode]
-    if (Object.keys(themes[ref.themeId]!).length === 0) delete themes[ref.themeId]
-    if (Object.keys(themes).length === 0) delete next.userImages[ref.pluginId]
+    const image = next.userImages[ref.pluginId]?.[ref.themeId]?.[mode]
+    if (!image) return null
+    deleteImage(next, { pluginId: ref.pluginId, themeId: ref.themeId, mode })
     this.persist(next)
     return image.file
   }
@@ -262,81 +240,35 @@ export class PanelThemeStore {
       }
     }
     const removed: string[] = []
-    for (const [pluginId, themes] of Object.entries(next.userImages)) {
-      for (const [themeId, modes] of Object.entries(themes)) {
-        for (const mode of PANEL_THEME_MODES) {
-          const image = modes[mode]
-          if (!image) continue
-          if (validity.isInstalled(pluginId) && validity.allowsUserImage(pluginId, themeId, mode)) continue
-          delete modes[mode]
-          removed.push(`${pluginId}/${image.file}`)
-          changed = true
-        }
-        if (Object.keys(modes).length === 0) delete themes[themeId]
-      }
-      if (Object.keys(themes).length === 0) delete next.userImages[pluginId]
+    for (const entry of userImageEntries(next)) {
+      if (validity.isInstalled(entry.pluginId) && validity.allowsUserImage(entry.pluginId, entry.themeId, entry.mode)) continue
+      deleteImage(next, entry)
+      removed.push(`${entry.pluginId}/${entry.image.file}`)
+      changed = true
     }
     if (changed) this.persist(next)
     const stillReferenced = this.referencedFiles()
     return removed.filter(file => !stillReferenced.has(file))
   }
 
+  /** 引用清單可能不完整時，不能拿它來判斷哪些圖片沒人用。 */
+  mayMissReferences(): boolean {
+    this.load()
+    return this.file.mayMissData()
+  }
+
   referencedFiles(): Set<string> {
-    const files = new Set<string>()
-    for (const [pluginId, themes] of Object.entries(this.load().userImages)) {
-      for (const modes of Object.values(themes)) {
-        for (const image of Object.values(modes)) if (image) files.add(`${pluginId}/${image.file}`)
-      }
-    }
-    return files
+    return new Set(userImageEntries(this.load()).map(entry => `${entry.pluginId}/${entry.image.file}`))
   }
 
   private load(): PanelThemeStoreData {
-    if (this.stored === null) {
-      const read = readStored(this.filePath)
-      this.unsafeFile = read.unsafe
-      const parsed = read.value === undefined ? null : parsePanelThemeStoreData(read.value)
-      this.corruptBackupRequired = read.backupRequired || (read.value !== undefined && parsed === null)
-      this.stored = parsed ?? emptyPanelThemeStoreData()
-    }
+    this.stored ??= this.file.read() ?? emptyPanelThemeStoreData()
     return this.stored
   }
 
-  private backupCorruptFile(): void {
-    if (!this.corruptBackupRequired) return
-    let stat: fs.Stats
-    try {
-      stat = fs.lstatSync(this.filePath)
-    } catch (error) {
-      if (isErrorCode(error, 'ENOENT')) {
-        this.corruptBackupRequired = false
-        return
-      }
-      throw error
-    }
-    if (stat.isSymbolicLink() || !stat.isFile()) throw new PanelThemeStoreFileError()
-    let timestamp = Date.now()
-    let backupPath = `${this.filePath}.corrupt-${timestamp}`
-    while (fs.existsSync(backupPath)) {
-      timestamp += 1
-      backupPath = `${this.filePath}.corrupt-${timestamp}`
-    }
-    renameSyncWithRetry(this.filePath, backupPath)
-    this.corruptBackupRequired = false
-  }
-
   private persist(value: PanelThemeStoreData): void {
-    if (this.unsafeFile) throw new PanelThemeStoreFileError()
-    try {
-      const stat = fs.lstatSync(this.filePath)
-      if (stat.isSymbolicLink() || !stat.isFile()) throw new PanelThemeStoreFileError()
-    } catch (error) {
-      if (!isErrorCode(error, 'ENOENT')) throw error
-    }
-    const encoded = JSON.stringify(value)
-    if (Buffer.byteLength(encoded, 'utf8') > PANEL_THEME_STORE_MAX_BYTES) throw new RangeError('panel theme store is too large')
-    this.backupCorruptFile()
-    writeJsonAtomic(this.filePath, value)
+    if (Buffer.byteLength(JSON.stringify(value), 'utf8') > PANEL_THEME_STORE_MAX_BYTES) throw new RangeError('panel theme store is too large')
+    this.file.write(value)
     this.stored = cloneData(value)
   }
 }

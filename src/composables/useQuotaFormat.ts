@@ -1,8 +1,8 @@
-import { locale, t } from '@/i18n'
-import { roundQuotaPercent } from '@/utils/format'
-import type { QuotaForecast } from '@/utils/quota-forecast'
-import { quotaTone, relativeAge, resetCountdown, type QuotaTone } from '@/utils/quota-math'
-import { formatDateParts, formatTime } from '@/utils/intl-format'
+import { locale, t } from '#src/i18n.ts'
+import { roundQuotaPercent } from '#src/utils/format.ts'
+import type { QuotaForecast } from '#src/utils/quota-forecast.ts'
+import { quotaTone, relativeAge, resetCountdown, type QuotaTone } from '#src/utils/quota-math.ts'
+import { formatDateParts, formatTime } from '#src/utils/intl-format.ts'
 
 export function useQuotaFormat(now: () => number) {
   function quotaPercent(value: number): string {

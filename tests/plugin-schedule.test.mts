@@ -19,10 +19,10 @@ test('schedule.every raises short intervals, rounds fractional seconds, and reje
   assert.throws(() => effectivePluginScheduleMinimum(20, 60), { code: 'schedule_invalid' })
 })
 
-import { pluginHostAssets } from '../electron/plugin-host-assets.ts'
+import { PLUGIN_HOST_WORKER_SOURCE } from '../electron/plugin-host-assets.ts'
 
 test('worker bootstrap isolates async plugin failures and bounds schedules', () => {
-  const worker = pluginHostAssets['worker-bootstrap.js']
+  const worker = PLUGIN_HOST_WORKER_SOURCE
   assert.match(worker, /addEventListener\('unhandledrejection'[\s\S]*?preventDefault/)
   assert.match(worker, /MAX_SCHEDULES = 16/)
   assert.match(worker, /if \(running\) return/)

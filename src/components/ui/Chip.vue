@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import Icon from '@/components/ui/Icon.vue'
+import Icon from '#src/components/ui/Icon.vue'
 
 withDefaults(defineProps<{
   tone?: 'neutral' | 'success' | 'warn' | 'danger' | 'info'

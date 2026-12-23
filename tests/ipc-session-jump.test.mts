@@ -1,31 +1,26 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { IPC_CHANNELS } from '../electron/ipc/channels.ts'
-import { registerSessionJumpIpc } from '../electron/ipc/session-jump.ts'
+import { IPC } from '#shared/ipc/contract.ts'
+import { createSessionJumpIpc } from '../electron/ipc/session-jump.ts'
 import { createFakeIpcMain } from './support/fake-ipc.mts'
+import { registerIpc } from '../electron/ipc/register.ts'
+import { fakeIpcSource, ipcEvent, ipcWindows } from './support/ipc-harness.mts'
 
 function setup() {
   const { ipcMain, handlers } = createFakeIpcMain()
   const runs: unknown[] = []
-  const senders: unknown[] = []
-  registerSessionJumpIpc({
-    ipcMain,
-    assertTrustedIpcSender: event => {
-      senders.push(event)
-      if ((event as { untrusted?: boolean }).untrusted) throw new Error('Unauthorized IPC sender')
-    },
+  registerIpc(ipcMain, ipcWindows, { sessionJump: createSessionJumpIpc({
     runSessionJump: async (action, key) => { runs.push([action, key]); return { ok: true } },
-  })
-  return { handler: handlers.get(IPC_CHANNELS.sessionJump)!, handlers, runs, senders }
+  }) })
+  return { handler: handlers.get(IPC.sessionJump.runSessionJump.channel)!, handlers, runs }
 }
 
 test('session jump IPC checks the sender, then passes a validated action and session key', async () => {
-  const { handler, handlers, runs, senders } = setup()
-  assert.deepEqual([...handlers.keys()], [IPC_CHANNELS.sessionJump])
-  assert.deepEqual(await handler({}, { action: 'switch-app', source: 'claude', sessionId: 'abc' }), { ok: true })
+  const { handler, handlers, runs } = setup()
+  assert.deepEqual([...handlers.keys()], [IPC.sessionJump.runSessionJump.channel])
+  assert.deepEqual(await handler(ipcEvent('panel'), { action: 'switch-app', source: 'claude', sessionId: 'abc' }), { ok: true })
   assert.deepEqual(runs, [['switch-app', 'claude:abc']])
-  assert.equal(senders.length, 1)
-  await assert.rejects(async () => handler({ untrusted: true }, { action: 'copy-path', source: 'claude', sessionId: 'abc' }))
+  await assert.rejects(async () => handler(fakeIpcSource(), { action: 'copy-path', source: 'claude', sessionId: 'abc' }))
   assert.equal(runs.length, 1)
 })
 
@@ -46,7 +41,7 @@ test('session jump IPC rejects malformed payloads without running anything', asy
     { action: 'switch-app', source: 'claude', sessionId: 'abc', bundleId: 'com.apple.Terminal' },
   ]
   for (const payload of invalid) {
-    assert.deepEqual(await handler({}, payload), { ok: false, error: 'invalid_request' }, JSON.stringify(payload))
+    assert.deepEqual(await handler(ipcEvent('panel'), payload), { ok: false, error: 'invalid_request' }, JSON.stringify(payload))
   }
   assert.deepEqual(runs, [])
 })

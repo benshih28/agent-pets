@@ -30,7 +30,7 @@
 1. 看輸出確認是不是 `--prod` 範圍（只有正式依賴會擋；dev 依賴的公告不影響這個步驟）、哪個套件、有沒有已修正版本。
 2. 能升級就升級（`pnpm update <套件>` 或調整 `pnpm-workspace.yaml` 的 overrides；`pnpm audit --fix` 可輔助），在 PR 說明升級內容。
 3. 暫時不能升級時，先評估這個漏洞在本 App 是否可被利用（例如只在伺服器端、或相關程式路徑沒被呼叫），再暫時略過該公告，並在 PR 說明理由與重新檢視時間：
-   - 持久設定：在 `pnpm-workspace.yaml` 加 `auditConfig.ignoreGhsas`（列出 GHSA 編號；pnpm 12.8.1 認得這個設定，`pnpm audit` 摘要會把被略過的公告另外列出）。
+   - 持久設定：在 `pnpm-workspace.yaml` 加 `auditConfig.ignoreGhsas`（列出 GHSA 編號；pnpm 12.10.1 認得這個設定，`pnpm audit` 摘要會把被略過的公告另外列出）。
    - 單次指令：`pnpm audit --prod --audit-level=high --ignore GHSA-xxxx-xxxx-xxxx`（可重複；`--ignore-unfixable` 會略過所有沒有修正版的公告，範圍太廣，不建議放進 CI）。
 4. 上游釋出修正後移除略過項目。
 

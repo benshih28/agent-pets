@@ -1,5 +1,8 @@
+import { CodedError } from './coded-error.ts'
 import * as path from 'node:path'
 import { ensurePluginDataDirectory, PluginDataFileError, readPluginDataJson, removePluginDataFile, writePluginDataJson } from './plugin-data-file.ts'
+import { isErrorCode } from './storage/json-file.ts'
+import { hasControlCharacter } from '#shared/utils/plain-text.ts'
 
 export const PLUGIN_SECRETS_FILENAME = 'secrets.json'
 export const PLUGIN_SECRETS_MAX_BYTES = 64 * 1024
@@ -48,18 +51,18 @@ export class PluginSecretsStore {
   }
 
   get(pluginId: string, key: string, declaredKeys: readonly string[]): string {
-    if (!declaredKeys.includes(key)) throw codedError('not_permitted')
+    if (!declaredKeys.includes(key)) throw new CodedError('not_permitted')
     const values = this.read(pluginId)
     const encoded = values[key]
     if (typeof encoded !== 'string' || encoded.length === 0
       || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) {
-      throw codedError('secret_not_found')
+      throw new CodedError('secret_not_found')
     }
-    if (!this.encryption.isEncryptionAvailable()) throw codedError('secret_unavailable')
+    if (!this.encryption.isEncryptionAvailable()) throw new CodedError('secret_unavailable')
     try {
       return this.encryption.decryptString(Buffer.from(encoded, 'base64'))
     } catch {
-      throw codedError('secret_unavailable')
+      throw new CodedError('secret_unavailable')
     }
   }
 
@@ -69,19 +72,19 @@ export class PluginSecretsStore {
   }
 
   set(pluginId: string, key: string, value: unknown, declaredKeys: readonly string[]): void {
-    if (!declaredKeys.includes(key)) throw codedError('not_permitted')
-    if (typeof value !== 'string' || value.length > 4_096 || /[\u0000-\u001f\u007f]/.test(value)) throw codedError('settings_invalid')
+    if (!declaredKeys.includes(key)) throw new CodedError('not_permitted')
+    if (typeof value !== 'string' || value.length > 4_096 || hasControlCharacter(value)) throw new CodedError('settings_invalid')
     const values = this.read(pluginId)
     if (value.length === 0) {
       delete values[key]
       this.write(pluginId, values)
       return
     }
-    if (!this.encryption.isEncryptionAvailable()) throw codedError('secret_unavailable')
+    if (!this.encryption.isEncryptionAvailable()) throw new CodedError('secret_unavailable')
     try {
       values[key] = this.encryption.encryptString(value).toString('base64')
     } catch {
-      throw codedError('secret_unavailable')
+      throw new CodedError('secret_unavailable')
     }
     this.write(pluginId, values)
   }
@@ -95,7 +98,11 @@ export class PluginSecretsStore {
   }
 
   remove(pluginId: string): void {
-    const directory = ensurePluginDataDirectory(this.userDataDirectory, pluginId, false)
+    let directory: string
+    try { directory = ensurePluginDataDirectory(this.userDataDirectory, pluginId, false) } catch (error) {
+      if (isErrorCode(error, 'ENOENT')) return
+      throw error
+    }
     removePluginDataFile(path.join(directory, PLUGIN_SECRETS_FILENAME))
   }
 
@@ -108,14 +115,10 @@ export class PluginSecretsStore {
     const directory = ensurePluginDataDirectory(this.userDataDirectory, pluginId, true)
     const filePath = path.join(directory, PLUGIN_SECRETS_FILENAME)
     readPluginDataJson(filePath, PLUGIN_SECRETS_MAX_BYTES)
-    if (Buffer.byteLength(JSON.stringify(values), 'utf8') > PLUGIN_SECRETS_MAX_BYTES) throw codedError('too_large')
+    if (Buffer.byteLength(JSON.stringify(values), 'utf8') > PLUGIN_SECRETS_MAX_BYTES) throw new CodedError('too_large')
     try { writePluginDataJson(filePath, values) } catch (error) {
-      if (error instanceof PluginDataFileError) throw codedError('secret_unavailable')
+      if (error instanceof PluginDataFileError) throw new CodedError('secret_unavailable')
       throw error
     }
   }
-}
-
-function codedError(code: string): Error & { code: string } {
-  return Object.assign(new Error(code), { code })
 }

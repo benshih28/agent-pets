@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, useId } from 'vue'
-import { nextTabId, panelDomId, tabDomId, type TabOrientation } from '@/utils/tab-navigation'
+import { nextTabId, panelDomId, tabDomId, type TabOrientation } from '#src/utils/tab-navigation.ts'
 
 export interface TabItem {
   id: string

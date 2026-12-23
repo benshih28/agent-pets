@@ -7,7 +7,8 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { removeTempTree } from './support/temp-dir.mts'
+import { tempDirectory } from './support/temp-dir.mts'
+import type { TestContext } from 'node:test'
 
 const HOOK_SOURCE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'integrations', 'agent-hook.mjs')
 const EVENT_TOKEN = 'e'.repeat(64)
@@ -15,7 +16,7 @@ const EVENT_TOKEN = 'e'.repeat(64)
 type HookPayload = Record<string, unknown>
 
 async function sentState(
-  source: string,
+  t: TestContext, source: string,
   payloadOrFactory: HookPayload | ((home: string) => HookPayload),
   extraEnv: Record<string, string> = {},
 ): Promise<string | null> {
@@ -30,7 +31,7 @@ async function sentState(
     })
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-hook-mapping-'))
+  const home = tempDirectory(t, 'agent-pets-hook-mapping-')
   try {
     const payload = typeof payloadOrFactory === 'function' ? payloadOrFactory(home) : payloadOrFactory
     fs.mkdirSync(path.join(home, '.desktop-pet'))
@@ -51,7 +52,6 @@ async function sentState(
   } finally {
     server.closeAllConnections()
     await new Promise<void>(resolve => server.close(() => resolve()))
-    removeTempTree(home)
   }
 }
 
@@ -78,53 +78,53 @@ const cases: Array<[string, Record<string, unknown>, string | null]> = [
 ]
 
 for (const [name, payload, expected] of cases) {
-  test(`claude ${name}`, async () => {
-    assert.equal(await sentState('claude', payload), expected)
+  test(`claude ${name}`, async (t) => {
+    assert.equal(await sentState(t, 'claude', payload), expected)
   })
 }
 
-test('codex mapping does not know the Claude-only compaction events', async () => {
-  assert.equal(await sentState('codex', { hook_event_name: 'PreCompact' }), null)
+test('codex mapping does not know the Claude-only compaction events', async (t) => {
+  assert.equal(await sentState(t, 'codex', { hook_event_name: 'PreCompact' }), null)
 })
 
 // Codex Desktop 的記憶整理執行緒在 <CODEX_HOME>/memories_v2 底下跑，結束時不送 Stop，不能當成使用者的對話。
-test('codex ignores its own memory thread under the Codex home', async () => {
+test('codex ignores its own memory thread under the Codex home', async (t) => {
   for (const dir of ['memories_v2', 'memories', path.join('memories_v2', 'nested')]) {
     assert.equal(
-      await sentState('codex', home => ({ hook_event_name: 'UserPromptSubmit', cwd: path.join(home, '.codex', dir) })),
+      await sentState(t, 'codex', home => ({ hook_event_name: 'UserPromptSubmit', cwd: path.join(home, '.codex', dir) })),
       null,
       dir,
     )
   }
 })
 
-test('codex memory thread is recognised under CODEX_HOME and with a Windows long-path prefix', async () => {
+test('codex memory thread is recognised under CODEX_HOME and with a Windows long-path prefix', async (t) => {
   const custom = path.join(os.tmpdir(), 'agent-pets-custom-codex-home')
   assert.equal(
-    await sentState('codex', { hook_event_name: 'PostToolUse', cwd: path.join(custom, 'memories_v2') }, { CODEX_HOME: custom }),
+    await sentState(t, 'codex', { hook_event_name: 'PostToolUse', cwd: path.join(custom, 'memories_v2') }, { CODEX_HOME: custom }),
     null,
   )
   if (process.platform === 'win32') {
     assert.equal(
-      await sentState('codex', home => ({ hook_event_name: 'UserPromptSubmit', cwd: `\\\\?\\${path.join(home, '.codex', 'memories_v2')}` })),
+      await sentState(t, 'codex', home => ({ hook_event_name: 'UserPromptSubmit', cwd: `\\\\?\\${path.join(home, '.codex', 'memories_v2')}` })),
       null,
     )
   }
 })
 
-test('codex still reports ordinary projects, including look-alike folder names', async () => {
-  assert.equal(await sentState('codex', { hook_event_name: 'UserPromptSubmit' }), 'thinking')
+test('codex still reports ordinary projects, including look-alike folder names', async (t) => {
+  assert.equal(await sentState(t, 'codex', { hook_event_name: 'UserPromptSubmit' }), 'thinking')
   assert.equal(
-    await sentState('codex', home => ({ hook_event_name: 'UserPromptSubmit', cwd: path.join(home, 'projects', 'memories_v2') })),
+    await sentState(t, 'codex', home => ({ hook_event_name: 'UserPromptSubmit', cwd: path.join(home, 'projects', 'memories_v2') })),
     'thinking',
   )
   assert.equal(
-    await sentState('codex', home => ({ hook_event_name: 'UserPromptSubmit', cwd: path.join(home, '.codex', 'memories-notes') })),
+    await sentState(t, 'codex', home => ({ hook_event_name: 'UserPromptSubmit', cwd: path.join(home, '.codex', 'memories-notes') })),
     'thinking',
   )
-  assert.equal(await sentState('codex', home => ({ hook_event_name: 'UserPromptSubmit', cwd: path.join(home, '.codex') })), 'thinking')
+  assert.equal(await sentState(t, 'codex', home => ({ hook_event_name: 'UserPromptSubmit', cwd: path.join(home, '.codex') })), 'thinking')
   assert.equal(
-    await sentState('claude', home => ({ hook_event_name: 'UserPromptSubmit', cwd: path.join(home, '.codex', 'memories_v2') })),
+    await sentState(t, 'claude', home => ({ hook_event_name: 'UserPromptSubmit', cwd: path.join(home, '.codex', 'memories_v2') })),
     'thinking',
   )
 })

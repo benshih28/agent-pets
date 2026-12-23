@@ -1,10 +1,10 @@
 import { ref } from 'vue'
-import { isPetThemePreference, isThemePreference, THEME_PREFERENCES, type PetThemePreference, type ResolvedTheme, type ThemePreference } from '../types/theme.ts'
-import { STORAGE_KEYS } from '../utils/storage-keys.ts'
-import { listenStorageSync, readStored, syncOn, writeStored } from '../utils/local-storage.ts'
+import { isPetThemePreference, isThemePreference, THEME_PREFERENCES, type PetThemePreference, type ResolvedTheme, type ThemePreference } from '#src/types/theme.ts'
+import { STORAGE_KEYS } from '#src/utils/storage-keys.ts'
+import { listenStorageSync, readStored, syncOn, writeStored } from '#src/utils/local-storage.ts'
 
-export { isPetThemePreference, isThemePreference, PET_THEME_PREFERENCES, THEME_PREFERENCES } from '../types/theme.ts'
-export type { PetThemePreference, ResolvedTheme, ThemePreference } from '../types/theme.ts'
+export { isPetThemePreference, isThemePreference, PET_THEME_PREFERENCES, THEME_PREFERENCES } from '#src/types/theme.ts'
+export type { PetThemePreference, ResolvedTheme, ThemePreference } from '#src/types/theme.ts'
 
 export function resolveTheme(preference: ThemePreference, systemDark: boolean): ResolvedTheme {
   if (preference === 'system') return systemDark ? 'dark' : 'light'

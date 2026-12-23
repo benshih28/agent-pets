@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createPluginThemeApplier, type PluginThemeDocument } from '../electron/plugin-theme-apply.ts'
 import { buildPluginThemeSnapshot } from '../electron/plugin-theme-tokens.ts'
-import { PLUGIN_THEME_TOKENS } from '../src/types/plugin-theme.ts'
+import { PLUGIN_THEME_TOKENS } from '#shared/types/plugin-theme.ts'
 
 function styleTarget() {
   const values = new Map<string, string>()

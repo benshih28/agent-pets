@@ -8,7 +8,7 @@ import {
 } from '../electron/plugin-local-ports.ts'
 import { PORT_INVENTORY_CACHE_TTL_MS, PortInventoryUnavailableError } from '../electron/port-inventory.ts'
 import { createLocalPortTokenSigner } from '../electron/plugin-local-ports-token.ts'
-import type { PortInventoryEntry, PortInventorySnapshot } from '../src/types/local-ports.ts'
+import type { PortInventoryEntry, PortInventorySnapshot } from '#shared/types/local-ports.ts'
 
 const START = 1_700_000_000_000
 

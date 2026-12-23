@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import type { PermissionAuditRecord } from '../electron/permission-audit.ts'
 import { PermissionBroker } from '../electron/permission-broker.ts'
 import { invalid } from './support/invalid.mts'
 
@@ -32,6 +33,11 @@ function respondPort(
     },
     respond,
   }
+}
+
+function auditedBroker(options: ConstructorParameters<typeof PermissionBroker>[0] = {}) {
+  const audit: PermissionAuditRecord[] = []
+  return { audit, broker: new PermissionBroker({ ...options, onAudit: record => { audit.push(record) } }) }
 }
 
 test('observe-only adapters cannot create broker requests', () => {
@@ -118,11 +124,11 @@ test('thousands of finished requests never exhaust the broker', async () => {
 })
 
 test('panel decisions are accepted and audited with action and risk, never content', async () => {
-  const broker = new PermissionBroker()
+  const { audit, broker } = auditedBroker()
   broker.registerAdapter(respondPort(async () => 'delivered'))
   broker.createRequest('opencode-desktop', request({ action: 'bash', risk: 'high', description: 'rm -rf secret' }))
   assert.deepEqual(await broker.decide('request-1', 'deny', 'panel'), { ok: true, status: 'denied' })
-  const record = broker.getAuditRecords()[0]
+  const record = audit[0]
   assert.equal(record.decidedBy, 'panel')
   assert.equal(record.action, 'bash')
   assert.equal(record.risk, 'high')
@@ -184,7 +190,7 @@ test('concurrent decisions dispatch exactly once and block replay', async () => 
 test('TTL expiry fails closed without dispatch', async () => {
   let now = 5_000
   let dispatches = 0
-  const broker = new PermissionBroker({ now: () => now })
+  const { audit, broker } = auditedBroker({ now: () => now })
   broker.registerAdapter(respondPort(async () => { dispatches += 1; return 'delivered' }))
   assert.equal(broker.createRequest('opencode-desktop', request({ ttlMs: 15_000 })).ok, true)
 
@@ -194,18 +200,18 @@ test('TTL expiry fails closed without dispatch', async () => {
     { ok: false, error: 'conflict', status: 'expired' },
   )
   assert.equal(dispatches, 0)
-  assert.equal(broker.getAuditRecords()[0]?.terminalReason, 'ttl')
+  assert.equal(audit[0]?.terminalReason, 'ttl')
 })
 
 test('listing requests never returns expired permission views', () => {
   let now = 5_000
-  const broker = new PermissionBroker({ now: () => now })
+  const { audit, broker } = auditedBroker({ now: () => now })
   broker.registerAdapter(respondPort(async () => 'delivered'))
   assert.equal(broker.createRequest('opencode-desktop', request({ ttlMs: 15_000 })).ok, true)
 
   now = 20_000
   assert.deepEqual(broker.listRequests(), [])
-  assert.equal(broker.getAuditRecords()[0]?.status, 'expired')
+  assert.equal(audit[0]?.status, 'expired')
 })
 
 test('external resolution aborts an in-flight adapter response', async () => {
@@ -217,7 +223,7 @@ test('external resolution aborts an in-flight adapter response', async () => {
       signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
     }
   })
-  const broker = new PermissionBroker({ now: () => 8_000 })
+  const { audit, broker } = auditedBroker({ now: () => 8_000 })
   broker.registerAdapter(respondPort(async (_handle, _decision, signal) => {
     attachAbort(signal)
     return delivery
@@ -231,16 +237,16 @@ test('external resolution aborts an in-flight adapter response', async () => {
     await deciding,
     { ok: false, error: 'conflict', status: 'cancelled' },
   )
-  assert.equal(broker.getAuditRecords().length, 1)
-  assert.equal(broker.getAuditRecords()[0]?.terminalReason, 'agent_resolved')
+  assert.equal(audit.length, 1)
+  assert.equal(audit[0]?.terminalReason, 'agent_resolved')
 })
 
 test('restart does not restore an old response handle or pending decision', async () => {
-  const oldBroker = new PermissionBroker()
+  const { audit, broker: oldBroker } = auditedBroker()
   oldBroker.registerAdapter(respondPort(async () => 'delivered'))
   oldBroker.createRequest('opencode-desktop', request())
   oldBroker.shutdown()
-  assert.equal(oldBroker.getAuditRecords()[0]?.terminalReason, 'broker_shutdown')
+  assert.equal(audit[0]?.terminalReason, 'broker_shutdown')
 
   const restartedBroker = new PermissionBroker()
   restartedBroker.registerAdapter(respondPort(async () => 'delivered'))
@@ -251,7 +257,7 @@ test('restart does not restore an old response handle or pending decision', asyn
 })
 
 test('audit records keep only the tool name and risk, never description or response handles', async () => {
-  const broker = new PermissionBroker({ now: () => 9_000 })
+  const { audit, broker } = auditedBroker({ now: () => 9_000 })
   broker.registerAdapter(respondPort(async () => 'delivered'))
   broker.createRequest('opencode-desktop', request({
     action: 'secret action',
@@ -260,7 +266,7 @@ test('audit records keep only the tool name and risk, never description or respo
   }))
   await broker.decide('request-1', 'deny', 'bubble')
 
-  const serialized = JSON.stringify(broker.getAuditRecords())
+  const serialized = JSON.stringify(audit)
   assert.equal(JSON.parse(serialized)[0].action, 'secret action')
   assert.equal(serialized.includes('secret description'), false)
   assert.equal(serialized.includes('secret response handle'), false)

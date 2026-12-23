@@ -73,7 +73,7 @@
 
 精靈圖規格（匯入時檢查）：
 
-- 單格 **192 × 208 px**；圖片寬高必須是該尺寸的整數倍，且**至少 9 列**（第 0–8 列）。格子尺寸、列號與預設節奏只定義在 [`src/types/pet-atlas.ts`](src/types/pet-atlas.ts)，匯入驗證與畫面端共用。
+- 單格 **192 × 208 px**；圖片寬高必須是該尺寸的整數倍，且**至少 9 列**（第 0–8 列）。格子尺寸、列號與預設節奏只定義在 [`shared/types/pet-atlas.ts`](shared/types/pet-atlas.ts)，匯入驗證與畫面端共用。
 - 預設列：0 idle（閒置／離線）、3 waving、4 jumping（成功）、5 failed（錯誤）、6 waiting（等待權限／等待輸入）、7 running 與 8 review（思考／執行工具）。
 - `pet.json`（或插件外觀）可宣告 `behaviorManifest` 覆蓋任何動作——`idle`、`waving`、`jumping`、`failed`、`waiting`、`running`、`review`——並加上 Shimeji 用的 `walk` 與 `sleep`，例如 `{"behaviorManifest":{"idle":{"row":9,"frames":4},"walk":{"row":1},"sleep":{"row":5}}}`。每一項是 `row`（0–63）、可選的 `frames`（1–16）與 `frameDurations`（1–16 個值，夾在 60–3000 毫秒）。格式不合法、列號超過圖的列數或格數超過欄數的項目會被丟掉，該動作改用內建值；沒宣告的 `walk`／`sleep` 會回到閒置。
 
@@ -214,7 +214,7 @@ pnpm dev
 | `pnpm test:unit` / `pnpm test:unit:watch` | `tests/` 內的 Node 內建測試（不會啟動 Electron） |
 | `pnpm test:coverage` | 單元測試，並對主行程模組設定 85% 行覆蓋率下限 |
 | `pnpm test:smoke` | 先 `pnpm exec vite build`：啟動隔離的 Electron App、送一筆事件、確認狀態並結束（本機請加 `--offscreen`） |
-| `pnpm lint` | ESLint（Vue／TypeScript、`@/` import 規則、`electron/` 的未處理 Promise）與主行程全域錯誤處理守門 |
+| `pnpm lint` | ESLint（Vue／TypeScript、import 分層與循環檢查、`electron/` 的未處理 Promise）與主行程全域錯誤處理守門 |
 | `pnpm exec vue-tsc --noEmit` | 型別檢查 |
 | `pnpm check:bundle-size` | 任一 renderer chunk 超過 250 KB 即失敗（需先 `vite build`） |
 | `pnpm check:bundle` | 驗證插件面板 tokens 的 bundle |
@@ -228,11 +228,11 @@ pnpm dev
 
 **開發埠覆寫** — 未打包的執行可設定 `AGENT_PETS_EVENT_PORT`、`AGENT_PETS_PERMISSION_PORT`、`AGENT_PETS_PRESENTATION_PORT`（1024–65535；預設 17373、17374、17375），避免和已安裝的版本搶埠。打包版會忽略這些變數。
 
-**Agent 狀態** — 依狀態而定的資料都集中在兩張以 `satisfies Record<AgentState, …>` 檢查的表：`src/types/agent.ts` 的 `AGENT_STATE_POLICY`（優先度、桌面通知、歷史結局，主行程共用）與 `src/utils/agent-state-presentation.ts` 的 `AGENT_STATE_PRESENTATION`（標籤、顏色、螢幕閱讀器文字、狀態列用字、迷你徽章、音效）。新增狀態時兩張表沒填齊，型別檢查就會失敗。唯一的例外是每個狀態對應的寵物動作：它要看前一個狀態與時間，所以留在 `src/utils/pet-motion-plan.ts` 用邏輯判斷。
+**Agent 狀態** — 依狀態而定的資料都集中在兩張以 `satisfies Record<AgentState, …>` 檢查的表：`shared/types/agent.ts` 的 `AGENT_STATE_POLICY`（優先度、桌面通知、歷史結局，主行程共用）與 `src/utils/agent-state-presentation.ts` 的 `AGENT_STATE_PRESENTATION`（標籤、顏色、螢幕閱讀器文字、狀態列用字、迷你徽章、音效）。新增狀態時兩張表沒填齊，型別檢查就會失敗。唯一的例外是每個狀態對應的寵物動作：它要看前一個狀態與時間，所以留在 `src/utils/pet-motion-plan.ts` 用邏輯判斷。
 
-**Agent 來源** — 6 個事件來源（`claude`、`codex-desktop` 等）與 3 個工具家族（Codex、Claude、OpenCode）只在 `src/types/agent.ts` 列一次：`AGENT_SOURCE_REGISTRY`（名稱、家族、CLI 或 Desktop）與 `AGENT_FAMILY_REGISTRY`（家族名稱、adapter id、有沒有訂閱額度、本機 token 紀錄）。來源名稱、狀態列的家族順序、每家族的寵物、quota 條、通知上的名稱、adapter 的來源清單，以及主行程的白名單（事件來源、權限來源、插件不能用的名稱）都由這兩張表推導。hook 腳本與安裝程式（`integrations/`、`electron/setup.ts`、`electron/hook-config.ts`）仍各自寫著來源字串，由 `tests/hook-literal-contract.test.mts` 等契約測試核對（清單見下方文件）。新增來源前先看 [docs/dev/agent-sources.md](docs/dev/agent-sources.md)。
+**Agent 來源** — 6 個事件來源（`claude`、`codex-desktop` 等）與 3 個工具家族（Codex、Claude、OpenCode）只在 `shared/types/agent.ts` 列一次：`AGENT_SOURCE_REGISTRY`（名稱、家族、CLI 或 Desktop）與 `AGENT_FAMILY_REGISTRY`（家族名稱、adapter id、有沒有訂閱額度、本機 token 紀錄）。來源名稱、狀態列的家族順序、每家族的寵物、quota 條、通知上的名稱、adapter 的來源清單，以及主行程的白名單（事件來源、權限來源、插件不能用的名稱）都由這兩張表推導。hook 腳本與安裝程式（`integrations/`、`electron/integrations/`、`electron/hook-config.ts`）仍各自寫著來源字串，由 `tests/hook-literal-contract.test.mts` 等契約測試核對（清單見下方文件）。新增來源前先看 [docs/dev/agent-sources.md](docs/dev/agent-sources.md)。
 
-**音效** — 哪個狀態播哪個 cue，由 `AGENT_STATE_PRESENTATION` 的 `cue` 欄位決定。其餘跟音效有關的資料都在 `src/types/sound.ts`，以 `satisfies Record<SoundCue, …>` 檢查並深層凍結。表裡有每個 cue 的音形（頻率、時間、增益、波形）、對應的開關和試聽按鈕，也有共用的包絡、同一個 cue 3 秒內只播一次的節流、任務至少跑 15 秒完成時才出聲的門檻、0–100 的音量範圍，以及主行程也會用到的持久化預設值。`src/utils/sound.ts` 只負責排程 Web Audio 節點；`src/utils/sound-policy.ts` 只判斷能不能播，條件是音效開著、沒開勿擾、寵物看得到，而且這個 cue 自己的開關也開著。`tests/sound-registry.test.mts` 會比對每個狀態排程出去的聲音，確認跟改成 registry 之前完全相同；見 [docs/dev/sound-registry.md](docs/dev/sound-registry.md)。
+**音效** — 哪個狀態播哪個 cue，由 `AGENT_STATE_PRESENTATION` 的 `cue` 欄位決定。其餘跟音效有關的資料都在 `shared/types/sound.ts`，以 `satisfies Record<SoundCue, …>` 檢查並深層凍結。表裡有每個 cue 的音形（頻率、時間、增益、波形）、對應的開關和試聽按鈕，也有共用的包絡、同一個 cue 3 秒內只播一次的節流、任務至少跑 15 秒完成時才出聲的門檻、0–100 的音量範圍，以及主行程也會用到的持久化預設值。`src/utils/sound.ts` 只負責排程 Web Audio 節點；`src/utils/sound-policy.ts` 只判斷能不能播，條件是音效開著、沒開勿擾、寵物看得到，而且這個 cue 自己的開關也開著。`tests/sound-registry.test.mts` 會比對每個狀態排程出去的聲音，確認跟改成 registry 之前完全相同；見 [docs/dev/sound-registry.md](docs/dev/sound-registry.md)。
 
 在原始碼目錄執行 `node integrations/install.mjs` 可用與精靈相同的保護機制安裝 hook（`--claude-code` 只處理 Claude Code，`--uninstall` 則移除）。
 

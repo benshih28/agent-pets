@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { nodeFloorList } from '../src/utils/node-requirement.ts'
+import { nodeFloorList } from '#shared/utils/node-requirement.ts'
 import { createNodeResolver, isSupportedNode, type NodeResolverDeps } from '../electron/node-resolver.ts'
 
 function deps(overrides: Partial<NodeResolverDeps> & { files?: Set<string> } = {}): NodeResolverDeps & { calls: string[] } {

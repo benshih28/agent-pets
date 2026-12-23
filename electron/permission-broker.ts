@@ -1,25 +1,16 @@
+import { readClock } from './read-clock.ts'
 import { randomUUID } from 'node:crypto'
-import type { AgentCapabilities } from '../src/types/capabilities'
+import type { AgentCapabilities } from '#shared/types/capabilities.ts'
 import type {
   PermissionDecisionSource,
   PermissionDecisionValue,
   PermissionRequestStatus,
   PermissionRequestView,
-  PermissionRisk,
-} from '../src/types/permission'
-import { PERMISSION_DEFAULT_TTL_SECONDS } from '../src/types/permission.ts'
-import { isOpaqueId128 as isIdentifier } from '../src/types/id-patterns.ts'
-import { MAX_AUDIT_RECORDS } from './permission-audit.ts'
-import { redactSensitiveText } from './permission-redact.ts'
-import { isRecord } from './value-guards.ts'
+} from '#shared/types/permission.ts'
+import { isOpaqueId128 as isIdentifier } from '#shared/types/id-patterns.ts'
+import type { PermissionAuditRecord } from './permission-audit.ts'
+import { isDecision, isHotkeyRisk, readRequestContent, readRequestIdentity, type PermissionRequestContent, type PermissionRequestIdentity } from './permission/request-content.ts'
 
-const DEFAULT_TTL_MS = PERMISSION_DEFAULT_TTL_SECONDS * 1000
-const MIN_TTL_MS = 15_000
-const MAX_TTL_MS = 300_000
-const MAX_ACTION_LENGTH = 80
-const MAX_DESCRIPTION_LENGTH = 280
-const MAX_DETAIL_ITEMS = 5
-const MAX_DETAIL_LENGTH = 120
 // Finished requests are kept only briefly (replay protection + late polls).
 const DEFAULT_MAX_REQUEST_RECORDS = 5_000
 const TERMINAL_RETENTION_MS = 10 * 60_000
@@ -35,7 +26,6 @@ export interface AdapterPermissionDecision {
   decision: PermissionDecisionValue
   decidedAt: number
   decidedBy: PermissionDecisionSource
-  brokerNonce: string
 }
 
 export interface PermissionAdapterPort {
@@ -46,22 +36,6 @@ export interface PermissionAdapterPort {
     decision: Readonly<AdapterPermissionDecision>,
     signal: AbortSignal,
   ): Promise<PermissionDeliveryResult>
-}
-
-export interface PermissionRequestInput {
-  requestId: string
-  agentId: string
-  sessionId: string
-  projectId?: string
-  generation: number
-  action: string
-  description: string
-  details?: ReadonlyArray<string>
-  risk?: PermissionRisk
-  network?: boolean
-  ttlMs?: number
-  allowedDecisions?: ReadonlyArray<PermissionDecisionValue>
-  responseHandle: unknown
 }
 
 export type CreatePermissionResult =
@@ -88,23 +62,6 @@ export type ExternalResolutionReason =
   | 'system_suspend'
   | 'broker_shutdown'
 
-export interface PermissionAuditRecord {
-  requestId: string
-  adapterId: string
-  agentId: string
-  sessionId: string
-  generation: number
-  receivedAt: number
-  resolvedAt: number
-  status: PermissionRequestStatus
-  decision?: PermissionDecisionValue
-  decidedBy?: PermissionDecisionSource
-  terminalReason: string
-  /** Never the description or arguments. */
-  action?: string
-  risk?: PermissionRisk
-}
-
 interface RegisteredAdapter {
   id: string
   permissions: AgentCapabilities['permissions']
@@ -112,27 +69,12 @@ interface RegisteredAdapter {
   respond: PermissionAdapterPort['respond']
 }
 
-interface InternalPermissionRequest {
-  requestId: string
+interface InternalPermissionRequest extends PermissionRequestIdentity, Omit<PermissionRequestContent, 'ttlMs'> {
   adapterId: string
-  agentId: string
-  sessionId: string
-  projectId?: string
-  generation: number
-  action: string
-  description: string
-  details: ReadonlyArray<string>
-  truncatedChars: number
-  risk: PermissionRisk
-  network: boolean
   receivedAt: number
   expiresAt: number
   status: PermissionRequestStatus
-  allowedDecisions: ReadonlyArray<PermissionDecisionValue>
-  truncated: boolean
-  responseHandle: unknown
   adapter: RegisteredAdapter
-  order: number
   finishedAt?: number
   deliveryAbort?: AbortController
 }
@@ -145,42 +87,8 @@ export interface PermissionBrokerOptions {
   maxRequestRecords?: number
 }
 
-function sanitizeText(
-  value: unknown,
-  maxLength: number,
-): { value: string; truncated: boolean; omitted: number } {
-  if (typeof value !== 'string') return { value: '', truncated: false, omitted: 0 }
-  const normalized = redactSensitiveText(value
-    .replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim())
-  return {
-    value: normalized.slice(0, maxLength),
-    truncated: normalized.length > maxLength,
-    omitted: Math.max(0, normalized.length - maxLength),
-  }
-}
-
-function isDecision(value: unknown): value is PermissionDecisionValue {
-  return value === 'allow_once' || value === 'deny'
-}
-
 function isDecisionSource(value: unknown): value is PermissionDecisionSource {
   return value === 'bubble' || value === 'hotkey' || value === 'panel'
-}
-
-function isRisk(value: unknown): value is PermissionRisk {
-  return value === 'low' || value === 'medium' || value === 'high' || value === 'unknown'
-}
-
-// Fail-closed: a level added later (or `unknown`) is excluded from hotkeys by default.
-function isHotkeyRisk(risk: PermissionRisk): boolean {
-  return risk === 'low' || risk === 'medium'
-}
-
-function clampTtl(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return DEFAULT_TTL_MS
-  return Math.min(MAX_TTL_MS, Math.max(MIN_TTL_MS, Math.round(value)))
 }
 
 function isTerminal(status: PermissionRequestStatus): boolean {
@@ -191,13 +99,11 @@ export class PermissionBroker {
   private readonly adapters = new Map<string, RegisteredAdapter>()
   private readonly requests = new Map<string, InternalPermissionRequest>()
   private readonly expiryTimers = new Map<string, ReturnType<typeof setTimeout>>()
-  private readonly audit: PermissionAuditRecord[] = []
   private readonly now: () => number
   private readonly randomId: () => string
   private readonly onChanged?: () => void
   private readonly onAudit?: (record: Readonly<PermissionAuditRecord>) => void
   private readonly maxRequestRecords: number
-  private nextOrder = 0
 
   constructor(options: PermissionBrokerOptions = {}) {
     this.now = options.now ?? Date.now
@@ -238,109 +144,34 @@ export class PermissionBroker {
     })
   }
 
-  unregisterAdapter(adapterId: string): void {
-    if (!this.adapters.delete(adapterId)) return
-    let changed = false
-    for (const request of this.requests.values()) {
-      if (request.adapterId !== adapterId || isTerminal(request.status)) continue
-      this.finish(request, 'cancelled', 'adapter_disconnected')
-      changed = true
-    }
-    if (changed) this.emitChanged()
-  }
-
   createRequest(adapterId: string, input: unknown): CreatePermissionResult {
     const adapter = this.adapters.get(adapterId)
     if (!adapter) return { ok: false, error: 'adapter_unavailable' }
     if (adapter.permissions !== 'respond') return { ok: false, error: 'capability_denied' }
-    if (!isRecord(input)) {
-      return { ok: false, error: 'invalid_request' }
-    }
-    const candidate = input as Partial<PermissionRequestInput>
-    if (
-      !isIdentifier(candidate.requestId)
-      || !isIdentifier(candidate.agentId)
-      || !isIdentifier(candidate.sessionId)
-      || (candidate.projectId !== undefined && !isIdentifier(candidate.projectId))
-      || !Number.isSafeInteger(candidate.generation)
-      || candidate.generation! < 1
-      || candidate.responseHandle === undefined
-      || candidate.responseHandle === null
-      || (candidate.allowedDecisions !== undefined && !Array.isArray(candidate.allowedDecisions))
-    ) {
-      return { ok: false, error: 'invalid_request' }
-    }
-    if (this.requests.has(candidate.requestId)) return { ok: false, error: 'duplicate_request' }
-    if (this.countActiveForSession(adapterId, candidate.sessionId) >= MAX_ACTIVE_PER_SESSION) {
+    const identity = readRequestIdentity(input)
+    if (!identity) return { ok: false, error: 'invalid_request' }
+    if (this.requests.has(identity.requestId)) return { ok: false, error: 'duplicate_request' }
+    if (this.countActiveForSession(adapterId, identity.sessionId) >= MAX_ACTIVE_PER_SESSION) {
       return { ok: false, error: 'capacity_exceeded' }
     }
     this.pruneTerminal()
     if (this.activeRequests().length >= this.maxRequestRecords) {
       return { ok: false, error: 'capacity_exceeded' }
     }
+    const content = readRequestContent(input, adapter.permissionModes)
+    if (!content.ok) return content
 
-    const requestedDecisions = candidate.allowedDecisions ?? [...adapter.permissionModes]
-    if (
-      !requestedDecisions.every(isDecision)
-      || new Set(requestedDecisions).size !== requestedDecisions.length
-    ) {
-      return { ok: false, error: 'invalid_request' }
-    }
-    const supportedDecisions = requestedDecisions.filter((value) => adapter.permissionModes.has(value))
-    if (supportedDecisions.length === 0) return { ok: false, error: 'capability_denied' }
-
-    const action = sanitizeText(candidate.action, MAX_ACTION_LENGTH)
-    const description = sanitizeText(candidate.description, MAX_DESCRIPTION_LENGTH)
-    if (!action.value || !description.value) return { ok: false, error: 'invalid_request' }
-    const rawDetails = Array.isArray(candidate.details) ? candidate.details : []
-    const details: string[] = []
-    let truncatedChars = action.omitted + description.omitted
-    let detailsTruncated = false
-    rawDetails.forEach((item, index) => {
-      const cleaned = sanitizeText(item, MAX_DETAIL_LENGTH)
-      if (index >= MAX_DETAIL_ITEMS) {
-        detailsTruncated = true
-        truncatedChars += typeof item === 'string' ? item.length : 0
-        return
-      }
-      if (!cleaned.value) return
-      details.push(cleaned.value)
-      truncatedChars += cleaned.omitted
-      if (cleaned.truncated) detailsTruncated = true
-    })
-
-    const risk: PermissionRisk = isRisk(candidate.risk) ? candidate.risk : 'unknown'
-    const truncated = action.truncated || description.truncated || detailsTruncated
-    // A risky request whose arguments were cut off cannot be approved here: the user would be
-    // allowing text they never saw.
-    const allowedDecisions = Object.freeze(truncated && !isHotkeyRisk(risk)
-      ? supportedDecisions.filter((value) => value !== 'allow_once')
-      : supportedDecisions)
-    if (allowedDecisions.length === 0) return { ok: false, error: 'capability_denied' }
-
-    const receivedAt = this.readNow()
+    const receivedAt = readClock(this.now)
     if (receivedAt === null) return { ok: false, error: 'invalid_request' }
+    const { ttlMs, ...shown } = content.value
     const request: InternalPermissionRequest = {
-      requestId: candidate.requestId,
+      ...identity,
+      ...shown,
       adapterId,
-      agentId: candidate.agentId,
-      sessionId: candidate.sessionId,
-      ...(candidate.projectId ? { projectId: candidate.projectId } : {}),
-      generation: candidate.generation!,
-      action: action.value,
-      description: description.value,
-      details: Object.freeze(details),
-      truncatedChars,
-      risk,
-      network: candidate.network === true,
       receivedAt,
-      expiresAt: receivedAt + clampTtl(candidate.ttlMs),
+      expiresAt: receivedAt + ttlMs,
       status: 'pending',
-      allowedDecisions,
-      truncated,
-      responseHandle: candidate.responseHandle,
       adapter,
-      order: this.nextOrder++,
     }
     this.requests.set(request.requestId, request)
     this.scheduleExpiry(request)
@@ -383,7 +214,7 @@ export class PermissionBroker {
     if (request.status !== 'pending') {
       return { ok: false, error: 'conflict', status: request.status }
     }
-    const startedAt = this.readNow()
+    const startedAt = readClock(this.now)
     if (startedAt === null || startedAt >= request.expiresAt) {
       this.finish(request, 'expired', 'ttl')
       this.emitChanged()
@@ -403,7 +234,6 @@ export class PermissionBroker {
       decision,
       decidedAt: startedAt,
       decidedBy,
-      brokerNonce: this.randomId(),
     })
 
     let delivery: PermissionDeliveryResult
@@ -450,7 +280,7 @@ export class PermissionBroker {
     return true
   }
 
-  expireDue(now = this.readNow() ?? Number.POSITIVE_INFINITY): number {
+  expireDue(now = readClock(this.now) ?? Number.POSITIVE_INFINITY): number {
     let expired = 0
     for (const request of this.requests.values()) {
       if (isTerminal(request.status) || now < request.expiresAt) continue
@@ -472,10 +302,6 @@ export class PermissionBroker {
     for (const timer of this.expiryTimers.values()) clearTimeout(timer)
     this.expiryTimers.clear()
     if (changed) this.emitChanged()
-  }
-
-  getAuditRecords(): PermissionAuditRecord[] {
-    return this.audit.map((record) => ({ ...record }))
   }
 
   private toView(
@@ -524,7 +350,7 @@ export class PermissionBroker {
     request.deliveryAbort?.abort()
     request.deliveryAbort = undefined
     request.status = status
-    request.finishedAt = this.readNow() ?? request.expiresAt
+    request.finishedAt = readClock(this.now) ?? request.expiresAt
     const auditRecord: PermissionAuditRecord = {
       requestId: request.requestId,
       adapterId: request.adapterId,
@@ -532,7 +358,7 @@ export class PermissionBroker {
       sessionId: request.sessionId,
       generation: request.generation,
       receivedAt: request.receivedAt,
-      resolvedAt: this.readNow() ?? request.expiresAt,
+      resolvedAt: readClock(this.now) ?? request.expiresAt,
       status,
       ...(decision ? { decision } : {}),
       ...(decidedBy ? { decidedBy } : {}),
@@ -540,10 +366,8 @@ export class PermissionBroker {
       action: request.action,
       risk: request.risk,
     }
-    this.audit.push(auditRecord)
-    if (this.audit.length > MAX_AUDIT_RECORDS) this.audit.shift()
     try {
-      this.onAudit?.(Object.freeze({ ...auditRecord }))
+      this.onAudit?.(Object.freeze(auditRecord))
     } catch {
       // Must not alter an already-terminal decision.
     }
@@ -558,7 +382,7 @@ export class PermissionBroker {
   }
 
   hasRecentRequestForSession(adapterId: string, sessionId: string, withinMs: number): boolean {
-    const now = this.readNow() ?? 0
+    const now = readClock(this.now) ?? 0
     for (const request of this.requests.values()) {
       if (request.adapterId !== adapterId || request.sessionId !== sessionId) continue
       if (!isTerminal(request.status)) return true
@@ -572,7 +396,7 @@ export class PermissionBroker {
   }
 
   private pruneTerminal(): void {
-    const now = this.readNow() ?? 0
+    const now = readClock(this.now) ?? 0
     const finished: InternalPermissionRequest[] = []
     for (const request of this.requests.values()) {
       if (isTerminal(request.status)) finished.push(request)
@@ -603,11 +427,11 @@ export class PermissionBroker {
   }
 
   private scheduleExpiry(request: InternalPermissionRequest): void {
-    const now = this.readNow() ?? request.receivedAt
+    const now = readClock(this.now) ?? request.receivedAt
     const delay = Math.max(0, request.expiresAt - now)
     const timer = setTimeout(() => {
       this.expiryTimers.delete(request.requestId)
-      const current = this.readNow() ?? Number.POSITIVE_INFINITY
+      const current = readClock(this.now) ?? Number.POSITIVE_INFINITY
       if (current < request.expiresAt && !isTerminal(request.status)) {
         this.scheduleExpiry(request)
         return
@@ -618,14 +442,5 @@ export class PermissionBroker {
     }, Math.min(delay, 2_147_483_647))
     timer.unref?.()
     this.expiryTimers.set(request.requestId, timer)
-  }
-
-  private readNow(): number | null {
-    try {
-      const value = this.now()
-      return Number.isSafeInteger(value) && value >= 0 ? value : null
-    } catch {
-      return null
-    }
   }
 }

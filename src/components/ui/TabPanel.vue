@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { panelDomId, tabDomId } from '@/utils/tab-navigation'
+import { panelDomId, tabDomId } from '#src/utils/tab-navigation.ts'
 
 defineProps<{
   idPrefix: string

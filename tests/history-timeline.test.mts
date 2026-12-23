@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { buildTimelineRows } from '../src/utils/history-timeline.ts'
-import type { HistorySessionTimelineEntry } from '../src/types/history.ts'
+import type { HistorySessionTimelineEntry } from '#shared/types/history.ts'
 
 const entries: HistorySessionTimelineEntry[] = [
   { occurredAt: 1000, state: 'thinking' },
@@ -35,12 +34,4 @@ test('the input is not mutated and an end before the last entry clamps to zero',
   buildTimelineRows(copy, 0, 'desc')
   assert.deepEqual(copy, entries)
   assert.equal(buildTimelineRows(entries.slice(0, 1), 0, 'asc')[0].spanMs, 0)
-})
-
-test('the session detail defaults to newest first and offers an order toggle', () => {
-  const source = readFileSync(new URL('../src/components/growth/HistorySessionDetail.vue', import.meta.url), 'utf8')
-  assert.match(source, /ref<TimelineOrder>\('desc'\)/)
-  assert.match(source, /<SegmentedControl[^>]*v-if="timeline\.length > 0"[\s\S]*?v-model="timelineOrder"/)
-  assert.match(source, /sessionTimelineOrder/)
-  assert.doesNotMatch(source, /\.sort\(/)
 })

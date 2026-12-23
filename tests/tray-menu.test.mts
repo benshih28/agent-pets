@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { MenuItemConstructorOptions } from 'electron'
 import { buildTrayMenuTemplate, type TrayMenuContext } from '../electron/tray-menu.ts'
-import type { DesktopPreferences } from '../src/types/desktop.ts'
+import type { DesktopPreferences } from '#shared/types/desktop.ts'
 
 const preferences: DesktopPreferences = {
   dndEnabled: false, dndUntil: null, notificationsEnabled: true, permissionBubbleEnabled: true,

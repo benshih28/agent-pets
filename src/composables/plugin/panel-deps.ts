@@ -1,7 +1,8 @@
 import { computed, ref, type ComputedRef } from 'vue'
-import { t, type TranslationKey } from '@/i18n'
-import { lookupOwn } from '@/utils/own-lookup'
-import type { PluginNotifyInput, PluginToastAction } from '@/composables/plugin/usePluginNotify'
+import { t } from '#src/i18n.ts'
+import type { TranslationKey } from '#shared/i18n.ts'
+import { lookupOwn } from '#src/utils/own-lookup.ts'
+import type { PluginNotifyInput, PluginToastAction } from '#src/composables/plugin/usePluginNotify.ts'
 
 export function pluginScope(pluginId: string): string {
   return `plugin:${pluginId}`
@@ -37,72 +38,8 @@ export function createBusyScopes(): PluginBusyScopes {
   return { busy, isBusy, pluginBusy, setBusy }
 }
 
-// 排隊中的呼叫立即返回，不等結尾那一次完成。
-export function createQueuedRefresh<Options>(
-  run: (options?: Options) => Promise<void>,
-  trailing: Options,
-): (options?: Options) => Promise<void> {
-  let inFlight = false
-  let queued = false
-  return async function request(options?: Options): Promise<void> {
-    if (inFlight) {
-      queued = true
-      return
-    }
-    inFlight = true
-    try {
-      await run(options)
-    } finally {
-      inFlight = false
-      if (queued) {
-        queued = false
-        void request(trailing)
-      }
-    }
-  }
-}
-
-// 後到的呼叫共用同一次結尾請求並等它完成；一次只有一個請求在途，舊回應不會晚於新回應寫入。
-export function createCoalescedRefresh(run: () => Promise<void>): () => Promise<void> {
-  let inFlight: Promise<void> | null = null
-  let trailing: Promise<void> | null = null
-  function start(): Promise<void> {
-    const current = run().finally(() => {
-      if (inFlight === current) inFlight = null
-    })
-    inFlight = current
-    return current
-  }
-  return function request(): Promise<void> {
-    if (!inFlight) return start()
-    trailing ??= inFlight.then(() => undefined, () => undefined).then(() => {
-      trailing = null
-      return start()
-    })
-    return trailing
-  }
-}
-
-export interface LatestRequest {
-  next(): number
-  invalidate(): void
-  current(): number
-  isCurrent(sequence: number): boolean
-}
-
-// 較舊的回應不得覆蓋較新的狀態。
-export function createLatestRequest(): LatestRequest {
-  let sequence = 0
-  return {
-    next: () => ++sequence,
-    invalidate: () => { sequence += 1 },
-    current: () => sequence,
-    isCurrent: value => value === sequence,
-  }
-}
-
 // 以 lookupOwn 查表，`constructor` 之類的原型名稱不會被當成 key。
-const PLUGIN_ERROR_COPY = {
+export const PLUGIN_ERROR_COPY = {
   disabled: 'pluginPanelUnavailable',
   host_unavailable: 'pluginCommandHostUnavailable',
   not_permitted: 'pluginCommandNotPermitted',
@@ -176,3 +113,35 @@ export function createPluginPanelFeedback(
 
   return { notify, localizedError, setError, setStatus }
 }
+
+type PluginActionResult<Value> = { ok: true; value: Value } | { ok: false; error: string }
+
+/**
+ * 呼叫插件後端的共同骨架：忙碌旗標一定復原；後端不存在、回應失敗與丟例外都走同一個失敗出口。
+ * 重入檢查留在呼叫端，因為各處的條件不同。
+ */
+export function createPluginActionRunner(
+  setBusy: PluginBusyScopes['setBusy'],
+  setError: (code: string) => void,
+) {
+  return async function runPluginAction<Value, Result extends PluginActionResult<Value> = PluginActionResult<Value>>(
+    scope: string | null,
+    call: () => Promise<Result | undefined> | undefined,
+    onOk: (value: Extract<Result, { ok: true }>['value']) => unknown,
+    onFail: (code: string, result?: Extract<Result, { ok: false }>) => void = setError,
+  ): Promise<void> {
+    if (scope !== null) setBusy(scope, true)
+    try {
+      const result: PluginActionResult<unknown> | undefined = await call()
+      if (!result) onFail('plugin_service_unavailable')
+      else if (!result.ok) onFail(result.error, result as Extract<Result, { ok: false }>)
+      else await onOk(result.value as Extract<Result, { ok: true }>['value'])
+    } catch {
+      onFail('plugin_action_failed')
+    } finally {
+      if (scope !== null) setBusy(scope, false)
+    }
+  }
+}
+
+export type RunPluginAction = ReturnType<typeof createPluginActionRunner>

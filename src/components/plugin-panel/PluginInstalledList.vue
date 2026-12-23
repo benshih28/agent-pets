@@ -1,14 +1,17 @@
 <script setup lang="ts">
-import { t } from '@/i18n'
-import Button from '@/components/ui/Button.vue'
-import Input from '@/components/ui/Input.vue'
-import Select from '@/components/ui/Select.vue'
-import EmptyState from '@/components/ui/EmptyState.vue'
-import PluginCard from '@/components/plugin-panel/PluginCard.vue'
-import { usePluginController } from '@/composables/plugin/context'
+import { t } from '#src/i18n.ts'
+import Button from '#src/components/ui/Button.vue'
+import Input from '#src/components/ui/Input.vue'
+import Select from '#src/components/ui/Select.vue'
+import EmptyState from '#src/components/ui/EmptyState.vue'
+import PluginCard from '#src/components/plugin-panel/PluginCard.vue'
+import { usePluginController } from '#src/composables/plugin/context.ts'
 
 const emit = defineEmits<{ explore: [] }>()
-const { plugins, filteredPlugins, installedSearch, installedFilter, loading, busy, selectArchive } = usePluginController()
+const controller = usePluginController()
+const { loading, busy } = controller.shell
+const { plugins, filteredPlugins, installedSearch, installedFilter } = controller.list
+const { selectArchive } = controller.install
 </script>
 
 <template>

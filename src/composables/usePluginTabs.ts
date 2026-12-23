@@ -1,6 +1,8 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { locale } from '@/i18n'
-import { resolvePluginIconUrl } from '@/utils/plugin-icon'
+import { backend } from '#src/backend.ts'
+import { locale } from '#src/i18n.ts'
+import { createCoalescedRefresh, followBackend } from '#src/utils/async-refresh.ts'
+import { resolvePluginIconUrl } from '#src/utils/plugin-icon.ts'
 import {
   pluginTabBadgeText,
   pluginTabSections,
@@ -8,13 +10,13 @@ import {
   type PluginTabSections,
   unreadCountByPlugin,
   visiblePluginTabPlugins,
-} from '@/utils/plugin-tabs'
+} from '#src/utils/plugin-tabs.ts'
 import type {
   PluginBadgeView,
   PluginNotificationRecord,
   PluginPanelPlugin,
   PluginPanelSnapshot,
-} from '@/types/plugin'
+} from '#shared/types/plugin.ts'
 
 export interface PluginDashboardTab {
   value: string
@@ -33,49 +35,37 @@ export function usePluginTabs() {
   const liveBadges = ref<PluginBadgeView[]>([])
   const loading = ref(true)
   const failedIcons = ref(new Set<string>())
-  let inFlight = false
-  let queued = false
   let disposed = false
   const cleanups: Array<() => void> = []
 
-  async function refresh(): Promise<void> {
-    const api = window.electronAPI
-    if (!api?.getPluginPanelSnapshot) { loading.value = false; return }
-    if (inFlight) { queued = true; return }
-    inFlight = true
+  const refresh = createCoalescedRefresh(async () => {
+    const api = backend()
+    if (disposed) return
+    if (!api) { loading.value = false; return }
     try {
       const result = await api.getPluginPanelSnapshot()
       if (disposed) return
       if (result?.ok) snapshot.value = result.value
-      const feed = await api.listPluginNotifications?.()
+      const feed = await api.listPluginNotifications()
       if (!disposed && feed?.ok) notifications.value = feed.value
     } catch {
       // Keep the last known list; the tab bar must never break the dashboard.
     } finally {
-      inFlight = false
       loading.value = false
-      if (queued && !disposed) { queued = false; void refresh() }
     }
-  }
+  })
 
   // A notifications-changed event only changes the feed; skip the (heavier) plugin snapshot.
-  let feedInFlight = false
-  let feedQueued = false
-  async function refreshNotifications(): Promise<void> {
-    const api = window.electronAPI
-    if (!api?.listPluginNotifications) return
-    if (feedInFlight) { feedQueued = true; return }
-    feedInFlight = true
+  const refreshNotifications = createCoalescedRefresh(async () => {
+    const api = backend()
+    if (disposed || !api) return
     try {
       const feed = await api.listPluginNotifications()
       if (!disposed && feed?.ok) notifications.value = feed.value
     } catch {
       // Keep the last known feed.
-    } finally {
-      feedInFlight = false
-      if (feedQueued && !disposed) { feedQueued = false; void refreshNotifications() }
     }
-  }
+  })
 
   const unread = computed(() => unreadCountByPlugin(notifications.value))
   const badgeByPlugin = computed(() => {
@@ -111,12 +101,14 @@ export function usePluginTabs() {
 
   onMounted(() => {
     void refresh()
-    const api = window.electronAPI
-    const off1 = api?.onPluginNotificationsChanged?.(() => { void refreshNotifications() })
-    const off2 = api?.onPluginBadgesChanged?.(badges => { liveBadges.value = badges })
+    const api = backend()
+    const off1 = api?.onPluginNotificationsChanged(() => { void refreshNotifications() })
     if (off1) cleanups.push(off1)
-    if (off2) cleanups.push(off2)
-    void api?.getPluginBadges?.().then(badges => { liveBadges.value = badges }).catch(() => {})
+    cleanups.push(followBackend<PluginBadgeView[]>({
+      subscribe: apply => api?.onPluginBadgesChanged(apply),
+      load: () => api?.getPluginBadges(),
+      apply: badges => { liveBadges.value = badges },
+    }))
     window.addEventListener('focus', onFocus)
   })
 

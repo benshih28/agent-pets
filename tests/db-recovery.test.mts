@@ -1,11 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, writeFileSync, readdirSync, readFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, writeFileSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { isCorruptDatabaseError, openWithCorruptionRecovery, pruneCorruptCopies } from '../electron/main/db-recovery.ts'
 import { HistoryStore } from '../electron/history.ts'
+import { tempDirectory } from './support/temp-dir.mts'
 
 const corruptError = () => Object.assign(new Error('file is not a database'), { code: 'ERR_SQLITE_ERROR', errcode: 26 })
 
@@ -21,8 +21,8 @@ test('corruption classification is limited to CORRUPT/NOTADB', () => {
   assert.equal(isCorruptDatabaseError(undefined), false)
 })
 
-test('a corrupt database is moved aside and recreated once, and the user is told', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'ap-db-'))
+test('a corrupt database is moved aside and recreated once, and the user is told', (t) => {
+  const dir = tempDirectory(t, 'ap-db-')
   const file = join(dir, 'history.sqlite')
   writeFileSync(file, 'garbage')
   let calls = 0
@@ -38,7 +38,7 @@ test('a corrupt database is moved aside and recreated once, and the user is told
   assert.ok(readdirSync(dir).includes('history.sqlite.corrupt-42'))
 })
 
-test('locked, busy, full-disk, permission and migration errors never rename the database', () => {
+test('locked, busy, full-disk, permission and migration errors never rename the database', (t) => {
   for (const error of [
     Object.assign(new Error('database is locked'), { errcode: 5 }),
     Object.assign(new Error('busy'), { errcode: 6 }),
@@ -46,7 +46,7 @@ test('locked, busy, full-disk, permission and migration errors never rename the 
     Object.assign(new Error('EACCES'), { code: 'EACCES' }),
     new Error('migration failed'),
   ]) {
-    const dir = mkdtempSync(join(tmpdir(), 'ap-db-'))
+    const dir = tempDirectory(t, 'ap-db-')
     const file = join(dir, 'history.sqlite')
     writeFileSync(file, 'precious')
     let failed: unknown
@@ -58,8 +58,8 @@ test('locked, busy, full-disk, permission and migration errors never rename the 
   }
 })
 
-test('a failed integrity check counts as corruption', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'ap-db-'))
+test('a failed integrity check counts as corruption', (t) => {
+  const dir = tempDirectory(t, 'ap-db-')
   const file = join(dir, 'history.sqlite')
   writeFileSync(file, 'x')
   const disposed: string[] = []
@@ -73,8 +73,8 @@ test('a failed integrity check counts as corruption', () => {
   assert.ok(readdirSync(dir).includes('history.sqlite.corrupt-7'))
 })
 
-test('returns null when recovery cannot help and does not retry forever', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'ap-db-'))
+test('returns null when recovery cannot help and does not retry forever', (t) => {
+  const dir = tempDirectory(t, 'ap-db-')
   const file = join(dir, 'missing.sqlite')
   let calls = 0
   const result = openWithCorruptionRecovery(file, () => { calls += 1; throw corruptError() })
@@ -82,8 +82,8 @@ test('returns null when recovery cannot help and does not retry forever', () => 
   assert.equal(calls, 1)
 })
 
-test('at most three corrupt copies are kept and clear removes them all', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'ap-db-'))
+test('at most three corrupt copies are kept and clear removes them all', (t) => {
+  const dir = tempDirectory(t, 'ap-db-')
   const file = join(dir, 'history.sqlite')
   for (const stamp of [1, 2, 3, 4]) {
     writeFileSync(`${file}.corrupt-${stamp}`, 'x')
@@ -102,8 +102,8 @@ test('at most three corrupt copies are kept and clear removes them all', () => {
   assert.deepEqual(readdirSync(dir), [])
 })
 
-test('a failing history migration rolls back and keeps the original data', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'ap-db-'))
+test('a failing history migration rolls back and keeps the original data', (t) => {
+  const dir = tempDirectory(t, 'ap-db-')
   const file = join(dir, 'history.sqlite')
   new HistoryStore(file).close()
   const raw = new DatabaseSync(file)

@@ -1,7 +1,6 @@
-import { isOpaqueId128 } from '../types/id-patterns.ts'
-import type { EvolutionStage, ProgressionAwardEvent } from '../types/progression.ts'
+import { isOpaqueId128 } from '#shared/types/id-patterns.ts'
+import { isEvolutionStage, type EvolutionStage, type ProgressionAwardEvent } from '#shared/types/progression.ts'
 
-const STAGES = new Set<string>(['egg', 'baby', 'teen', 'adult', 'master'])
 const RULE_ID = /^[A-Za-z0-9._-]{1,64}$/
 const MAX_AWARDS_PER_EVENT = 8
 const MAX_AMOUNT = 1_000
@@ -33,7 +32,7 @@ export function normalizeProgressionAwardEvent(value: unknown): ProgressionAward
   if (!Number.isSafeInteger(raw.at) || (raw.at as number) < 0) return null
   const levels = [raw.levelBefore, raw.levelAfter]
   if (levels.some(level => !Number.isSafeInteger(level) || (level as number) < 1)) return null
-  if (!STAGES.has(String(raw.stageBefore)) || !STAGES.has(String(raw.stageAfter))) return null
+  if (!isEvolutionStage(raw.stageBefore) || !isEvolutionStage(raw.stageAfter)) return null
   const awards: ProgressionAwardEvent['awards'] = []
   for (const candidate of raw.awards.slice(0, MAX_AWARDS_PER_EVENT)) {
     if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return null
@@ -48,8 +47,8 @@ export function normalizeProgressionAwardEvent(value: unknown): ProgressionAward
     at: raw.at as number,
     levelBefore: raw.levelBefore as number,
     levelAfter: raw.levelAfter as number,
-    stageBefore: raw.stageBefore as EvolutionStage,
-    stageAfter: raw.stageAfter as EvolutionStage,
+    stageBefore: raw.stageBefore,
+    stageAfter: raw.stageAfter,
   }
 }
 

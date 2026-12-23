@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { te } from '@/utils/theme-editor-i18n'
-import type { PanelThemeCatalogEntry, PanelThemeMode } from '@/types/panel-theme'
-import { panelThemePreviewStyle } from '@/utils/panel-theme-css'
-import { panelThemePreviewBackdrop } from '@/composables/usePanelTheme'
-import Icon from '@/components/ui/Icon.vue'
-import PanelThemeBackdrop from '@/components/PanelThemeBackdrop.vue'
-import PanelThemePreviewPill from '@/components/panel-theme/PanelThemePreviewPill.vue'
-import PermissionRiskBadge from '@/components/permission/PermissionRiskBadge.vue'
+import { te } from '#src/utils/theme-editor-i18n.ts'
+import type { PanelThemeCatalogEntry, PanelThemeMode } from '#shared/types/panel-theme.ts'
+import { panelThemePreviewStyle } from '#src/utils/panel-theme-css.ts'
+import { panelThemePreviewBackdrop } from '#src/composables/usePanelTheme.ts'
+import Icon from '#src/components/ui/Icon.vue'
+import PanelThemeBackdrop from '#src/components/PanelThemeBackdrop.vue'
+import PanelThemePreviewPill from '#src/components/panel-theme/PanelThemePreviewPill.vue'
+import PermissionRiskBadge from '#src/components/permission/PermissionRiskBadge.vue'
 
 const props = defineProps<{
   entry: PanelThemeCatalogEntry
@@ -130,4 +130,4 @@ onBeforeUnmount(() => {
   </div>
 </template>
 
-<style scoped src="@/components/panel-theme/PanelThemeEditorPreview.css"></style>
+<style scoped src="#src/components/panel-theme/PanelThemeEditorPreview.css"></style>

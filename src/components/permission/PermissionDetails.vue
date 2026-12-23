@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { t } from '@/i18n'
-import type { PermissionRequestView } from '@/types/permission'
-import { permissionSourceName } from '@/utils/permission-source'
+import { t } from '#src/i18n.ts'
+import { useCopied } from '#src/composables/useCopied.ts'
+import type { PermissionRequestView } from '#shared/types/permission.ts'
+import { permissionSourceName } from '#src/utils/permission-source.ts'
 
 // Everything shown was already sanitized and redacted in main; copy only copies that same text.
 const props = defineProps<{
@@ -11,28 +12,19 @@ const props = defineProps<{
 }>()
 
 const expanded = ref(false)
-const copied = ref(false)
-let copiedTimer: ReturnType<typeof setTimeout> | null = null
+const { copied, copy: copyText, reset: resetCopied } = useCopied<true>(1800)
 
 watch(() => props.request.requestId, () => {
   expanded.value = false
-  copied.value = false
+  resetCopied()
 })
 
 const hasDetails = computed(() => props.request.details.length > 0)
 const detailText = computed(() => props.request.details.join('\n'))
 const canExpand = computed(() => hasDetails.value || props.request.description.length > 90)
 
-async function copy(): Promise<void> {
-  const text = [props.request.description, ...props.request.details].join('\n')
-  try {
-    await navigator.clipboard.writeText(text)
-    copied.value = true
-    if (copiedTimer) clearTimeout(copiedTimer)
-    copiedTimer = setTimeout(() => { copied.value = false }, 1800)
-  } catch {
-    copied.value = false
-  }
+function copy(): Promise<void> {
+  return copyText(true, [props.request.description, ...props.request.details].join('\n'))
 }
 </script>
 

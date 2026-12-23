@@ -1,17 +1,20 @@
 import { computed, ref, watch, type ComputedRef, type Ref } from 'vue'
-import { locale, t, type TranslationKey } from '@/i18n'
-import type { PluginInstallPlan, PluginPanelPlugin } from '@/types/plugin'
-import type { PluginCatalogPanelItem } from '@/types/plugin-catalog'
-import { installAcknowledgementReasons, permissionUnitsOfPlan } from '@/utils/plugin-permissions'
-import { toPermissionGroupViews, type PermissionGroupView } from '@/utils/plugin-permission-copy'
-import { pluginScope, type PluginBusyScopes, type PluginPanelFeedback } from '@/composables/plugin/panel-deps'
+import { backend } from '#src/backend.ts'
+import { locale, t } from '#src/i18n.ts'
+import type { TranslationKey } from '#shared/i18n.ts'
+import type { PluginInstallPlan, PluginPanelPlugin } from '#shared/types/plugin.ts'
+import type { PluginCatalogPanelItem } from '#shared/types/plugin-catalog.ts'
+import { installAcknowledgementReasons, permissionUnitsOfPlan } from '#src/utils/plugin-permissions.ts'
+import { toPermissionGroupViews, type PermissionGroupView } from '#src/utils/plugin-permission-copy.ts'
+import { pluginScope, type PluginBusyScopes, type PluginPanelFeedback, type RunPluginAction } from '#src/composables/plugin/panel-deps.ts'
 
 export interface PluginInstallDeps {
   enabledGlobally: ComputedRef<boolean>
   catalogLoadedAt: Ref<number | null>
   updatableItems: ComputedRef<PluginCatalogPanelItem[]>
-  busy: Pick<PluginBusyScopes, 'isBusy' | 'setBusy'>
+  busy: Pick<PluginBusyScopes, 'isBusy'>
   feedback: Pick<PluginPanelFeedback, 'setError' | 'setStatus'>
+  runPluginAction: RunPluginAction
   pluginName(plugin: PluginPanelPlugin): string
   loadPluginCatalog(options?: { silent?: boolean }): Promise<void>
   enableInstalledPlugin(pluginId: string): Promise<void>
@@ -28,7 +31,8 @@ const PLAN_KIND_LABELS = {
 
 export function usePluginInstall(deps: PluginInstallDeps) {
   const { enabledGlobally, catalogLoadedAt, updatableItems, pluginName, loadPluginCatalog, enableInstalledPlugin, refreshPanel } = deps
-  const { isBusy, setBusy } = deps.busy
+  const { isBusy } = deps.busy
+  const { runPluginAction } = deps
   const { setError, setStatus } = deps.feedback
 
   const pendingPlan = ref<PluginInstallPlan | null>(null)
@@ -70,33 +74,23 @@ export function usePluginInstall(deps: PluginInstallDeps) {
   ): Promise<void> {
     const scope = 'install'
     if (isBusy(scope)) return
-    setBusy(scope, true)
     if (options.clearPlan) pendingPlan.value = null
-    try {
-      const result = await pick()
-      if (!result?.ok) {
-        if (result && !result.ok && !result.cancelled) setError(result.error, undefined, options.withDiagnostic ? result.diagnostic : undefined)
-        return
-      }
-      pendingPlan.value = result.value
-    } catch {
-      setError('plugin_action_failed')
-    } finally {
-      setBusy(scope, false)
-    }
+    await runPluginAction(scope, pick, plan => { pendingPlan.value = plan }, (code, result) => {
+      if (!result?.cancelled) setError(code, undefined, options.withDiagnostic ? result?.diagnostic : undefined)
+    })
   }
 
   async function selectArchive(): Promise<void> {
-    await planFrom(async () => window.electronAPI?.selectPluginArchive(), { clearPlan: true })
+    await planFrom(async () => backend()?.selectPluginArchive(), { clearPlan: true })
   }
 
   async function selectDeveloperFolder(): Promise<void> {
-    await planFrom(async () => window.electronAPI?.selectPluginFolder(), { clearPlan: true, withDiagnostic: true })
+    await planFrom(async () => backend()?.selectPluginFolder(), { clearPlan: true, withDiagnostic: true })
   }
 
   async function installCatalogPlugin(item: PluginCatalogPanelItem): Promise<void> {
     await planFrom(
-      async () => window.electronAPI?.installPluginFromCatalog(item.plugin.id, item.latestVersion.version),
+      async () => backend()?.installPluginFromCatalog(item.plugin.id, item.latestVersion.version),
       { clearPlan: false },
     )
   }
@@ -123,20 +117,13 @@ export function usePluginInstall(deps: PluginInstallDeps) {
     const plan = pendingPlan.value
     const scope = 'install'
     if (!plan || plan.kind === 'incompatible' || isBusy(scope)) return
-    setBusy(scope, true)
-    try {
-      const result = await window.electronAPI?.installPluginPlan(
-        plan.token,
-        plan.requiresReconsent,
-        plan.requiresSignatureConfirmation === true,
-      )
-      if (!result?.ok) {
-        if (result && !result.ok) setError(result.error)
-        return
-      }
+    await runPluginAction(scope, () => backend()?.installPluginPlan(
+      plan.token,
+      plan.requiresReconsent,
+      plan.requiresSignatureConfirmation === true,
+    ), async installed => {
       pendingPlan.value = null
       if (catalogLoadedAt.value) void loadPluginCatalog({ silent: true })
-      const installed = result.value
       setStatus(
         enabledGlobally.value
           ? t('pluginInstallSucceeded', { name: pluginName(installed) })
@@ -144,11 +131,7 @@ export function usePluginInstall(deps: PluginInstallDeps) {
         { label: t(enabledGlobally.value ? 'plugins.enableNow' : 'plugins.enableAll'), run: () => void enableInstalledPlugin(installed.id) },
       )
       await refreshPanel()
-    } catch {
-      setError('plugin_action_failed')
-    } finally {
-      setBusy(scope, false)
-    }
+    })
   }
 
   function requestRemove(plugin: PluginPanelPlugin): void {
@@ -160,21 +143,15 @@ export function usePluginInstall(deps: PluginInstallDeps) {
     const plugin = pendingRemove.value
     const scope = pluginScope(plugin?.id ?? '')
     if (!plugin || isBusy(scope)) return
-    setBusy(scope, true)
-    try {
-      const result = await window.electronAPI?.removeInstalledPlugin(plugin.id, keepData.value)
-      if (!result?.ok) {
-        if (result && !result.ok) setError(result.error)
-        return
-      }
+    await runPluginAction(scope, () => backend()?.removeInstalledPlugin(plugin.id, keepData.value), async () => {
       pendingRemove.value = null
       setStatus(t('pluginRemoveSucceeded'))
       await refreshPanel()
-    } catch {
-      setError('plugin_action_failed')
-    } finally {
-      setBusy(scope, false)
-    }
+    }, code => {
+      // 移除可能已經生效、只是後續清理失敗，所以失敗也要重讀清單。
+      setError(code)
+      void refreshPanel()
+    })
   }
 
   return {

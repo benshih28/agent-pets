@@ -3,13 +3,13 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { hookStartupMarkerName } from '../electron/main/hook-startup-marker.ts'
 import { withStartupBaseline } from './support/node-startup.mts'
-import { removeTempTree } from './support/temp-dir.mts'
+import { tempDirectory } from './support/temp-dir.mts'
+import type { TestContext } from 'node:test'
 
 const HOOK_SOURCE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'integrations', 'agent-hook.mjs')
 const EVENT_TOKEN = 'e'.repeat(64)
@@ -35,8 +35,8 @@ function close(server: Server): Promise<void> {
   return new Promise(resolve => server.close(() => resolve()))
 }
 
-function hookHome(server: Server): { home: string; hookPath: string } {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-hook-delivery-'))
+function hookHome(t: TestContext, server: Server): { home: string; hookPath: string } {
+  const home = tempDirectory(t, 'agent-pets-hook-delivery-')
   fs.mkdirSync(path.join(home, '.desktop-pet'))
   fs.writeFileSync(path.join(home, '.desktop-pet', 'event-token'), `${EVENT_TOKEN}\n`)
   const port = (server.address() as AddressInfo).port
@@ -86,9 +86,9 @@ const APP_ANSWER_DELAY_MS = 8_000
 
 const STOP = { hook_event_name: 'Stop', session_id: 'delivery-session', cwd: '/tmp/delivery-project' }
 
-test('a status event still arrives when the hook process is stalled before it can send', async () => {
+test('a status event still arrives when the hook process is stalled before it can send', async (t) => {
   const { server, received } = await eventServer()
-  const { home, hookPath } = hookHome(server)
+  const { home, hookPath } = hookHome(t, server)
   try {
     const result = await runHook(hookPath, home, STOP, stallPreload(home, 400))
     assert.equal(result.code, 0)
@@ -96,13 +96,12 @@ test('a status event still arrives when the hook process is stalled before it ca
     assert.equal(received[0].body.state, 'success')
   } finally {
     await close(server)
-    removeTempTree(home)
   }
 })
 
 test('a busy app still gets the event, and the hook does not wait for its answer', async t => {
   const { server, received } = await eventServer(APP_ANSWER_DELAY_MS)
-  const { home, hookPath } = hookHome(server)
+  const { home, hookPath } = hookHome(t, server)
   try {
     const result = await runHookWithBaseline(hookPath, home, STOP)
     const { baseline } = result
@@ -114,7 +113,6 @@ test('a busy app still gets the event, and the hook does not wait for its answer
     assert.ok(result.ms < bound, `hook took ${result.ms} ms (node startup ${baseline} ms)`)
   } finally {
     await close(server)
-    removeTempTree(home)
   }
 })
 
@@ -131,7 +129,7 @@ test('an answer that is cut off or never finishes does not crash or hold the hoo
       })
     })
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-    const { home, hookPath } = hookHome(server)
+    const { home, hookPath } = hookHome(t, server)
     try {
       const result = await runHookWithBaseline(hookPath, home, STOP)
       const { baseline } = result
@@ -143,14 +141,13 @@ test('an answer that is cut off or never finishes does not crash or hold the hoo
       assert.ok(result.ms < bound, `${mode}: hook took ${result.ms} ms (node startup ${baseline} ms)`)
     } finally {
       await close(server)
-      removeTempTree(home)
     }
   }
 })
 
-test('the status request keeps its method, path, headers and body (external contract)', async () => {
+test('the status request keeps its method, path, headers and body (external contract)', async (t) => {
   const { server, received } = await eventServer()
-  const { home, hookPath } = hookHome(server)
+  const { home, hookPath } = hookHome(t, server)
   try {
     const before = Date.now()
     await runHook(hookPath, home, { ...STOP, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'ls' } })
@@ -174,7 +171,6 @@ test('the status request keeps its method, path, headers and body (external cont
     })
   } finally {
     await close(server)
-    removeTempTree(home)
   }
 })
 
@@ -188,8 +184,8 @@ function freePort(): Promise<number> {
   })
 }
 
-function hookHomeForPort(port: number): { home: string; hookPath: string; marker: string } {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-hook-startup-'))
+function hookHomeForPort(t: TestContext, port: number): { home: string; hookPath: string; marker: string } {
+  const home = tempDirectory(t, 'agent-pets-hook-startup-')
   fs.mkdirSync(path.join(home, '.desktop-pet'))
   fs.writeFileSync(path.join(home, '.desktop-pet', 'event-token'), `${EVENT_TOKEN}\n`)
   const source = fs.readFileSync(HOOK_SOURCE, 'utf8')
@@ -214,9 +210,9 @@ async function listenOn(port: number, received: Received[]): Promise<Server> {
   return server
 }
 
-test('an event sent while the app is still starting arrives once its port opens', async () => {
+test('an event sent while the app is still starting arrives once its port opens', async (t) => {
   const port = await freePort()
-  const { home, hookPath, marker } = hookHomeForPort(port)
+  const { home, hookPath, marker } = hookHomeForPort(t, port)
   fs.writeFileSync(marker, '1\n')
   const received: Received[] = []
   let server: Server | null = null
@@ -230,50 +226,41 @@ test('an event sent while the app is still starting arrives once its port opens'
     assert.equal(received[0].body.state, 'success')
   } finally {
     if (server) await close(server)
-    removeTempTree(home)
   }
 })
 
 test('with the pet closed the hook does not wait, even if a crash left an old marker', async t => {
   for (const marker of ['none', 'stale'] as const) {
     const port = await freePort()
-    const { home, hookPath, marker: markerPath } = hookHomeForPort(port)
+    const { home, hookPath, marker: markerPath } = hookHomeForPort(t, port)
     if (marker === 'stale') {
       fs.writeFileSync(markerPath, '1\n')
       const old = new Date(Date.now() - 5 * 60_000)
       fs.utimesSync(markerPath, old, old)
     }
-    try {
-      const result = await runHookWithBaseline(hookPath, home, STOP)
-      const { baseline } = result
-      assert.equal(result.code, 0, marker)
-      // 誤把重試打開會多等 STARTUP_WAIT_MS（5 秒）；耗時隨負載放大，上限取兩倍基準加 1.5 秒。
-      t.diagnostic(`${marker}: hook ${result.ms} ms, node startup ${baseline} ms, bound ${baseline * 2 + 1_500} ms`)
-      assert.ok(result.ms < baseline * 2 + 1_500, `${marker}: hook took ${result.ms} ms (node startup ${baseline} ms)`)
-    } finally {
-      removeTempTree(home)
-    }
+    const result = await runHookWithBaseline(hookPath, home, STOP)
+    const { baseline } = result
+    assert.equal(result.code, 0, marker)
+    // 誤把重試打開會多等 STARTUP_WAIT_MS（5 秒）；耗時隨負載放大，上限取兩倍基準加 1.5 秒。
+    t.diagnostic(`${marker}: hook ${result.ms} ms, node startup ${baseline} ms, bound ${baseline * 2 + 1_500} ms`)
+    assert.ok(result.ms < baseline * 2 + 1_500, `${marker}: hook took ${result.ms} ms (node startup ${baseline} ms)`)
   }
 })
 
 test('a starting app that never opens its port holds the hook for a bounded time only', async t => {
   const port = await freePort()
-  const { home, hookPath, marker } = hookHomeForPort(port)
+  const { home, hookPath, marker } = hookHomeForPort(t, port)
   fs.writeFileSync(marker, '1\n')
-  try {
-    const result = await runHookWithBaseline(hookPath, home, STOP)
-    const { baseline } = result
-    assert.equal(result.code, 0)
-    // 重試上限是 STARTUP_WAIT_MS（5 秒）；耗時隨負載放大，取兩倍基準再加 6.5 秒。
-    const bound = baseline * 2 + 6_500
-    t.diagnostic(`hook ${result.ms} ms, node startup ${baseline} ms, bound ${bound} ms`)
-    assert.ok(result.ms < bound, `hook took ${result.ms} ms (node startup ${baseline} ms)`)
-  } finally {
-    removeTempTree(home)
-  }
+  const result = await runHookWithBaseline(hookPath, home, STOP)
+  const { baseline } = result
+  assert.equal(result.code, 0)
+  // 重試上限是 STARTUP_WAIT_MS（5 秒）；耗時隨負載放大，取兩倍基準再加 6.5 秒。
+  const bound = baseline * 2 + 6_500
+  t.diagnostic(`hook ${result.ms} ms, node startup ${baseline} ms, bound ${bound} ms`)
+  assert.ok(result.ms < bound, `hook took ${result.ms} ms (node startup ${baseline} ms)`)
 })
 
-test('a permission request still reaches the pet when the hook is stalled right after sending starts', async () => {
+test('a permission request still reaches the pet when the hook is stalled right after sending starts', async (t) => {
   const { server: events } = await eventServer()
   const permissionCalls: string[] = []
   const permission = createServer((request, response) => {
@@ -289,7 +276,7 @@ test('a permission request still reaches the pet when the hook is stalled right 
     })
   })
   await new Promise<void>(resolve => permission.listen(0, '127.0.0.1', resolve))
-  const { home, hookPath } = hookHome(events)
+  const { home, hookPath } = hookHome(t, events)
   fs.writeFileSync(hookPath, fs.readFileSync(hookPath, 'utf8').replace('127.0.0.1:17374', `127.0.0.1:${(permission.address() as AddressInfo).port}`))
   fs.writeFileSync(path.join(home, '.desktop-pet', 'permission-token'), `${'a'.repeat(64)}\n`)
   fs.writeFileSync(path.join(home, '.desktop-pet', 'claude-permission-respond'), JSON.stringify({ enabled: true, waitSeconds: 15 }))
@@ -314,6 +301,5 @@ test('a permission request still reaches the pet when the hook is stalled right 
   } finally {
     await close(events)
     await close(permission)
-    removeTempTree(home)
   }
 })

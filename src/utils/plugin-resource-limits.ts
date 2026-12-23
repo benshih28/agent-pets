@@ -1,7 +1,7 @@
 // 位元組欄位以 KB 輸入；範圍本身的驗證與套用仍在主程序。
-import { locale, t } from '@/i18n'
-import type { PluginResourceLimits } from '@/types/plugin'
-import { formatNumber } from '@/utils/intl-format'
+import { locale, t } from '#src/i18n.ts'
+import type { PluginResourceLimits } from '#shared/types/plugin.ts'
+import { formatNumber } from '#src/utils/intl-format.ts'
 
 type ResourceUnit = 'count' | 'megabytes' | 'bytes' | 'seconds' | 'perMinute' | 'perTenMinutes'
 

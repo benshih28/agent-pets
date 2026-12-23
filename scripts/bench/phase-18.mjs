@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
-import { spawn } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 
 import { LocalUsageReader } from '../../electron/local-usage.ts'
 import { HistoryStore } from '../../electron/history.ts'
@@ -14,9 +14,11 @@ import { PluginFeedController } from '../../electron/plugin-feed.ts'
 import { PluginNetworkClient } from '../../electron/plugin-net.ts'
 import { selectBubble } from '../../src/utils/feed-arbiter.ts'
 import { createOrderedBatchCoalescer } from '../../electron/ipc/broadcast-coalescer.ts'
-import { AgentSessionIndex } from '../../src/utils/agent-session-index.ts'
+import { evictionCandidate } from '../../src/utils/session-eviction.ts'
+import { connectTarget, evaluateIn } from '../lib/cdp.mjs'
+import { createIsolatedApp, guard, sleep } from '../lib/isolated-app.mjs'
 
-const ROOT = new URL('../../', import.meta.url)
+const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const REPEATS = 30
 const WORKLOAD = 10_000
 const PLUGIN_ID = 'benchmark-plugin'
@@ -31,9 +33,16 @@ function seededRandom(seed) {
   }
 }
 
-function percentile(values, fraction) {
-  const sorted = [...values].sort((left, right) => left - right)
+function percentile(sorted, fraction) {
   return sorted[Math.max(0, Math.ceil(sorted.length * fraction) - 1)] ?? 0
+}
+
+// 中位數取中間兩筆的平均，p95 用 nearest-rank。
+function summarize(values) {
+  const sorted = [...values].sort((left, right) => left - right)
+  const middle = Math.floor(sorted.length / 2)
+  const median = sorted.length % 2 === 0 ? (sorted[middle - 1] + sorted[middle]) / 2 : sorted[middle]
+  return { repeats: values.length, medianMs: Number(median.toFixed(3)), p95Ms: Number(percentile(sorted, 0.95).toFixed(3)) }
 }
 
 async function measure(name, operation, repeats = REPEATS) {
@@ -44,18 +53,12 @@ async function measure(name, operation, repeats = REPEATS) {
     await operation()
     values.push(performance.now() - start)
   }
-  const sorted = [...values].sort((left, right) => left - right)
-  const middle = Math.floor(sorted.length / 2)
-  const median = sorted.length % 2 === 0
-    ? (sorted[middle - 1] + sorted[middle]) / 2
-    : sorted[middle]
-  return { name, repeats, medianMs: Number(median.toFixed(3)), p95Ms: Number(percentile(values, 0.95).toFixed(3)) }
+  return { name, ...summarize(values) }
 }
 
 function emptyHistoryStub() {
   return {
-    getLocalUsageCutoff: () => 0,
-    getRetentionDays: () => 90,
+    localUsageSince: () => 0,
     batch: callback => callback(),
     recordTokenUsage: () => false,
   }
@@ -102,51 +105,26 @@ function makeAgentEvents() {
   })
 }
 
-function runLegacyAgentState(events) {
-  const sessions = Object.create(null)
-  for (const event of events) {
-    const key = `${event.source}:${event.sessionId}`
-    const current = sessions[key]
-    if (current) {
-      current.state = event.state
-      current.lastSeenAt = event.timestamp
-      continue
-    }
-    const allSessions = Object.values(sessions)
-    if (allSessions.length >= 1_000) {
-      let candidate = allSessions[0]
-      for (const session of allSessions) {
-        const offlineDelta = Number(session.state !== 'offline') - Number(candidate.state !== 'offline')
-        if (offlineDelta < 0 || (offlineDelta === 0 && session.lastSeenAt < candidate.lastSeenAt)) candidate = session
-      }
-      if (candidate) delete sessions[candidate.key]
-    }
-    sessions[key] = { key, state: event.state, lastSeenAt: event.timestamp }
-  }
-  return Object.values(sessions).filter(session => session.state !== 'offline').length
-}
-
 function runIndexedAgentState(events) {
   const sessions = new Map()
-  const index = new AgentSessionIndex(sessions)
   for (const event of events) {
     const key = `${event.source}:${event.sessionId}`
-    const current = index.get(key)
+    const current = sessions.get(key)
     if (current) {
       current.state = event.state
       current.lastSeenAt = event.timestamp
-      index.updatePriority(key, event.state, event.timestamp)
       continue
     }
-    index.upsert({
+    if (sessions.size >= 1_000) sessions.delete(evictionCandidate(sessions.values()).key)
+    sessions.set(key, {
       key,
       source: event.source,
       sessionId: event.sessionId,
       state: event.state,
       lastSeenAt: event.timestamp,
-    }, 1_000)
+    })
   }
-  return [...index.values()].filter(session => session.state !== 'offline').length
+  return [...sessions.values()].filter(session => session.state !== 'offline').length
 }
 
 function makeFeedController(nowRef, idRef) {
@@ -205,28 +183,7 @@ function benchmarkCommands() {
   return dispatched
 }
 
-function benchmarkBroadcastDirect() {
-  let sends = 0
-  for (let index = 0; index < WORKLOAD; index += 1) sends += 1
-  return sends
-}
-
 function benchmarkBroadcastCoalesced() {
-  const scheduled = []
-  let sends = 0
-  let delivered = 0
-  const enqueue = createOrderedBatchCoalescer(events => {
-    sends += 1
-    delivered += events.length
-  }, callback => scheduled.push(callback))
-  for (let index = 0; index < WORKLOAD; index += 1) enqueue(index)
-  while (scheduled.length > 0) scheduled.shift()()
-  if (delivered !== WORKLOAD) throw new Error('Broadcast batch dropped events')
-  return sends
-}
-
-function benchmarkBroadcastCounts() {
-  const directSends = benchmarkBroadcastDirect()
   const scheduled = []
   let coalescedSends = 0
   let deliveredEvents = 0
@@ -236,7 +193,8 @@ function benchmarkBroadcastCounts() {
   }, callback => scheduled.push(callback))
   for (let index = 0; index < WORKLOAD; index += 1) enqueue(index)
   while (scheduled.length > 0) scheduled.shift()()
-  return { directSends, coalescedSends, deliveredEvents }
+  if (deliveredEvents !== WORKLOAD) throw new Error('Broadcast batch dropped events')
+  return { coalescedSends, deliveredEvents }
 }
 
 function benchmarkEventSource() {
@@ -343,60 +301,12 @@ function getHistoryPlan(store, projectId) {
 }
 
 async function readCounters(port) {
-  const targets = await fetch(`http://127.0.0.1:${port}/json/list`).then(response => response.json())
-  const target = targets.find(item => item.type === 'node')
-  if (!target) return null
-  const socket = new WebSocket(target.webSocketDebuggerUrl)
-  await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject })
-  const response = await new Promise(resolve => {
-    socket.onmessage = event => {
-      const message = JSON.parse(event.data)
-      if (message.id === 1) resolve(message)
-    }
-    socket.send(JSON.stringify({
-      id: 1,
-      method: 'Runtime.evaluate',
-      params: { expression: 'JSON.stringify({calls:globalThis.__agentPetsE2E.calls,blockedExecs:globalThis.__agentPetsE2E.blockedExecs.length})', returnByValue: true },
-    }))
-  })
-  socket.close()
-  const value = response.result?.result?.value
+  const value = await evaluateIn(port, item => item.type === 'node', 'JSON.stringify({calls:globalThis.__agentPetsE2E.calls,blockedExecs:globalThis.__agentPetsE2E.blockedExecs.length})')
   return typeof value === 'string' ? JSON.parse(value) : null
 }
 
-async function connectCdp(url) {
-  const socket = new WebSocket(url)
-  await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject })
-  let sequence = 0
-  const pending = new Map()
-  socket.onmessage = event => {
-    const message = JSON.parse(event.data)
-    const resolve = pending.get(message.id)
-    if (resolve) { pending.delete(message.id); resolve(message) }
-  }
-  return {
-    socket,
-    send(method, params = {}) {
-      return new Promise(resolve => {
-        const id = ++sequence
-        pending.set(id, resolve)
-        socket.send(JSON.stringify({ id, method, params }))
-      })
-    },
-  }
-}
-
-async function cdpValue(client, expression, awaitPromise = false) {
-  const response = await client.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise })
-  if (response.exceptionDetails) throw new Error(response.exceptionDetails.text)
-  return response.result?.result?.value
-}
-
 async function measurePanelSettingsFirstOpen(debugPort) {
-  const targets = await fetch(`http://127.0.0.1:${debugPort}/json/list`).then(response => response.json())
-  const pageTarget = targets.find(target => target.type === 'page' && target.url.endsWith('#panel'))
-  if (!pageTarget) throw new Error('Settings benchmark panel target is unavailable')
-  const page = await connectCdp(pageTarget.webSocketDebuggerUrl)
+  const page = await connectTarget(debugPort, target => target.type === 'page' && target.url.endsWith('#panel'))
   await page.send('Page.enable')
   await page.send('Runtime.enable')
   await page.send('Network.enable')
@@ -408,12 +318,12 @@ async function measurePanelSettingsFirstOpen(debugPort) {
       const deadline = Date.now() + 15_000
       while (Date.now() < deadline) {
         try {
-          const ready = await cdpValue(page, `document.readyState === 'complete' && Boolean(document.querySelector('button[aria-label="設定"]'))`)
+          const ready = await page.evaluate(`document.readyState === 'complete' && Boolean(document.querySelector('button[aria-label="設定"]'))`)
           if (ready) break
         } catch {}
         await new Promise(resolve => setTimeout(resolve, 30))
       }
-      const elapsed = await cdpValue(page, `(() => {
+      const elapsed = await page.evaluate(`(() => {
         const start = performance.now()
         const button = document.querySelector('button[aria-label="設定"]')
         if (!button) throw new Error('Settings trigger did not load')
@@ -421,7 +331,7 @@ async function measurePanelSettingsFirstOpen(debugPort) {
         return new Promise((resolve, reject) => {
           const deadline = performance.now() + 8_000
           const check = () => {
-            if (document.querySelector('.settings-layout .scale-options')) {
+            if (document.querySelector('.settings-layout .settings-toolbar')) {
               observer.disconnect()
               resolve(performance.now() - start)
             } else if (performance.now() > deadline) {
@@ -433,109 +343,46 @@ async function measurePanelSettingsFirstOpen(debugPort) {
           observer.observe(document.body, { childList: true, subtree: true })
           check()
         })
-      })()`, true)
+      })()`, 15_000)
       samples.push(Number(elapsed.toFixed(3)))
     }
   } finally {
     await page.send('Network.setCacheDisabled', { cacheDisabled: false })
-    page.socket.close()
+    page.close()
   }
-  const sorted = [...samples].sort((left, right) => left - right)
-  const middle = Math.floor(sorted.length / 2)
-  const median = sorted.length % 2 === 0 ? (sorted[middle - 1] + sorted[middle]) / 2 : sorted[middle]
-  return {
-    name: 'settingsFirstOpen',
-    repeats: samples.length,
-    medianMs: Number(median.toFixed(3)),
-    p95Ms: Number(percentile(samples, 0.95).toFixed(3)),
-    samplesMs: samples,
-  }
+  return { name: 'settingsFirstOpen', ...summarize(samples), samplesMs: samples }
 }
 
-function waitForChildClose(child, timeoutMs = 8_000) {
-  return new Promise(resolve => {
-    const timer = setTimeout(() => {
-      child.off('close', onClose)
-      resolve(null)
-    }, timeoutMs)
-    const onClose = code => {
-      clearTimeout(timer)
-      resolve(code)
-    }
-    child.once('close', onClose)
-  })
-}
+let coldStartApp = null
+guard(() => coldStartApp?.close())
 
 async function coldStartSample(index) {
   const inspectPort = 29_100 + index
   const debugPort = 29_200 + index
-  const script = new URL('../e2e-isolated-electron.mjs', import.meta.url)
-  const child = spawn(process.execPath, [script.pathname, '--inspect-port', String(inspectPort), '--debug-port', String(debugPort)], {
-    cwd: ROOT.pathname,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-  let output = ''
-  let readyResolve
-  let readyReject
-  let readySettled = false
-  const ready = new Promise((resolve, reject) => { readyResolve = resolve; readyReject = reject })
-  const onData = chunk => {
-    output += chunk.toString()
-    if (output.includes('AGENT_PETS_E2E_READY')) {
-      readySettled = true
-      readyResolve()
-    }
-    if (/AGENT_PETS_E2E_ABORT|not found; run/.test(output)) readyReject(new Error('Isolated Electron did not become ready'))
-  }
-  child.stdout.on('data', onData)
-  child.stderr.on('data', onData)
-  child.once('exit', (code, signal) => {
-    if (!readySettled) {
-      readySettled = true
-      readyReject(new Error(`Isolated Electron launcher exited before READY (code=${code ?? 'null'}, signal=${signal ?? 'none'})`))
-    }
-  })
+  coldStartApp = createIsolatedApp({ cwd: ROOT })
   const start = performance.now()
-  let startCounters = null
-  let endCounters = null
-  let readyTimeout = null
+  const run = coldStartApp.start(['--inspect-port', String(inspectPort), '--debug-port', String(debugPort)])
   try {
-    await Promise.race([ready, new Promise((_, reject) => { readyTimeout = setTimeout(() => reject(new Error('Isolated Electron READY timeout')), 30_000) })])
-    startCounters = await readCounters(inspectPort)
+    await run.ready({ timeoutMs: 30_000, intervalMs: 10 })
+    const startCounters = await readCounters(inspectPort)
     const deadline = Date.now() + 30_000
     let pageLoaded = false
     while (Date.now() < deadline) {
       try {
-        const targets = await fetch(`http://127.0.0.1:${debugPort}/json/list`).then(response => response.json())
-        const page = targets.find(target => target.type === 'page' && target.url === 'agent-pets://app/index.html')
-        if (page) {
-          const socket = new WebSocket(page.webSocketDebuggerUrl)
-          await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject })
-          const response = await new Promise(resolve => {
-            socket.onmessage = event => {
-              const message = JSON.parse(event.data)
-              if (message.id === 1) resolve(message)
-            }
-            socket.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: 'document.readyState', returnByValue: true } }))
-          })
-          socket.close()
-          if (response.result?.result?.value === 'complete') { pageLoaded = true; break }
-        }
+        const state = await evaluateIn(debugPort, target => target.type === 'page' && target.url === 'agent-pets://app/index.html', 'document.readyState')
+        if (state === 'complete') { pageLoaded = true; break }
       } catch {}
-      await new Promise(resolve => setTimeout(resolve, 100))
+      await sleep(100)
     }
     if (!pageLoaded) throw new Error('First isolated Electron window did not finish loading')
     const coldStartMs = Number((performance.now() - start).toFixed(3))
     const settingsFirstOpen = await measurePanelSettingsFirstOpen(debugPort)
-    endCounters = await readCounters(inspectPort)
+    const endCounters = await readCounters(inspectPort)
     return { ms: coldStartMs, settingsFirstOpen, callsStart: startCounters?.calls, callsEnd: endCounters?.calls, blockedStart: startCounters?.blockedExecs, blockedEnd: endCounters?.blockedExecs }
   } finally {
-    if (readyTimeout) clearTimeout(readyTimeout)
-    child.kill('SIGINT')
-    if (await waitForChildClose(child) === null) {
-      child.kill('SIGTERM')
-      await waitForChildClose(child, 2_000)
-    }
+    run.child.kill('SIGINT')
+    await Promise.race([run.exited, sleep(8_000)])
+    coldStartApp.close()
   }
 }
 
@@ -557,23 +404,10 @@ async function main() {
       await reader.scan()
       incrementalSamples.push(performance.now() - start)
     }
-    const sortedIncremental = [...incrementalSamples].sort((left, right) => left - right)
-    const middleIncremental = Math.floor(sortedIncremental.length / 2)
-    const incrementalMedian = sortedIncremental.length % 2 === 0
-      ? (sortedIncremental[middleIncremental - 1] + sortedIncremental[middleIncremental]) / 2
-      : sortedIncremental[middleIncremental]
-    results.localUsageAppend1MB = {
-      name: 'localUsageAppend1MB', repeats: REPEATS,
-      medianMs: Number(incrementalMedian.toFixed(3)),
-      p95Ms: Number(percentile(incrementalSamples, 0.95).toFixed(3)),
-    }
+    results.localUsageAppend1MB = { name: 'localUsageAppend1MB', ...summarize(incrementalSamples) }
 
     const events = makeAgentEvents()
-    results.agentState10kLegacy = await measure('agentState10kLegacy', () => runLegacyAgentState(events))
     results.agentState10kIndexed = await measure('agentState10kIndexed', () => runIndexedAgentState(events))
-    if (runLegacyAgentState(events) !== runIndexedAgentState(events)) {
-      throw new Error('Indexed Agent state processing diverged from the legacy result')
-    }
     const candidates = Array.from({ length: WORKLOAD }, (_, index) => ({
       presentationSay: index % 17 === 0,
       agentToast: index % 19 === 0,
@@ -592,9 +426,8 @@ async function main() {
     results.badgeLimiter10k = await measure('badgeLimiter10k', benchmarkBadges)
     results.eventSourceLimiter10k = await measure('eventSourceLimiter10k', benchmarkEventSource)
     results.commandLimiter10k = await measure('commandLimiter10k', benchmarkCommands)
-    results.broadcastDirect10k = await measure('broadcastDirect10k', benchmarkBroadcastDirect)
     results.broadcastCoalesced10k = await measure('broadcastCoalesced10k', benchmarkBroadcastCoalesced)
-    results.broadcastMessageCounts = benchmarkBroadcastCounts()
+    results.broadcastMessageCounts = benchmarkBroadcastCoalesced()
 
     const userFilePath = join(temporaryRoot, 'bounded-user-file.jsonl')
     writeFileSync(userFilePath, Buffer.alloc(1024 * 1024, 0x61))
@@ -615,25 +448,9 @@ async function main() {
     }
 
     const coldStartSamples = results.coldStart.map(sample => sample.ms)
-    const sortedColdStarts = [...coldStartSamples].sort((left, right) => left - right)
-    const coldStartMiddle = Math.floor(sortedColdStarts.length / 2)
-    results.coldStartSummary = coldStartSamples.length === 0 ? null : {
-      repeats: coldStartSamples.length,
-      medianMs: Number((sortedColdStarts.length % 2 === 0
-        ? (sortedColdStarts[coldStartMiddle - 1] + sortedColdStarts[coldStartMiddle]) / 2
-        : sortedColdStarts[coldStartMiddle]).toFixed(3)),
-      p95Ms: Number(percentile(coldStartSamples, 0.95).toFixed(3)),
-    }
+    results.coldStartSummary = coldStartSamples.length === 0 ? null : summarize(coldStartSamples)
     const settingsFirstOpenSamples = results.coldStart.flatMap(sample => sample.settingsFirstOpen?.samplesMs ?? [])
-    const sortedSettingsFirstOpen = [...settingsFirstOpenSamples].sort((left, right) => left - right)
-    const settingsFirstOpenMiddle = Math.floor(sortedSettingsFirstOpen.length / 2)
-    results.settingsFirstOpenSummary = settingsFirstOpenSamples.length === 0 ? null : {
-      repeats: settingsFirstOpenSamples.length,
-      medianMs: Number((sortedSettingsFirstOpen.length % 2 === 0
-        ? (sortedSettingsFirstOpen[settingsFirstOpenMiddle - 1] + sortedSettingsFirstOpen[settingsFirstOpenMiddle]) / 2
-        : sortedSettingsFirstOpen[settingsFirstOpenMiddle]).toFixed(3)),
-      p95Ms: Number(percentile(settingsFirstOpenSamples, 0.95).toFixed(3)),
-    }
+    results.settingsFirstOpenSummary = settingsFirstOpenSamples.length === 0 ? null : summarize(settingsFirstOpenSamples)
 
     const measureDirectory = directory => {
       let bytes = 0
@@ -645,7 +462,7 @@ async function main() {
           else if (entry.isFile()) { bytes += statSync(path).size; files += 1 }
         }
       }
-      visit(new URL(directory, ROOT).pathname)
+      visit(join(ROOT, directory))
       return { files, bytes }
     }
     results.bundleSizes = { renderer: measureDirectory('dist/'), main: measureDirectory('dist-electron/') }

@@ -1,16 +1,14 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import test, { type TestContext } from 'node:test'
-import {
-  getQuotaUsage,
-  parseClaudeUsage,
-  parseCodexUsage,
-  resetQuotaCacheForTests,
-  type QuotaProvider,
-} from '../electron/quota.ts'
-import { removeTempTree } from './support/temp-dir.mts'
+import { getQuotaUsage } from '../electron/quota.ts'
+import { parseClaudeUsage } from '../electron/quota/claude-parse.ts'
+import { parseCodexUsage } from '../electron/quota/codex.ts'
+import { createQuotaService } from '../electron/quota/service.ts'
+import { QUOTA_SOURCES } from '../electron/quota/sources.ts'
+import type { QuotaProvider } from '#shared/types/quota.ts'
+import { tempDirectory } from './support/temp-dir.mts'
 
 const CODEX_USAGE_URL = 'https://chatgpt.com/backend-api/wham/usage'
 const CODEX_REFRESH_URL = 'https://auth.openai.com/oauth/token'
@@ -108,6 +106,9 @@ test('Claude usage: scoped weekly limits add model windows once and skip all-mod
   assert.deepEqual(parseClaudeUsage({ limits: 'nope', five_hour: [] }), [])
 })
 
+// 每次都用新的服務實例，不吃到前一次的快取。
+const readQuota = () => createQuotaService({ sources: Object.values(QUOTA_SOURCES), now: () => Date.now() }).getUsage()
+
 interface RecordedRequest {
   url: string
   headers: Record<string, string>
@@ -125,7 +126,7 @@ function isolateEnvironment(t: TestContext, responder: (request: RecordedRequest
   claudeHome: string
   requests: RecordedRequest[]
 } {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-quota-'))
+  const root = tempDirectory(t, 'agent-pets-quota-')
   const codexHome = path.join(root, 'codex')
   const claudeHome = path.join(root, 'claude')
   fs.mkdirSync(codexHome)
@@ -153,16 +154,10 @@ function isolateEnvironment(t: TestContext, responder: (request: RecordedRequest
     requests.push(request)
     return responder(request)
   }) as typeof fetch
-  resetQuotaCacheForTests()
-  t.after(() => {
-    globalThis.fetch = originalFetch
-    for (const [name, value] of saved) {
+  t.after(() => { globalThis.fetch = originalFetch; for (const [name, value] of saved) {
       if (value === undefined) delete process.env[name]
       else process.env[name] = value
-    }
-    resetQuotaCacheForTests()
-    removeTempTree(root)
-  })
+    } })
   return { root, codexHome, claudeHome, requests }
 }
 
@@ -190,6 +185,7 @@ test('Codex refresh rewrites only the token fields and keeps every other field o
   }))
 
   const before = Date.now()
+  // 走 main 實際使用的單一實例，固定 sources 的接線；本檔只有這裡用它，所以沒有舊快取。
   const result = await getQuotaUsage(false)
   const codex = provider(result.providers, 'codex')
   assert.equal(codex.error, undefined)
@@ -238,21 +234,19 @@ test('Codex credentials: API-key mode, missing tokens and a recent login without
   const authPath = path.join(env.codexHome, 'auth.json')
 
   fs.writeFileSync(authPath, JSON.stringify({ OPENAI_API_KEY: 'sk-x', tokens: { access_token: 'a' } }))
-  let codex = provider((await getQuotaUsage(false)).providers, 'codex')
+  let codex = provider((await readQuota()).providers, 'codex')
   assert.equal(codex.errorKind, 'not-signed-in')
   assert.match(codex.error ?? '', /API|API 金鑰|api-key/i)
 
   for (const root of [[], { tokens: [] }, { tokens: { access_token: '   ' } }, 'text']) {
-    resetQuotaCacheForTests()
     fs.writeFileSync(authPath, JSON.stringify(root))
-    codex = provider((await getQuotaUsage(false)).providers, 'codex')
+    codex = provider((await readQuota()).providers, 'codex')
     assert.equal(codex.errorKind, 'not-signed-in', JSON.stringify(root))
   }
 
-  resetQuotaCacheForTests()
   const recent = { last_refresh: new Date().toISOString(), tokens: { access_token: 'current', refresh_token: 'r' } }
   fs.writeFileSync(authPath, JSON.stringify(recent))
-  codex = provider((await getQuotaUsage(false)).providers, 'codex')
+  codex = provider((await readQuota()).providers, 'codex')
   assert.equal(codex.error, undefined)
   assert.ok(!env.requests.some(request => request.url === CODEX_REFRESH_URL))
   assert.deepEqual(JSON.parse(fs.readFileSync(authPath, 'utf8')), recent)
@@ -267,26 +261,23 @@ test('Claude credential file: expiry, plan and malformed roots', { skip: process
   fs.writeFileSync(credentialPath, JSON.stringify({
     claudeAiOauth: { accessToken: ' file-token ', expiresAt: String(Date.now() + 3_600_000), rateLimitTier: 'default_claude_max_20x' },
   }))
-  let claude = provider((await getQuotaUsage(false)).providers, 'claude')
+  let claude = provider((await readQuota()).providers, 'claude')
   assert.equal(claude.error, undefined)
   assert.equal(claude.plan, 'Default Claude Max 20x')
   assert.equal(env.requests.find(request => request.url === CLAUDE_USAGE_URL)?.headers.authorization, 'Bearer file-token')
 
-  resetQuotaCacheForTests()
   fs.writeFileSync(credentialPath, JSON.stringify({ claudeAiOauth: { accessToken: 't', expiresAt: '1000' } }))
-  claude = provider((await getQuotaUsage(false)).providers, 'claude')
+  claude = provider((await readQuota()).providers, 'claude')
   assert.equal(claude.errorKind, 'expired')
 
   for (const root of [[], { claudeAiOauth: [] }, { claudeAiOauth: { accessToken: 7 } }]) {
-    resetQuotaCacheForTests()
     fs.writeFileSync(credentialPath, JSON.stringify(root))
-    claude = provider((await getQuotaUsage(false)).providers, 'claude')
+    claude = provider((await readQuota()).providers, 'claude')
     assert.equal(claude.errorKind, 'not-signed-in', JSON.stringify(root))
   }
 
-  resetQuotaCacheForTests()
   fs.writeFileSync(credentialPath, JSON.stringify({ claudeAiOauth: { accessToken: 't', expiresAt: 'never', subscriptionType: 'pro' } }))
-  claude = provider((await getQuotaUsage(false)).providers, 'claude')
+  claude = provider((await readQuota()).providers, 'claude')
   assert.equal(claude.error, undefined)
   assert.equal(claude.plan, 'Pro')
 })

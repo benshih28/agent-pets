@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import {
@@ -8,8 +7,8 @@ import {
   parseDesktopPreferencesPatch,
   resolveLoginItemExecutable,
 } from '../electron/desktop-preferences.ts'
-import type { DesktopVisibilityCapabilities } from '../src/types/desktop-visibility.ts'
-import { removeTempTree } from './support/temp-dir.mts'
+import type { DesktopVisibilityCapabilities } from '#shared/types/desktop-visibility.ts'
+import { tempDirectory } from './support/temp-dir.mts'
 
 const TEST_VISIBILITY_CAPABILITIES: DesktopVisibilityCapabilities = {
   captureExclusion: { supported: true, mode: 'system' },
@@ -17,8 +16,7 @@ const TEST_VISIBILITY_CAPABILITIES: DesktopVisibilityCapabilities = {
 }
 
 function tempPreferencesFile(t: test.TestContext): string {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-preferences-'))
-  t.after(() => removeTempTree(directory))
+  const directory = tempDirectory(t, 'agent-pets-preferences-')
   return path.join(directory, 'desktop-preferences.json')
 }
 
@@ -173,8 +171,7 @@ test('clears visibility toggles when a native capability becomes unavailable', (
 })
 
 test('uses only the original regular portable executable for Windows startup', (t) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-portable-'))
-  t.after(() => removeTempTree(directory))
+  const directory = tempDirectory(t, 'agent-pets-portable-')
   const portablePath = path.join(directory, 'AgentPets.exe')
   fs.writeFileSync(portablePath, 'test launcher')
 
@@ -190,8 +187,7 @@ test('uses only the original regular portable executable for Windows startup', (
 })
 
 test('NSIS installs (no portable variable) register the installed exe for Windows startup', (t) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-nsis-'))
-  t.after(() => removeTempTree(directory))
+  const directory = tempDirectory(t, 'agent-pets-nsis-')
   const installed = path.join(directory, 'Agent Pets.exe')
   fs.writeFileSync(installed, 'installed app')
 
@@ -205,6 +201,14 @@ test('dndUntil is validated, bounded, and cleared when DND is off', async () => 
   assert.deepEqual(parseDesktopPreferencesPatch({ dndUntil: null }), { dndUntil: null })
   assert.throws(() => parseDesktopPreferencesPatch({ dndUntil: 'soon' }))
   assert.throws(() => parseDesktopPreferencesPatch({ dndUntil: -5 }))
+})
+
+test('an end time that has already passed turns DND off instead of on forever', t => {
+  const loginItem = { supported: false, getStatus: () => 'unsupported' as const, setLaunchAtStartup: () => 'unsupported' as const }
+  const store = new DesktopPreferencesStore(tempPreferencesFile(t), loginItem)
+  const { dndEnabled, dndUntil } = store.update({ dndEnabled: true, dndUntil: 1 })
+  assert.deepEqual({ dndEnabled, dndUntil }, { dndEnabled: false, dndUntil: null })
+  assert.equal(store.update({ dndEnabled: true, dndUntil: null }).dndEnabled, true)
 })
 
 test('soundVolume must be a number from 0 to 100', async () => {
@@ -294,15 +298,6 @@ test('completion markers default on, persist, and only accept booleans', (t) => 
   assert.equal(new DesktopPreferencesStore(filePath, loginItem, TEST_VISIBILITY_CAPABILITIES).get().completionMarkersEnabled, true)
 })
 
-test('the pet only renders completion markers while the preference is on', () => {
-  const read = (...parts: string[]) => fs.readFileSync(path.join(import.meta.dirname, '..', 'src', 'components', ...parts), 'utf8')
-  const source = [read('DesktopPet.vue'), read('desktop-pet', 'PetEdgePeekHandle.vue')].join('\n')
-  assert.match(source, /<span v-if="store\.completionMarkersEnabled && store\.unreadResults\.count > 0" class="mini-status-count">/)
-  assert.match(source, /v-if="store\.completionMarkersEnabled && store\.unreadResults\.count > 0"\s+class="unread-badge"/)
-  assert.match(source, /v-if="store\.completionMarkersEnabled && store\.unreadResults\.count > 0"\s+class="edge-peek-result-badge"/)
-  assert.doesNotMatch(source, /v-if="store\.unreadResults\.count > 0"/)
-})
-
 test('results are not counted while completion markers are off', async () => {
   const { noteUnread, UNREAD_RESULTS_MAX } = await import('../src/utils/unread-results.ts')
   const empty = { count: 0, hasError: false }
@@ -312,10 +307,4 @@ test('results are not counted while completion markers are off', async () => {
   assert.deepEqual(noteUnread({ count: 1, hasError: false }, 'error', true, true), { count: 2, hasError: true })
   assert.equal(noteUnread({ count: UNREAD_RESULTS_MAX, hasError: false }, 'success', true, true).count, UNREAD_RESULTS_MAX)
 
-  const storeDir = path.join(import.meta.dirname, '..', 'src', 'stores', 'agent')
-  const store = fs.readFileSync(path.join(storeDir, 'desktop-preferences.ts'), 'utf8')
-  const unread = fs.readFileSync(path.join(storeDir, 'unread-alerts.ts'), 'utf8')
-  assert.match(store, /function setCompletionMarkersEnabled\(enabled: boolean\) \{\s+completionMarkersEnabled\.value = enabled\s+if \(!enabled\) deps\.clearUnreadResults\(\)/)
-  assert.match(store, /completionMarkersEnabled\.value = preferences\.completionMarkersEnabled !== false\s+if \(!completionMarkersEnabled\.value\) deps\.clearUnreadResults\(\)/)
-  assert.match(unread, /noteUnread\(unreadResults\.value, tone, deps\.completionMarkersEnabled\(\), away\)/)
 })

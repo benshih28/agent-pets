@@ -1,20 +1,14 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { t, type TranslationKey } from '@/i18n'
-import type { PermissionRisk } from '@/types/permission'
+import { t } from '#src/i18n.ts'
+import type { PermissionRisk } from '#shared/types/permission.ts'
+import { PERMISSION_RISK_LABEL_KEYS } from '#src/utils/permission-view.ts'
 
 // Risk is never conveyed by colour alone: icon silhouette and text label carry it too.
 const props = defineProps<{
   risk: PermissionRisk
   network?: boolean
 }>()
-
-const LABEL_KEYS: Record<PermissionRisk, TranslationKey> = {
-  high: 'permissionRiskHigh',
-  medium: 'permissionRiskMedium',
-  low: 'permissionRiskLow',
-  unknown: 'permissionRiskUnknown',
-}
 
 const ICON_PATHS: Record<PermissionRisk, string> = {
   high: 'M8 2.4 14.4 13.6H1.6zM8 6.4v3.2M8 11.6v.4',
@@ -23,7 +17,7 @@ const ICON_PATHS: Record<PermissionRisk, string> = {
   unknown: 'M8 1.8a6.2 6.2 0 1 0 0 12.4A6.2 6.2 0 0 0 8 1.8ZM6.2 6.4a1.8 1.8 0 1 1 2.6 1.6c-.5.3-.8.6-.8 1.2M8 11.4v.2',
 }
 
-const label = computed(() => t(LABEL_KEYS[props.risk]))
+const label = computed(() => t(PERMISSION_RISK_LABEL_KEYS[props.risk]))
 </script>
 
 <template>

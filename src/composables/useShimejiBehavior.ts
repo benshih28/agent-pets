@@ -1,5 +1,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useAgentStore } from '@/stores/agentStore'
+import { backend } from '#src/backend.ts'
+import { followBackend } from '#src/utils/async-refresh.ts'
+import { useAgentStore } from '#src/stores/agentStore.ts'
 import {
   canRunAutonomousBehavior,
   ShimejiScheduler,
@@ -7,8 +9,8 @@ import {
   SHIMEJI_IDLE_DELAY_MIN_MS,
   type PetAutonomousBehavior,
   type ShimejiContext,
-} from '@/types/pet'
-import { useReducedMotion } from '@/composables/useReducedMotion'
+} from '#shared/types/pet.ts'
+import { useReducedMotion } from '#src/composables/useReducedMotion.ts'
 
 interface ShimejiBattery {
   charging: boolean
@@ -24,15 +26,18 @@ export function useShimejiBehavior() {
   const pointerOverPet = ref(false)
   const scheduler = new ShimejiScheduler()
   const reducedMotion = useReducedMotion()
-  const powerSave = ref(false)
+  const mainPowerSave = ref(false)
+  const localPowerSave = ref(false)
+  const powerSave = computed(() => mainPowerSave.value || localPowerSave.value)
   let timer: ReturnType<typeof setTimeout> | null = null
   let idleSince = Date.now()
   let cleanupPowerSave: (() => void) | null = null
   let battery: ShimejiBattery | null = null
+  let disposed = false
 
   function updatePowerSave(): void {
     const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection
-    powerSave.value = Boolean(
+    localPowerSave.value = Boolean(
       connection?.saveData
       || (battery && !battery.charging && battery.level <= 0.2),
     )
@@ -104,7 +109,7 @@ export function useShimejiBehavior() {
     if (tick.walkDeltaX !== undefined && tick.behavior === 'walk') {
       const deltaX = walkDeltaAwayFromWall(tick.walkDeltaX)
       facing.value = deltaX < 0 ? -1 : 1
-      window.electronAPI?.shimejiWalkStep(deltaX)
+      backend()?.shimejiWalkStep(deltaX)
     }
     schedule(tick.delayMs)
   }
@@ -148,21 +153,21 @@ export function useShimejiBehavior() {
   async function initializeEnvironment(): Promise<void> {
     document.addEventListener('visibilitychange', restart)
 
-    if (window.electronAPI?.getPowerSaveState) {
-      try {
-        powerSave.value = await window.electronAPI.getPowerSaveState()
-      } catch {}
-    }
-    cleanupPowerSave = window.electronAPI?.onPowerSaveStateUpdated?.((next) => {
-      powerSave.value = next
-    }) ?? null
+    cleanupPowerSave = followBackend<boolean>({
+      subscribe: apply => backend()?.onPowerSaveStateUpdated(apply),
+      load: () => backend()?.getPowerSaveState(),
+      apply: next => { mainPowerSave.value = next },
+    })
+    updatePowerSave()
 
     const getBattery = (navigator as Navigator & {
       getBattery?: () => Promise<ShimejiBattery>
     }).getBattery
     if (getBattery) {
       try {
-        battery = await getBattery()
+        const next = await getBattery.call(navigator)
+        if (disposed) return
+        battery = next
         battery.addEventListener('chargingchange', updatePowerSave)
         battery.addEventListener('levelchange', updatePowerSave)
         updatePowerSave()
@@ -173,6 +178,7 @@ export function useShimejiBehavior() {
   }
 
   function disposeEnvironment(): void {
+    disposed = true
     stopTimer()
     document.removeEventListener('visibilitychange', restart)
     cleanupPowerSave?.()
@@ -185,5 +191,5 @@ export function useShimejiBehavior() {
   onMounted(() => { void initializeEnvironment() })
   onBeforeUnmount(disposeEnvironment)
 
-  return { behavior, facing, reducedMotion, onPointerEnter, onPointerLeave }
+  return { behavior, facing, powerSave, reducedMotion, onPointerEnter, onPointerLeave }
 }

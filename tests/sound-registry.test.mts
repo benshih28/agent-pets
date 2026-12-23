@@ -10,8 +10,8 @@ import {
   SOUND_POLICY,
   SOUND_VOLUME,
   type SoundCue,
-} from '../src/types/sound.ts'
-import { AGENT_STATES } from '../src/types/agent.ts'
+} from '#shared/types/sound.ts'
+import { AGENT_STATES } from '#shared/types/agent.ts'
 import { AGENT_STATE_PRESENTATION } from '../src/utils/agent-state-presentation.ts'
 import { shouldPlaySuccessSound } from '../src/utils/sound-policy.ts'
 

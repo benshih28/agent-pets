@@ -1,5 +1,5 @@
-import { AGENT_SOURCE_REGISTRY, isAgentSource, type AgentSourceDefinition } from '@/types/agent'
-import type { TranslationKey } from '@/i18n'
+import { AGENT_SOURCE_REGISTRY, isAgentSource, type AgentSourceDefinition } from '#shared/types/agent.ts'
+import type { TranslationKey } from '#shared/i18n.ts'
 
 export function permissionSourceName(agentId: string): string {
   // 先驗證再查表：'constructor' 之類的字串不能從原型鏈拿到值。

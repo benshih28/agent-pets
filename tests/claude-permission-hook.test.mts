@@ -3,14 +3,14 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { OPAQUE_ID_128_PATTERN } from '../src/types/id-patterns.ts'
+import { OPAQUE_ID_128_PATTERN } from '#shared/types/id-patterns.ts'
 import { hookStartupMarkerName } from '../electron/main/hook-startup-marker.ts'
 import { withStartupBaseline } from './support/node-startup.mts'
-import { removeTempTree } from './support/temp-dir.mts'
+import { tempDirectory } from './support/temp-dir.mts'
+import type { TestContext } from 'node:test'
 
 const HOOK_SOURCE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'integrations', 'agent-hook.mjs')
 const EVENT_TOKEN = 'e'.repeat(64)
@@ -51,7 +51,7 @@ interface Harness {
   close: () => Promise<void>
 }
 
-async function harness(options: {
+async function harness(t: TestContext, options: {
   handler?: Handler
   optIn?: Record<string, unknown> | null
   permissionToken?: string | null
@@ -59,7 +59,7 @@ async function harness(options: {
   startupMarker?: boolean
   permissionOpensAfterMs?: number
 } = {}): Promise<Harness> {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-claude-hook-'))
+  const home = tempDirectory(t, 'agent-pets-claude-hook-')
   const deploy = path.join(home, '.desktop-pet')
   fs.mkdirSync(deploy, { recursive: true })
   fs.writeFileSync(path.join(deploy, 'event-token'), `${EVENT_TOKEN}\n`)
@@ -132,7 +132,6 @@ async function harness(options: {
         permissionServer.closeAllConnections()
         await new Promise<void>(resolve => permissionServer!.close(() => resolve()))
       }
-      removeTempTree(home)
     },
   }
 }
@@ -186,8 +185,8 @@ function decisionFlow(decision: 'allow_once' | 'deny', pendingPolls = 1): Handle
   }
 }
 
-test('allow from the pet prints the PermissionRequest allow decision and reports delivery', async () => {
-  const h = await harness({ handler: decisionFlow('allow_once') })
+test('allow from the pet prints the PermissionRequest allow decision and reports delivery', async (t) => {
+  const h = await harness(t, { handler: decisionFlow('allow_once') })
   try {
     const result = await runHook(h, permissionRequest())
     assert.equal(result.code, 0)
@@ -225,8 +224,8 @@ test('allow from the pet prints the PermissionRequest allow decision and reports
   }
 })
 
-test('deny prints a fixed message that carries no request content', async () => {
-  const h = await harness({ handler: decisionFlow('deny', 0) })
+test('deny prints a fixed message that carries no request content', async (t) => {
+  const h = await harness(t, { handler: decisionFlow('deny', 0) })
   try {
     const result = await runHook(h, permissionRequest())
     assert.equal(result.code, 0)
@@ -240,8 +239,8 @@ test('deny prints a fixed message that carries no request content', async () => 
   }
 })
 
-test('410 (answered elsewhere or expired) stops polling silently', async () => {
-  const h = await harness({
+test('410 (answered elsewhere or expired) stops polling silently', async (t) => {
+  const h = await harness(t, {
     handler: route => (route === 'request' ? { status: 201, body: { requestId: 'r1' } } : { status: 410, body: { error: 'resolved' } }),
   })
   try {
@@ -255,8 +254,8 @@ test('410 (answered elsewhere or expired) stops polling silently', async () => {
   }
 })
 
-test('the wait limit ends the hook without output', async () => {
-  const h = await harness({
+test('the wait limit ends the hook without output', async (t) => {
+  const h = await harness(t, {
     optIn: { enabled: true, waitSeconds: 1 },
     handler: route => (route === 'request' ? { status: 201, body: { requestId: 'r1' } } : { status: 204 }),
   })
@@ -272,7 +271,7 @@ test('the wait limit ends the hook without output', async () => {
   }
 })
 
-test('connection refused, server refusal or a missing token fail fast and silently', async () => {
+test('connection refused, server refusal or a missing token fail fast and silently', async (t) => {
   for (const setup of [
     { permissionServer: false },
     { handler: () => ({ status: 503, body: { error: 'source_disabled' } }) },
@@ -282,7 +281,7 @@ test('connection refused, server refusal or a missing token fail fast and silent
     { permissionToken: null },
     { permissionToken: 'not-a-token' },
   ] as const) {
-    const h = await harness(setup)
+    const h = await harness(t, setup)
     try {
       const result = await runHook(h, permissionRequest())
       assert.equal(result.code, 0)
@@ -296,9 +295,9 @@ test('connection refused, server refusal or a missing token fail fast and silent
   }
 })
 
-test('without the opt-in file the hook stays observe-only', async () => {
+test('without the opt-in file the hook stays observe-only', async (t) => {
   for (const optIn of [null, { enabled: false, waitSeconds: 30 }, { enabled: true }] as const) {
-    const h = await harness({ optIn, handler: decisionFlow('allow_once', 0) })
+    const h = await harness(t, { optIn, handler: decisionFlow('allow_once', 0) })
     try {
       const result = await runHook(h, permissionRequest())
       assert.equal(result.stdout, '')
@@ -313,8 +312,8 @@ test('without the opt-in file the hook stays observe-only', async () => {
   }
 })
 
-test('PostToolUse and PostToolUseFailure recompute the same permission id; turn ends resolve the session', async () => {
-  const h = await harness({ handler: route => (route === 'request' ? { status: 201, body: { requestId: 'r1' } } : { status: route === 'decision' ? 410 : 204 }) })
+test('PostToolUse and PostToolUseFailure recompute the same permission id; turn ends resolve the session', async (t) => {
+  const h = await harness(t, { handler: route => (route === 'request' ? { status: 201, body: { requestId: 'r1' } } : { status: route === 'decision' ? 410 : 204 }) })
   try {
     await runHook(h, permissionRequest())
     const permissionId = h.permissionCalls.find(call => call.route === 'request')!.body.permissionId
@@ -354,8 +353,8 @@ test('PostToolUse and PostToolUseFailure recompute the same permission id; turn 
   }
 })
 
-test('an unusual session id still becomes a valid bounded identifier', async () => {
-  const h = await harness({ handler: route => (route === 'request' ? { status: 201, body: { requestId: 'r1' } } : { status: 410 }) })
+test('an unusual session id still becomes a valid bounded identifier', async (t) => {
+  const h = await harness(t, { handler: route => (route === 'request' ? { status: 201, body: { requestId: 'r1' } } : { status: 410 }) })
   try {
     await runHook(h, permissionRequest({ session_id: `bad id/${'x'.repeat(300)}` }))
     const request = h.permissionCalls.find(call => call.route === 'request')!
@@ -367,8 +366,8 @@ test('an unusual session id still becomes a valid bounded identifier', async () 
   }
 })
 
-test('the bubble detail falls back to the arguments without the model description', async () => {
-  const h = await harness({ handler: route => (route === 'request' ? { status: 201, body: { requestId: 'r1' } } : { status: 410 }) })
+test('the bubble detail falls back to the arguments without the model description', async (t) => {
+  const h = await harness(t, { handler: route => (route === 'request' ? { status: 201, body: { requestId: 'r1' } } : { status: 410 }) })
   try {
     const cases: Array<[string, Record<string, unknown>, string | undefined, string | undefined]> = [
       ['WebSearch', { query: 'node 24 release notes', allowed_domains: ['nodejs.org'] }, 'node 24 release notes', undefined],
@@ -394,8 +393,8 @@ test('the bubble detail falls back to the arguments without the model descriptio
   }
 })
 
-test('the status event names the host app from a few env values only', async () => {
-  const h = await harness({ optIn: null })
+test('the status event names the host app from a few env values only', async (t) => {
+  const h = await harness(t, { optIn: null })
   try {
     await runHook(h, { ...permissionRequest(), hook_event_name: 'UserPromptSubmit' }, {
       TERM_PROGRAM: 'iTerm.app',
@@ -421,8 +420,8 @@ test('the status event names the host app from a few env values only', async () 
 
 const DENY_OUTPUT = JSON.stringify({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'deny', message: 'Denied in Agent Pets. (已在 Agent Pets 拒絕)' } } })
 
-test('during app start-up the request call waits for the permission port and the decision is still delivered', async () => {
-  const h = await harness({ handler: decisionFlow('deny', 0), startupMarker: true, permissionOpensAfterMs: 700, optIn: { enabled: true, waitSeconds: 30 } })
+test('during app start-up the request call waits for the permission port and the decision is still delivered', async (t) => {
+  const h = await harness(t, { handler: decisionFlow('deny', 0), startupMarker: true, permissionOpensAfterMs: 700, optIn: { enabled: true, waitSeconds: 30 } })
   try {
     const result = await runHook(h, permissionRequest())
     assert.equal(result.stdout, DENY_OUTPUT)
@@ -439,7 +438,7 @@ test('during app start-up the request call waits for the permission port and the
 
 test('without a start-up marker a refused request is not retried', async t => {
   // 以耗時判斷是否誤開重試（會重試到 5 秒）；不用晚開的埠，高負載下 hook 比開埠還晚啟動。
-  const h = await harness({ permissionServer: false })
+  const h = await harness(t, { permissionServer: false })
   try {
     const result = await withStartupBaseline(hookEnv(h), () => runHook(h, permissionRequest()))
     assert.equal(result.code, 0)
@@ -452,8 +451,8 @@ test('without a start-up marker a refused request is not retried', async t => {
   }
 })
 
-test('a fresh marker but a port that never opens gives up within the bound and prints nothing', async () => {
-  const h = await harness({ permissionServer: false, startupMarker: true })
+test('a fresh marker but a port that never opens gives up within the bound and prints nothing', async (t) => {
+  const h = await harness(t, { permissionServer: false, startupMarker: true })
   try {
     const result = await runHook(h, permissionRequest())
     assert.equal(result.code, 0)
@@ -465,8 +464,8 @@ test('a fresh marker but a port that never opens gives up within the bound and p
   }
 })
 
-test('a request that reached the server is never retried, even during start-up', async () => {
-  const h = await harness({ handler: () => ({ status: 503, body: { error: 'source_disabled' } }), startupMarker: true })
+test('a request that reached the server is never retried, even during start-up', async (t) => {
+  const h = await harness(t, { handler: () => ({ status: 503, body: { error: 'source_disabled' } }), startupMarker: true })
   try {
     const result = await runHook(h, permissionRequest())
     assert.equal(result.stdout, '')

@@ -12,7 +12,7 @@ import {
 import { createLocalPortTokenSigner } from '../electron/plugin-local-ports-token.ts'
 import { PortInventoryUnavailableError } from '../electron/port-inventory.ts'
 import { createProcessControl, type ProcessControl } from '../electron/port-inventory-process-control.ts'
-import { isProtectedProcessName, localPortProcessInfo, type PortInventoryEntry, type PortInventorySnapshot } from '../src/types/local-ports.ts'
+import { isProtectedProcessName, localPortProcessInfo, type PortInventoryEntry, type PortInventorySnapshot } from '#shared/types/local-ports.ts'
 
 const START = 1_700_000_000_000
 
@@ -33,6 +33,7 @@ function setup(options: Options = {}) {
   const requests: TerminateConfirmRequest[] = []
   const audits: TerminateAuditRecord[] = []
   const signals: Array<{ pid: number; force: boolean }> = []
+  const targets = { opened: 0, closed: 0 }
   const aliveAfterSignals = { graceful: false, force: false }
   let alive = true
   let fail = false
@@ -42,15 +43,18 @@ function setup(options: Options = {}) {
   let onFresh: (() => void) | null = null
   let onConfirm: (() => void) | null = null
   const processControl: ProcessControl = {
-    signal: async (pid, _startedAt, force) => {
-      events.push(force ? 'signal-force' : 'signal-graceful')
-      signals.push({ pid, force })
-      if (!(force ? aliveAfterSignals.force : aliveAfterSignals.graceful)) {
-        alive = false
-        entries = entries.filter(item => item.pid !== pid)
-      }
-      return 'sent'
-    },
+    target: pid => (targets.opened += 1, {
+      signal: async force => {
+        events.push(force ? 'signal-force' : 'signal-graceful')
+        signals.push({ pid, force })
+        if (!(force ? aliveAfterSignals.force : aliveAfterSignals.graceful)) {
+          alive = false
+          entries = entries.filter(item => item.pid !== pid)
+        }
+        return 'sent'
+      },
+      close: () => { targets.closed += 1 },
+    }),
     isAlive: () => alive,
   }
   const controller = new PluginLocalPortsController({
@@ -81,7 +85,7 @@ function setup(options: Options = {}) {
     now: () => clock,
   })
   return {
-    controller, events, requests, audits, signals, aliveAfterSignals,
+    controller, events, requests, audits, signals, targets, aliveAfterSignals,
     advance: (ms: number) => { clock += ms },
     setEntries: (value: PortInventoryEntry[]) => { entries = value },
     setContext: (value: PluginLocalPortsContext | null) => { context = value },
@@ -120,6 +124,27 @@ test('the revalidation capture is requested after the confirmation and the signa
   harness.events.length = 0
   await terminate(harness, id)
   assert.deepEqual(harness.events, ['capture-cached', 'confirm-graceful', 'capture-fresh', 'signal-graceful', 'capture-fresh'])
+})
+
+test('both stages share one target, and every outcome after it is created closes it', async () => {
+  const forced = setup()
+  forced.aliveAfterSignals.graceful = true
+  assert.deepEqual(await terminate(forced, await idOf(forced, 5173)), { ok: true, value: { result: 'terminated' } })
+  assert.equal(forced.signals.length, 2)
+  assert.deepEqual(forced.targets, { opened: 1, closed: 1 })
+
+  const cancelled = setup({ confirms: [true, false] })
+  cancelled.aliveAfterSignals.graceful = true
+  assert.deepEqual(await terminate(cancelled, await idOf(cancelled, 5173)), { ok: true, value: { result: 'cancelled' } })
+  assert.deepEqual(cancelled.targets, { opened: 1, closed: 1 })
+
+  const failing = setup()
+  failing.aliveAfterSignals.graceful = true
+  const id = await idOf(failing, 5173)
+  let captures = 0
+  failing.setOnFresh(() => { captures += 1; if (captures === 2) failing.setFail(true) })
+  assert.deepEqual(await terminate(failing, id), { ok: false, error: 'port_inventory_unavailable' })
+  assert.deepEqual(failing.targets, { opened: 1, closed: 1 })
 })
 
 test('activation, gate and permission are checked before anything else', async () => {
@@ -295,13 +320,12 @@ test('the eleventh call inside 60 seconds is rate_limited and the window slides'
 })
 
 test('a pending dialog blocks a concurrent call from the same plugin', async () => {
-  let release: (value: boolean) => void = () => {}
-  const gate = new Promise<boolean>(resolve => { release = resolve })
+  const { promise: gate, resolve: release } = Promise.withResolvers<boolean>()
   const controller = new PluginLocalPortsController({
     getContext: () => ({ enabled: true, pluginsEnabled: true, list: true, openInBrowser: false, terminate: true }),
     inventory: { list: async () => ({ entries: [entry({})], truncated: false, capturedAt: START, platformSupport: 'stable' }) },
     ownPids: () => [], ownPorts: () => [], openExternal: async () => {},
-    terminate: { processControl: { signal: async () => 'sent', isAlive: () => false }, confirm: () => gate, sleep: async () => {} },
+    terminate: { processControl: { target: () => ({ signal: async () => 'sent', close() {} }), isAlive: () => false }, confirm: () => gate, sleep: async () => {} },
     signer: createLocalPortTokenSigner(Buffer.alloc(32, 2)),
     now: () => START + 1,
   })
@@ -442,7 +466,7 @@ test('a dialog that throws is host_unavailable and does not count as a cancel', 
     getContext: () => ({ enabled: true, pluginsEnabled: true, list: true, openInBrowser: false, terminate: true }),
     inventory: { list: async () => ({ entries: [entry({})], truncated: false, capturedAt: START, platformSupport: 'stable' }) },
     ownPids: () => [], ownPorts: () => [], openExternal: async () => {},
-    terminate: { processControl: { signal: async () => 'sent' as const, isAlive: () => false }, confirm: async () => { throw new Error('no window') } },
+    terminate: { processControl: { target: () => ({ signal: async () => 'sent' as const, close() {} }), isAlive: () => false }, confirm: async () => { throw new Error('no window') } },
     now: () => START + 1,
   })
   const listed = await controller.list('plugin-a')
@@ -465,10 +489,10 @@ test('process control (Windows): one fixed PowerShell command, pid and start tim
   const runs: Array<{ file: string; args: readonly string[]; env: NodeJS.ProcessEnv }> = []
   let exitCode = 0
   const windows = createProcessControl({ platform: 'win32', systemRoot: 'C:\\Windows', runPowerShell: async (file, args, env) => { runs.push({ file, args, env }); return exitCode } })
-  assert.equal(await windows.signal(4242, 1_700_000_000_123, false), 'sent')
-  assert.equal(await windows.signal(4242, 1_700_000_000_123, true), 'sent')
+  assert.equal(await windows.target(4242, 1_700_000_000_123).signal(false), 'sent')
+  assert.equal(await windows.target(4242, 1_700_000_000_123).signal(true), 'sent')
   exitCode = 3
-  assert.equal(await windows.signal(4242, 1_700_000_000_123, true), 'gone')
+  assert.equal(await windows.target(4242, 1_700_000_000_123).signal(true), 'gone')
   assert.equal(runs[0]!.file, 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe')
   assert.deepEqual(runs.map(run => run.args), [runs[0]!.args, runs[0]!.args, runs[0]!.args])
   assert.deepEqual(runs[0]!.args.slice(0, 4), ['-NoProfile', '-NonInteractive', '-NoLogo', '-Command'])
@@ -477,24 +501,24 @@ test('process control (Windows): one fixed PowerShell command, pid and start tim
     ['4242', '1700000000123', '0'], ['4242', '1700000000123', '1'], ['4242', '1700000000123', '1'],
   ])
   const hostile = createProcessControl({ platform: 'win32', systemRoot: 'C:\\x" & calc & "', runPowerShell: async file => { runs.push({ file, args: [], env: {} }); return 0 } })
-  await hostile.signal(7, 1, false)
+  await hostile.target(7, 1).signal(false)
   assert.equal(runs.at(-1)?.file, 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe')
 })
 
 test('process control (POSIX): the start time is re-read right before the signal, and a different or unreadable identity sends nothing', async () => {
   const calls: Array<[number, unknown]> = []
   let identity: number | null = 1_700_000_000_000
-  const posix = createProcessControl({ platform: 'linux', readIdentity: async () => identity, kill: (pid, signal) => { calls.push([pid, signal]) } })
-  assert.equal(await posix.signal(10, 1_700_000_000_000, false), 'sent')
-  assert.equal(await posix.signal(10, 1_700_000_000_000, true), 'sent')
+  const posix = createProcessControl({ platform: 'linux', pidfd: null, readIdentity: async () => identity, kill: (pid, signal) => { calls.push([pid, signal]) } })
+  assert.equal(await posix.target(10, 1_700_000_000_000).signal(false), 'sent')
+  assert.equal(await posix.target(10, 1_700_000_000_000).signal(true), 'sent')
   assert.deepEqual(calls, [[10, 'SIGTERM'], [10, 'SIGKILL']])
   identity = 1_700_000_000_010
-  assert.equal(await posix.signal(10, 1_700_000_000_000, true), 'gone')
+  assert.equal(await posix.target(10, 1_700_000_000_000).signal(true), 'gone')
   identity = null
-  assert.equal(await posix.signal(10, 1_700_000_000_000, true), 'gone')
+  assert.equal(await posix.target(10, 1_700_000_000_000).signal(true), 'gone')
   assert.equal(calls.length, 2)
-  for (const pid of [0, 1, -5, 1.5, Number.NaN]) assert.equal(await posix.signal(pid, 1_700_000_000_000, true), 'gone')
-  assert.equal(await posix.signal(10, Number.NaN, true), 'gone')
+  for (const pid of [0, 1, -5, 1.5, Number.NaN]) assert.equal(await posix.target(pid, 1_700_000_000_000).signal(true), 'gone')
+  assert.equal(await posix.target(10, Number.NaN).signal(true), 'gone')
   assert.equal(calls.length, 2)
   const missing = createProcessControl({ platform: 'linux', kill: () => { throw Object.assign(new Error('x'), { code: 'ESRCH' }) } })
   assert.equal(missing.isAlive(10), false)

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useRovingTabs } from '@/composables/useRovingTabs'
+import { useRovingTabs } from '#src/composables/useRovingTabs.ts'
 
 // Callers must give each panel the id `${idPrefix}-panel-${id}` so aria-controls resolves.
 const props = withDefaults(defineProps<{

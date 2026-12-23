@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
-import { clamp } from '../src/utils/number.ts'
+import { clamp } from '#shared/utils/number.ts'
 
 function sourceFiles(directory: string): string[] {
   return readdirSync(directory).flatMap(name => {
@@ -22,9 +22,9 @@ test('clamp keeps the behaviour of the three copies it replaced', () => {
   assert.ok(Number.isNaN(clamp(Number.NaN, 0, 10)))
 })
 
-test('clamp has one implementation in the main process and the renderer', () => {
-  const offenders = [...sourceFiles('electron'), ...sourceFiles('src')]
-    .filter(file => file !== path.join('src', 'utils', 'number.ts'))
+test('clamp has one implementation', () => {
+  const offenders = ['shared', 'electron', 'src'].flatMap(sourceFiles)
+    .filter(file => file !== path.join('shared', 'utils', 'number.ts'))
     .filter(file => /function clamp\(/.test(readFileSync(file, 'utf8')))
   assert.deepEqual(offenders, [])
 })

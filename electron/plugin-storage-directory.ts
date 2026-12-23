@@ -1,4 +1,4 @@
-import type { PluginManifest } from '../src/types/plugin.ts'
+import type { PluginManifest } from '#shared/types/plugin.ts'
 
 export const PLUGIN_DATA_DIRECTORY = 'data'
 export const PLUGIN_LOCAL_PORTS_DATA_DIRECTORY = 'data-local-ports'

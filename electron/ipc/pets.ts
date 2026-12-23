@@ -1,9 +1,13 @@
-import type { IpcMain, IpcMainInvokeEvent } from 'electron'
-import type { SanitizedPetBehaviorManifest } from '../pet-behavior-manifest'
-import { petAtlasGridFromSize, type PetAtlasGrid } from '../../src/types/pet-atlas.ts'
-import { readImageSize } from '../pet-sprite-validation.ts'
-import { handleWithSenderGuard } from './trusted.ts'
-import { IPC_CHANNELS } from './channels.ts'
+import * as fs from 'node:fs/promises'
+import * as path from 'node:path'
+import { parsePetBehaviorManifest, type SanitizedPetBehaviorManifest } from '../pet-behavior-manifest.ts'
+import { sanitizePetId } from '../pet-id.ts'
+import { PLUGIN_ARCHIVE_SKIN_IMAGE_MAX_BYTES } from '../plugin-registry.ts'
+import { readRegularFileWithin, safeJoin } from '../regular-file.ts'
+import { petAtlasGridFromSize } from '#shared/types/pet-atlas.ts'
+import { createPluginSkinPetId } from '#shared/utils/pet-id.ts'
+import { rasterContentType, readImageSize } from '#shared/utils/pet-sprite-validation.ts'
+import type { IpcGroupHandlers } from './register.ts'
 
 type PetSkinKind = 'person' | 'animal'
 type PetSkinContribution = {
@@ -35,36 +39,23 @@ export type PetLoadItem = {
   }
 }
 
-type PetLoadFileSystem = Pick<typeof import('node:fs/promises'), 'readFile' | 'lstat' | 'readdir'>
-type PetLoadPath = Pick<typeof import('node:path'), 'resolve'>
-
 export interface PetsIpcDependencies {
-  ipcMain: Pick<IpcMain, 'handle'>
-  assertTrustedIpcSender(event: IpcMainInvokeEvent): void
-  fs: PetLoadFileSystem
-  path: PetLoadPath
   builtinPetsPath(): string
   customPetsPath(): string
-  parseBehaviorManifest(value: unknown, grid?: PetAtlasGrid): SanitizedPetBehaviorManifest | undefined
-  sanitizePetId(value: string): string | null
-  safeJoin(base: string, ...parts: string[]): string | null
   pluginsEnabled(): boolean
   pluginContexts(): Iterable<[string, PluginPetContext]>
   enabledPluginRoot(pluginId: string): string | null
-  createPluginSkinPetId(pluginId: string, skinId: string): string | null
-  readRegularFileWithin(root: string, relativePath: string, maxBytes: number): Uint8Array | null | Promise<Uint8Array | null>
-  rasterContentType(data: Uint8Array): string | null
-  pluginSkinImageMaxBytes: number
   locale(): string
-  pluginVersion(pluginId: string): string
+  /** 每次安裝都不同；同版號重裝也要換掉快取的圖。 */
+  pluginRevision(pluginId: string): string | undefined
 }
 
-export async function loadPets(deps: Omit<PetsIpcDependencies, 'ipcMain' | 'assertTrustedIpcSender'>): Promise<PetLoadItem[]> {
+export async function loadPets(deps: PetsIpcDependencies): Promise<PetLoadItem[]> {
   let builtin: PetLoadItem[] = []
   try {
-    const raw = await deps.fs.readFile(deps.builtinPetsPath(), 'utf-8')
+    const raw = await fs.readFile(deps.builtinPetsPath(), 'utf-8')
     builtin = JSON.parse(raw).map((pet: Record<string, unknown>) => {
-      const behaviorManifest = deps.parseBehaviorManifest(pet.behaviorManifest)
+      const behaviorManifest = parsePetBehaviorManifest(pet.behaviorManifest)
       return {
         id: String(pet.id || ''),
         displayName: String(pet.displayName || pet.id || ''),
@@ -75,23 +66,23 @@ export async function loadPets(deps: Omit<PetsIpcDependencies, 'ipcMain' | 'asse
     })
   } catch {}
 
-  const customBase = deps.path.resolve(deps.customPetsPath(), 'custom')
+  const customBase = path.resolve(deps.customPetsPath(), 'custom')
   const custom: PetLoadItem[] = []
   try {
-    const baseStat = await deps.fs.lstat(customBase)
+    const baseStat = await fs.lstat(customBase)
     if (!baseStat.isDirectory() || baseStat.isSymbolicLink()) throw new Error('unsafe custom pet directory')
-    const entries = await deps.fs.readdir(customBase, { withFileTypes: true })
+    const entries = await fs.readdir(customBase, { withFileTypes: true })
     for (const entry of entries) {
       if (!entry.isDirectory()) continue
-      const safe = deps.sanitizePetId(entry.name)
+      const safe = sanitizePetId(entry.name)
       if (!safe) continue
-      const petJsonPath = deps.safeJoin(customBase, safe, 'pet.json')
+      const petJsonPath = safeJoin(customBase, safe, 'pet.json')
       if (!petJsonPath) continue
       try {
-        const stat = await deps.fs.lstat(petJsonPath)
+        const stat = await fs.lstat(petJsonPath)
         if (!stat.isFile() || stat.isSymbolicLink()) continue
-        const petData = JSON.parse(await deps.fs.readFile(petJsonPath, 'utf-8')) as Record<string, unknown>
-        const behaviorManifest = deps.parseBehaviorManifest(petData.behaviorManifest)
+        const petData = JSON.parse(await fs.readFile(petJsonPath, 'utf-8')) as Record<string, unknown>
+        const behaviorManifest = parsePetBehaviorManifest(petData.behaviorManifest)
         custom.push({
           id: String(petData.id || safe),
           displayName: String(petData.displayName || safe),
@@ -111,13 +102,13 @@ export async function loadPets(deps: Omit<PetsIpcDependencies, 'ipcMain' | 'asse
       const root = deps.enabledPluginRoot(pluginId)
       if (!root) continue
       for (const skin of context.manifest.contributes.skins ?? []) {
-        const id = deps.createPluginSkinPetId(pluginId, skin.id)
+        const id = createPluginSkinPetId(pluginId, skin.id)
         if (!id) continue
-        const image = await deps.readRegularFileWithin(root, skin.spritesheet, deps.pluginSkinImageMaxBytes)
-        if (!image || !deps.rasterContentType(image)) continue
+        const image = await readRegularFileWithin(root, skin.spritesheet, PLUGIN_ARCHIVE_SKIN_IMAGE_MAX_BYTES)
+        if (!image || !rasterContentType(image)) continue
         const encodedPath = skin.spritesheet.split('/').map(segment => encodeURIComponent(segment)).join('/')
         const size = readImageSize(image)
-        const behaviorManifest = deps.parseBehaviorManifest(
+        const behaviorManifest = parsePetBehaviorManifest(
           skin.behaviorManifest,
           size ? petAtlasGridFromSize(size.width, size.height) : undefined,
         )
@@ -131,7 +122,7 @@ export async function loadPets(deps: Omit<PetsIpcDependencies, 'ipcMain' | 'asse
             pluginId,
             pluginName: context.manifest.name[locale],
             spriteUrl: `agent-pets://plugin/${pluginId}/${encodedPath}`,
-            cacheKey: `${pluginId}:${deps.pluginVersion(pluginId)}:${skin.spritesheet}`,
+            cacheKey: `${pluginId}:${deps.pluginRevision(pluginId) ?? ''}:${skin.spritesheet}`,
             kind: skin.kind,
           },
         })
@@ -142,8 +133,10 @@ export async function loadPets(deps: Omit<PetsIpcDependencies, 'ipcMain' | 'asse
   return [...builtin, ...custom, ...pluginSkins]
 }
 
-export function registerPetsIpc(deps: PetsIpcDependencies): void {
-  handleWithSenderGuard(deps.ipcMain, IPC_CHANNELS.loadPets, deps.assertTrustedIpcSender, async () => {
-    return await loadPets(deps)
-  })
+export function createPetsIpc(deps: PetsIpcDependencies): IpcGroupHandlers<'pets'> {
+  return {
+    loadPets: async () => {
+      return await loadPets(deps)
+    },
+  }
 }

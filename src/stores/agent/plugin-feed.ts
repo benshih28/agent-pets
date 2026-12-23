@@ -1,8 +1,9 @@
 // 佇列、速率與保存期限都在主程序；renderer 只重新驗證形狀。
 import { onScopeDispose, ref, shallowRef } from 'vue'
-import type { PluginFeedItem } from '@/types/plugin'
-import { isPluginId, isSafeItemId } from '@/types/id-patterns'
-import { isValidPetId } from '@/utils/pet-id'
+import type { PluginFeedItem } from '#shared/types/plugin.ts'
+import { isPluginId, isSafeItemId } from '#shared/types/id-patterns.ts'
+import { isValidPetId } from '#shared/utils/pet-id.ts'
+import { backend } from '#src/backend.ts'
 
 const MAX_FEED_LIFETIME_MS = 15_000
 const MAX_UNREAD_COUNT = 1_000_000
@@ -110,7 +111,7 @@ export function usePluginFeed() {
     if (!item || item.id !== itemId) return
     clearFeedTimer()
     pluginFeedItem.value = null
-    void window.electronAPI?.completePluginFeed(item.id).catch(() => {})
+    void backend()?.completePluginFeed(item.id).catch(() => {})
   }
 
   function setPluginFeedUnreadCount(value: unknown): void {
@@ -120,7 +121,7 @@ export function usePluginFeed() {
   }
 
   function openPluginFeedLink(itemId: string): void {
-    void window.electronAPI?.openPluginFeedLink(itemId)
+    void backend()?.openPluginFeedLink(itemId)
   }
 
   onScopeDispose(clearFeedTimer)

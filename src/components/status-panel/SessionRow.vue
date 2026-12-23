@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { useAgentStore } from '@/stores/agentStore'
-import { locale, t } from '@/i18n'
-import { SOURCE_LABELS, type AgentSession } from '@/types/agent'
-import { hostAppLabel } from '@/types/host-app'
-import type { SessionJumpAction, SessionJumpError } from '@/types/session-jump'
-import SessionElapsed from '@/components/status-panel/SessionElapsed.vue'
-import Button from '@/components/ui/Button.vue'
-import { AGENT_STATE_PRESENTATION } from '@/utils/agent-state-presentation'
-import { formatTimeFull } from '@/utils/intl-format'
+import { useAgentStore } from '#src/stores/agentStore.ts'
+import { locale, t } from '#src/i18n.ts'
+import { SOURCE_LABELS, type AgentSession } from '#shared/types/agent.ts'
+import { hostAppLabel } from '#shared/types/host-app.ts'
+import type { SessionJumpAction, SessionJumpError } from '#shared/types/session-jump.ts'
+import SessionElapsed from '#src/components/status-panel/SessionElapsed.vue'
+import Button from '#src/components/ui/Button.vue'
+import { AGENT_STATE_PRESENTATION } from '#src/utils/agent-state-presentation.ts'
+import { formatTimeFull } from '#src/utils/intl-format.ts'
 
 const props = defineProps<{ session: AgentSession; projectLabel: string; detail: string; live: boolean }>()
 

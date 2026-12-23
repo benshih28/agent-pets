@@ -65,7 +65,7 @@ node scripts/ci-smoke-electron.mjs --offscreen      # 本機一律加 --offscree
 
 1. 透過 `scripts/e2e-isolated-electron.mjs` 啟動 app（隔離 HOME／userData、假的 `safeStorage`，不碰鑰匙圈與使用者設定）。
 2. 等 `AGENT_PETS_E2E_READY`、事件埠 listening 日誌與 renderer 的 `agent` store 出現（逾時預設 60 秒）。
-3. 用隔離 HOME 裡的 token，以 `src/types/local-wire.ts` 的路徑與 header POST 一筆 `thinking` 事件，預期 HTTP 204。
+3. 用隔離 HOME 裡的 token，以 `shared/types/local-wire.ts` 的路徑與 header POST 一筆 `thinking` 事件，預期 HTTP 204。
 4. 經 `--remote-debugging-port`（CDP）讀 renderer store，確認該 session 的狀態是 `thinking`。
 5. 經主程序的 `--inspect` 埠呼叫 `app.quit()`（Windows 沒有 SIGTERM 語意，所以不靠訊號），確認 app 在 20 秒內以 0 結束，最後刪除暫存 root。
 

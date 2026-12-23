@@ -1,215 +1,28 @@
 // 必須是第一個 import：ES 模組依 import 順序執行，啟動標記要在其他大型模組載入前寫好。
-import { hookStartupMarker } from './main/early-hook-startup-marker'
-
-import { app, BrowserWindow, screen, ipcMain, session, protocol, powerMonitor, Notification, shell, Menu } from 'electron'
-
-import { join } from 'path'
-
-
-
-import * as fs from 'fs'
-import * as path from 'path'
-import { createEventServer } from './event-server'
-import { createAgentAdapterRegistry } from './agent-adapter'
-import { createAgentAdapterOperations } from './agent-adapter-operations'
-import { getQuotaUsage } from './quota'
-import { writeJsonAtomic } from './desktop-preferences'
-
-
-
-
-
-
-
-
-
-
-
-import { ProjectMcpRegistryStore } from './project-mcp-registry'
-import { installProjectMcp, planProjectMcp, removeProjectMcp } from './project-mcp-setup'
-
-import { PLUGIN_ARCHIVE_SKIN_IMAGE_MAX_BYTES } from './plugin-registry'
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-import { locale, t } from '../src/i18n'
-
-
-
-
-
-
-
-
-import { createPluginSkinPetId } from '../src/utils/pet-id.ts'
-
-import { clampWindowBounds } from './pet-window-mode'
-import { hookScriptDeployPath, installIntegration, uninstallIntegration, refreshInstalledIntegrationScripts, refreshAgentConfigIntegrations, ensurePermissionToken, ensurePresentationToken, ensurePresentationMcpScript, presentationMcpScriptPath, requireNodeBin, resolveNodeBin } from './setup'
-import { parsePetBehaviorManifest } from './pet-behavior-manifest'
-import { shouldDisableDevHardwareAcceleration } from './dev-runtime'
-import { ensureDirectoryWithin, writeFileWithin } from './ipc/pet-assets-fs.ts'
-
-import { registerGrowthMaintenanceIpc } from './ipc/growth-maintenance'
-import { registerHistoryIpc } from './ipc/history'
-import { pruneCorruptCopies } from './main/db-recovery'
-import { registerProgressionIpc } from './ipc/progression'
-import { registerDesktopIpc } from './ipc/desktop'
-import { registerAppUpdateIpc } from './ipc/app-update'
-import { registerPermissionIpc } from './ipc/permission'
-import { registerAdapterIpc } from './ipc/adapters'
-import { registerProjectMcpIpc } from './ipc/project-mcp'
-import { registerOnboardingIpc } from './ipc/onboarding'
-import { configureSetupEnvironment } from './setup-environment'
-import { agentConfigEnvReady, createAgentConfigEnvironment, currentAgentConfigDirs } from './agent-config-dirs'
-import { createTurnEndWatcher, type TurnEndWatcher, type TurnEndWatcherDeps } from './main/turn-end-watcher'
-import { familyHasTranscript, locateTranscript, probeTranscript } from './transcript-turn-end'
-import { OnboardingStore } from './onboarding-state'
-import { registerProjectPetsIpc } from './ipc/project-pets'
-
-import { registerPetAssetIpc } from './ipc/pet-assets'
-import { PetImportStaging } from './pet-import.ts'
-import { isSupportedRasterImage, rasterContentType } from './pet-sprite-validation.ts'
-import { isIntegrationTarget, registerIntegrationIpc } from './ipc/integrations'
-import { registerWindowControlsIpc } from './ipc/window-controls'
-import { registerQuotaIpc } from './ipc/quota'
-import { registerPetsIpc } from './ipc/pets'
-import { registerReliabilityIpc } from './ipc/reliability'
-import { registerSessionJumpIpc } from './ipc/session-jump'
-import { takeSessionJumpContext } from './main/session-jump-runtime'
-
-import { registerPetMotionIpc } from './ipc/pet-motion'
-import { registerPetContextMenuIpc } from './ipc/pet-context-menu'
-import { t as translate } from '../src/i18n'
-
-
-
-
-import { mainState } from './main/state'
-import { appUserDataPaths } from './main/app-user-data'
-import { createShutdownCoordinator } from './main/shutdown'
-import { acquireSingleInstanceLock, relaunchApp } from './relaunch'
-import { disposeMainTimers } from './main/dispose-timers'
-import { flushMainLog, logMain, teeConsoleToLog } from './diagnostics/main-log'
-import { acquireRunMarker } from './diagnostics/session-marker'
-import type { LocalServerListenStatus } from './local-server-listen'
-import { installChildProcessGoneLogger, installCrashGuard, runStartupStep, type StartupStepResult } from './main/crash-guard'
-import { MAX_PET_IMAGE_BYTES, MAX_PET_JSON_BYTES, MAX_PET_UNCOMPRESSED_BYTES, MAX_PET_ZIP_BYTES, MAX_PET_ZIP_ENTRIES, animateBounds, applyNormalPetBounds, assertTrustedIpcSender, availablePetIds, broadcastDesktopPreferences, broadcastHistoryUpdated, broadcastPowerSaveState, clearEdgeDwell, configureSecureProtocol, createAchievementServices, createDesktopServices, createHistoryServices, createPanelWindow, createPermissionServices, isClaudePermissionRespondEnabled, createPetWindow, createPluginServices, createPresentationServices, createProgressionServices, createProjectRoutingServices, createWindowsFullscreenServices, currentDesktopPreferences, currentHistorySummary, currentPowerSaveState, displayForBounds, enabledPluginRoot, finiteNumber, getPetsJsonPath, hidePetWindow, initializePluginCatalogAutoCheck, appUpdateRuntime, isProgressionPetId, isTrustedIpcSender, normalizeIngressEvent, persistCurrentPetWindowState, persistPetBounds, petModeState, readRegularFileWithin, refreshLocalUsage, rehomePetWindowForDisplayChange, repositionVisiblePanel, safeJoin, sanitizePetId, scheduleEdgeDwell, scheduleShimejiPositionPersist, sendIntegrationTestEvent, setActiveProgressionPet, growth, dbMaintenance, historyRuntime, localPorts, nativeDialogs, petWindowModes, pluginCatalogRuntime, pluginRuntime, reloadPetRenderers, registerRuntimeDiagnostics, exportDiagnostics, serverHealthTracker, setPetWindowMode, showPanelWindow, showPetWindow, syncPluginHost, syncWindowsFullscreenTargets, unregisterPermissionHotkeys, updateDesktopPreferences, waitForIntegrationTestReceipt, scheduleEdgeRedock, listPermissionAuditEntries, clearPermissionAuditLog, toggleMiniMode, requestPanelMinimum, resetPanelSize } from './main/runtime'
-
-
-
-
-
-// CSS px height of the painted content reported by the pet renderer; the rest of the window is transparent tooltip headroom.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-// Captured before entering Edge: the window becomes a small handle, so hover/click must restore this exact snapshot.
-
-
-
-
-
-
-
+import { hookStartupMarker } from './main/early-hook-startup-marker.ts'
+import { app, BrowserWindow, ipcMain, powerMonitor, protocol, screen, session } from 'electron'
+import { agentConfigEnvReady, createAgentConfigEnvironment } from './agent-config-dirs.ts'
+import { shouldDisableDevHardwareAcceleration } from './dev-runtime.ts'
+import { flushMainLog, logMain, teeConsoleToLog } from './diagnostics/main-log.ts'
+import { acquireRunMarker } from './diagnostics/session-marker.ts'
+import { t } from './i18n.ts'
+import { refreshAgentConfigIntegrations, refreshInstalledIntegrationScripts } from './integrations/registry.ts'
+import { registerPluginViewIpc } from './ipc/plugin-view.ts'
+import { registerIpc } from './ipc/register.ts'
+import { appUserDataPaths } from './main/app-user-data.ts'
+import { installChildProcessGoneLogger, installCrashGuard } from './main/crash-guard.ts'
+import { createIpcHandlers } from './main/ipc-handlers.ts'
+import { closeSteps, runTeardown, startupSteps, stopSteps } from './main/lifecycle.ts'
+import { createMainServices } from './main/services.ts'
+import { createShutdownCoordinator } from './main/shutdown.ts'
+import { createStartupRunner } from './main/startup-runner.ts'
+import { showSystemNotice } from './main/system-notice.ts'
+import { acquireSingleInstanceLock, relaunchApp } from './relaunch.ts'
+import { configureSetupEnvironment } from './setup-environment.ts'
 
 // Installed first so a failure in any later service cannot surface Electron's native crash dialog or silently kill the tray app.
 teeConsoleToLog()
-// setup.ts reaches Electron only through this seam so the installers can also run from the CLI and tests.
+// Installers and window state reach Electron only through this seam so the installers can also run from the CLI and tests.
 // macOS／Linux 從 Dock 啟動時看不到 shell 設定檔的 CLAUDE_CONFIG_DIR 等變數，啟動就先在背景問 login shell。
 const agentConfigEnvironment = createAgentConfigEnvironment()
 void agentConfigEnvironment.ready()
@@ -229,15 +42,11 @@ const crashGuard = installCrashGuard({
     else console.warn(message)
   },
   onUserVisibleError: () => {
-    try {
-      if (!app.isReady() || !Notification.isSupported()) return
-      new Notification({ title: t('reliability.crash.toastTitle'), body: t('reliability.crash.toastBody') }).show()
-    } catch {}
+    if (app.isReady()) showSystemNotice(t('reliability.crash.toastTitle'), t('reliability.crash.toastBody'))
   },
-  onEscalate: () => { void showCrashEscalationDialog() },
+  onEscalate: () => { void offerRestartAfterCrashes() },
 })
 installChildProcessGoneLogger(app, (_level, message) => console.error(message))
-export const mainCrashGuardStats = () => crashGuard.stats()
 
 // Enforce the renderer sandbox even if a BrowserWindow option regresses; must run before app readiness.
 app.enableSandbox()
@@ -262,8 +71,47 @@ protocol.registerSchemesAsPrivileged([
   },
 ])
 
-// Fixed pane URL; the renderer never supplies a target.
-const MACOS_LOGIN_ITEMS_SETTINGS_URL = 'x-apple.systempreferences:com.apple.LoginItems-Settings.extension'
+const services = createMainServices({ hookMarker: hookStartupMarker })
+const { windows, presence, dialogs } = services
+
+const startup = createStartupRunner((level, message, detail) => {
+  console.error(message, ...(detail === undefined ? [] : [detail]))
+  logMain(level, 'startup', message)
+})
+services.diagnostics.register({
+  startup: startup.report,
+  crashGuard: crashGuard.stats,
+  previousRunUnclean: () => runMarker.previousRunUnclean,
+})
+
+const shutdown = createShutdownCoordinator({
+  // Debounced position writes must land before the stores close or the app exits.
+  flush: services.placement.flush,
+  pendingWork: services.history.pendingScan,
+  teardown: () => {
+    services.beginQuit()
+    runMarker.clear()
+    hookStartupMarker.clear()
+    runTeardown(stopSteps(services), console.error)
+    flushMainLog()
+  },
+  quit: () => app.quit(),
+  log: (message, error) => console.error(message, error),
+})
+
+const closeServices = () => runTeardown(closeSteps(services), console.error)
+
+/** `app.exit` 不會觸發 before-quit／will-quit，所以先自己走完兩段關閉。 */
+function exitNow(code: number): void {
+  shutdown.runNow()
+  closeServices()
+  app.exit(code)
+}
+
+function relaunchNow(): void {
+  relaunchApp(app)
+  exitNow(0)
+}
 
 // Async so a relaunched instance can wait for the old process to release the lock without blocking the main thread.
 const singleInstanceLock: Promise<boolean> = acquireSingleInstanceLock(
@@ -276,35 +124,19 @@ const singleInstanceLock: Promise<boolean> = acquireSingleInstanceLock(
   } else {
     // 拿到鎖就只剩本程序：接手 --relaunch 時舊實例（可能還活著）留下或沒寫的標記。
     hookStartupMarker.claim()
-    app.on('second-instance', () => {
-      showPetWindow()
-    })
+    app.on('second-instance', presence.showPet)
   }
   return acquired
 })
 
-const startupResults: StartupStepResult[] = []
-const startupLog = (level: 'error' | 'warn', message: string, detail?: unknown) => {
-  console.error(message, ...(detail === undefined ? [] : [detail]))
-  logMain(level, 'startup', message)
-}
-const startupTimings: Array<{ name: string; startMs: number; durationMs: number }> = []
-const startupStep = async (name: string, fn: () => void | Promise<void>) => {
-  const startMs = performance.now()
-  try {
-    return await runStartupStep(name, fn, startupLog, startupResults)
-  } finally {
-    const durationMs = performance.now() - startMs
-    performance.mark(`agent-pets:startup:${name}`)
-    startupTimings.push({ name, startMs: Math.round(startMs), durationMs: Math.round(durationMs * 10) / 10 })
-  }
-}
+let markIpcReady!: () => void
+const ipcReady = new Promise<void>(resolve => { markIpcReady = resolve })
 
 // Offered once per run; never relaunches on its own.
-async function showCrashEscalationDialog(): Promise<void> {
+async function offerRestartAfterCrashes(): Promise<void> {
   try {
     if (!app.isReady()) return
-    const { response } = await nativeDialogs.showMessageBox(null, {
+    const { response } = await dialogs.showMessageBox(null, {
       type: 'warning',
       title: t('reliability.crash.escalateTitle'),
       message: t('reliability.crash.escalateMessage'),
@@ -312,17 +144,13 @@ async function showCrashEscalationDialog(): Promise<void> {
       defaultId: 0,
       cancelId: 1,
     })
-    if (response === 0) {
-      relaunchApp(app)
-      shutdown.runNow()
-      app.exit(0)
-    }
+    if (response === 0) relaunchNow()
   } catch {}
 }
 
 async function showStartupFailureDialog(): Promise<void> {
   try {
-    const { response } = await nativeDialogs.showMessageBox(null, {
+    const { response } = await dialogs.showMessageBox(null, {
       type: 'error',
       title: t('reliability.startup.failedTitle'),
       message: t('reliability.startup.failedMessage'),
@@ -330,27 +158,42 @@ async function showStartupFailureDialog(): Promise<void> {
       defaultId: 0,
       cancelId: 1,
     })
-    if (response === 0) {
-      relaunchApp(app)
-      shutdown.runNow()
-      app.exit(0)
-    } else {
-      app.quit()
-    }
+    if (response === 0) relaunchNow()
+    else app.quit()
   } catch {}
+}
+
+function refreshIntegrations(): string {
+  const token = refreshInstalledIntegrationScripts(app.getVersion(), { deferAgentConfig: true })
+  // 改寫 agent 設定目錄裡的檔案要等目錄解析完，不阻塞啟動。
+  void agentConfigEnvReady().then(() => refreshAgentConfigIntegrations(app.getVersion()))
+  return token
+}
+
+function registerAllIpc(): void {
+  registerPluginViewIpc(ipcMain, () => services.plugins.suite()?.panelView ?? null)
+  registerIpc(ipcMain, {
+    pet: windows.pet,
+    panel: windows.panel,
+    isTrustedUrl: services.page.isTrustedUrl,
+  }, createIpcHandlers(services, { exit: exitNow }), ipcReady)
+}
+
+function onServicesReady(): void {
+  void services.petImport.recoverStale().catch(() => undefined)
+  markIpcReady()
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) windows.ensure()
+    else presence.showPet()
+  })
 }
 
 async function bootstrapApp(): Promise<void> {
   if (!(await singleInstanceLock)) return
 
-  registerRuntimeDiagnostics(() => startupResults.map(result => ({ name: result.name, ok: result.ok, ...startupTimings.find(timing => timing.name === result.name) })), () => crashGuard.stats(), runMarker.previousRunUnclean)
   if (runMarker.previousRunUnclean) {
     logMain('warn', 'startup', 'previous run did not exit cleanly')
-    try {
-      if (Notification.isSupported()) {
-        new Notification({ title: t('reliability.unclean.title'), body: t('reliability.unclean.body') }).show()
-      }
-    } catch {}
+    showSystemNotice(t('reliability.unclean.title'), t('reliability.unclean.body'))
   }
 
   session.defaultSession.setPermissionCheckHandler(() => false)
@@ -358,538 +201,33 @@ async function bootstrapApp(): Promise<void> {
     callback(false)
   })
 
-  await startupStep('integration-scripts', () => {
-    mainState.eventToken = refreshInstalledIntegrationScripts(app.getVersion(), { deferAgentConfig: true })
-    // 改寫 agent 設定目錄裡的檔案要等目錄解析完，不阻塞啟動。
-    void agentConfigEnvReady().then(() => refreshAgentConfigIntegrations(app.getVersion()))
-  })
-  await startupStep('adapters', () => {
-    mainState.agentAdapterRegistry = createAgentAdapterRegistry(createAgentAdapterOperations({ claudePermissionRespondEnabled: isClaudePermissionRespondEnabled }))
-    mainState.projectMcpRegistry = new ProjectMcpRegistryStore(
-      appUserDataPaths().projectMcpRegistry,
-    )
-  })
-  await startupStep('project-routing', createProjectRoutingServices)
-  let permissionToken = ''
-  let presentationToken = ''
-  await startupStep('tokens', () => {
-    permissionToken = ensurePermissionToken()
-    presentationToken = ensurePresentationToken()
-  })
-  await startupStep('protocol', configureSecureProtocol)
-  await startupStep('windows-fullscreen', createWindowsFullscreenServices)
-  await startupStep('desktop', createDesktopServices)
-  // The pet becomes visible before plugins, history or achievements so a slow disk never delays the first paint.
-  await startupStep('pet-window', createPetWindow)
-  await startupStep('plugins', createPluginServices)
-  await startupStep('fullscreen-targets', () => {
-    syncWindowsFullscreenTargets()
-    mainState.windowsFullscreenDetector?.refresh()
-  })
-  await startupStep('power-monitor', () => {
-    powerMonitor.on('resume', () => mainState.pluginHostWindow?.handleSystemResume())
-    powerMonitor.on('on-battery', broadcastPowerSaveState)
-    powerMonitor.on('on-ac', broadcastPowerSaveState)
-    broadcastPowerSaveState()
-  })
-  await startupStep('presentation', () => createPresentationServices(presentationToken))
-  await startupStep('plugin-host', async () => {
-    await syncPluginHost()
-    initializePluginCatalogAutoCheck()
-    appUpdateRuntime.initializeAutoCheck()
-  })
-  await startupStep('display-events', () => {
-    screen.on('display-added', rehomePetWindowForDisplayChange)
-    screen.on('display-removed', rehomePetWindowForDisplayChange)
-    screen.on('display-metrics-changed', rehomePetWindowForDisplayChange)
-  })
-  await startupStep('permission', () => createPermissionServices(permissionToken))
-  await startupStep('progression', createProgressionServices)
-  await startupStep('achievements', createAchievementServices)
-  await startupStep('history', createHistoryServices)
-
-  await startupStep('event-server', () => {
-  mainState.eventServer = createEventServer(
-    // 視窗關閉後變數可能尚未歸零；對已銷毀的 webContents send 會拋錯，使 onEvent（通知、XP、歷史）被整個跳過。
-    () => [mainState.petWindow, mainState.panelWindow].filter((w): w is BrowserWindow => w !== null && !w.isDestroyed()),
-    mainState.eventToken,
-    (event) => {
-      if (event.originalEvent === 'AgentPetsIntegrationTest') {
-        mainState.pendingIntegrationTests.get(event.sessionId)?.()
-      }
-      try { mainState.sessionSnapshot.record(event) } catch {}
-      try { mainState.sessionJump?.record(event, takeSessionJumpContext(event)) } catch {}
-      try {
-        mainState.desktopNotifications?.handleEvent(event)
-      } catch {
-        console.error('Desktop notification handling failed')
-      }
-      growth.handleEvent(event)
-      try {
-        const routedPetId = event.routedPetId ?? growth.activePetId()
-        // Same-turn events share one SQLite commit; the broadcast is coalesced too.
-        mainState.historyStore?.queueEvent(event, routedPetId, broadcastHistoryUpdated)
-      } catch (error) {
-        console.error('History event handling failed', error)
-      }
-    },
-    normalizeIngressEvent,
-    (() => {
-      const health = serverHealthTracker().register('event', localPorts().event)
-      return {
-        port: localPorts().event,
-        onStatus: (status: LocalServerListenStatus) => {
-          if (status.state === 'listening') hookStartupMarker.listening()
-          health.onStatus(status)
-        },
-        onPersistentFailure: (status: LocalServerListenStatus) => {
-          // 埠一直綁不上時，hook 不該再為了等它而重試。
-          hookStartupMarker.clear()
-          health.onPersistentFailure(status)
-        },
-        onHandle: health.attach,
-        // agent 沒送結束事件時（中斷、拒絕工具），由對話紀錄檔補上；走同一條事件流程。
-        onDispatcher: (dispatch: TurnEndWatcherDeps['dispatch']) => {
-          turnEndWatcher = createTurnEndWatcher({
-            now: Date.now,
-            sessions: () => mainState.sessionSnapshot.list(),
-            session: (source, sessionId) => mainState.sessionSnapshot.get(source, sessionId),
-            configDir: family => currentAgentConfigDirs()[family].path,
-            hasTranscript: familyHasTranscript,
-            locate: locateTranscript,
-            probe: probeTranscript,
-            dispatch,
-          })
-          turnEndWatcher.start()
-        },
-      }
-    })(),
-  )
-  })
-  if (!mainState.eventServer) hookStartupMarker.clear()
-
-  registerSessionJumpIpc({
-    ipcMain,
-    assertTrustedIpcSender,
-    runSessionJump: async (action, key) => mainState.sessionJump?.run(action, key) ?? { ok: false, error: 'unsupported' },
-  })
-
-  registerReliabilityIpc({
-    ipcMain,
-    isTrustedIpcSender,
-    reportRendererError: report => {
-      mainState.rendererErrorCount += 1
-      logMain('error', `renderer:${report.window}`, `${report.kind}: ${report.message}`, report.stack)
-    },
-    reloadRenderers: reloadPetRenderers,
-    assertTrustedIpcSender,
-    getPanelWindow: () => mainState.panelWindow,
-    getServerHealth: () => serverHealthTracker().snapshot(),
-    getSessionSnapshot: () => mainState.sessionSnapshot.list(),
-    exportDiagnostics,
-    retryServer: id => serverHealthTracker().retry(id),
-  })
-
-  registerPetMotionIpc({
-    ipcMain,
-    getPetWindow: () => mainState.petWindow,
-    isTrustedIpcSender,
-    clearEdgeDwell,
-    clearShimejiPersist: () => {
-      if (mainState.shimejiPersistHandle) clearTimeout(mainState.shimejiPersistHandle)
-      mainState.shimejiPersistHandle = null
-    },
-    getDragPollHandle: () => mainState.dragPollHandle,
-    setDragPollHandle: handle => { mainState.dragPollHandle = handle },
-    setInterval: (callback, delay) => setInterval(callback, delay),
-    clearInterval: handle => clearInterval(handle),
-    getCursorScreenPoint: () => screen.getCursorScreenPoint(),
-    getPetWindowMode: () => mainState.petWindowMode,
-    applyNormalPetBounds,
-    setEdgeRestoreBounds: bounds => { mainState.edgeRestoreBounds = bounds },
-    setAnchorBottomCenter: anchor => { mainState.anchorBottomCenter = anchor },
-    getPanelWindow: () => mainState.panelWindow,
-    persistCurrentPetWindowState,
-    scheduleEdgeDwell,
-    getDesktopPreferences: currentDesktopPreferences,
-    hasActivePermissionRequests: () => mainState.permissionBroker?.hasActiveRequests() ?? false,
-    currentPowerSaveState,
-    displayForBounds,
-    clampWindowBounds,
-    setNormalPetBounds: bounds => { mainState.normalPetBounds = bounds },
-    scheduleShimejiPositionPersist,
-    repositionVisiblePanel,
-    scheduleEdgeRedock,
-    smoothWalk: true,
-  })
-
-  registerPetContextMenuIpc({
-    ipcMain,
-    getPetWindow: () => mainState.petWindow,
-    isTrustedIpcSender,
-    actions: {
-      isDndEnabled: () => currentDesktopPreferences().dndEnabled,
-      setDnd: enabled => { updateDesktopPreferences({ dndEnabled: enabled }) },
-      getPetMode: () => mainState.petWindowMode,
-      toggleMiniMode,
-      openPanel: () => showPanelWindow('restore'),
-      openSettings: () => showPanelWindow('settings'),
-      hidePet: hidePetWindow,
-      quit: () => app.quit(),
-    },
-    labels: () => ({
-      dnd: translate('dnd'),
-      miniMode: translate('miniMode'),
-      openPanel: translate('openControlPanel'),
-      openSettings: translate('openSettings'),
-      hidePet: translate('hidePets'),
-      quit: translate('quit'),
-    }),
-    popup: (template, window) => { Menu.buildFromTemplate(template).popup({ window }) },
-  })
-
-  registerWindowControlsIpc({
-    ipcMain,
-    isTrustedIpcSender,
-    assertTrustedIpcSender,
-    getPetWindow: () => mainState.petWindow,
-    getPanelWindow: () => mainState.panelWindow,
-    getDesktopPreferences: currentDesktopPreferences,
-    getPetWindowMode: () => mainState.petWindowMode,
-    getNormalPetBounds: () => mainState.normalPetBounds,
-    setNormalPetBounds: value => { mainState.normalPetBounds = value },
-    getEdgeRestoreBounds: () => mainState.edgeRestoreBounds,
-    setEdgeRestoreBounds: value => { mainState.edgeRestoreBounds = value },
-    getAnchorBottomCenter: () => mainState.anchorBottomCenter,
-    setAnchorBottomCenter: value => { mainState.anchorBottomCenter = value },
-    getPetContentHeight: () => mainState.petContentHeight,
-    setPetContentHeight: value => { mainState.petContentHeight = value },
-    setPanelFullscreenAutoHidden: value => { mainState.windowsFullscreenAutoHiddenPanel = value },
-    setPanelBlurLock: lock => {
-      if (lock.pinned !== undefined) mainState.panelPinned = lock.pinned
-      if (lock.modal !== undefined) mainState.panelModalOpen = lock.modal
-    },
-    finiteNumber,
-    requestPanelMinimum,
-    resetPanelSize,
-    getDisplayWorkArea: bounds => screen.getDisplayMatching(bounds).workArea,
-    animateBounds,
-    persistPetBounds,
-    persistCurrentPetWindowState,
-    repositionVisiblePanel,
-    hidePetWindow,
-    showPanelWindow: view => showPanelWindow(view),
-    quit: () => app.quit(),
-    relaunch: () => relaunchApp(app),
-    exit: code => { shutdown.runNow(); app.exit(code) },
-    setPresentationStatus: status => { mainState.presentationStatusProjection = status },
-    updatePluginAgentStatus: status => { mainState.pluginAgentStatusController?.update(status) },
-  })
-
-  registerDesktopIpc({
-    ipcMain,
-    assertTrustedIpcSender,
-    getPanelWindow: () => mainState.panelWindow,
-    getDesktopPreferences: () => mainState.desktopPreferences,
-    getDesktopTray: () => mainState.desktopTray,
-    broadcastDesktopPreferences,
-    updateDesktopPreferences,
-    currentPowerSaveState,
-    petModeState,
-    setPetWindowMode,
-    openLoginItemsSettings: async () => {
-      if (process.platform !== 'darwin') return false
-      try {
-        await shell.openExternal(MACOS_LOGIN_ITEMS_SETTINGS_URL)
-        return true
-      } catch {
-        return false
-      }
-    },
-  })
-
-
-
-  registerAppUpdateIpc({
-    ipcMain,
-    assertTrustedIpcSender,
-    getPanelWindow: () => mainState.panelWindow,
-    getState: appUpdateRuntime.getState,
-    setEnabled: appUpdateRuntime.setEnabled,
-    checkNow: appUpdateRuntime.checkNow,
-    openRelease: appUpdateRuntime.openRelease,
-  })
-
-  registerProgressionIpc({
-    ipcMain,
-    assertTrustedIpcSender,
-    isProgressionPetId,
-    setActiveProgressionPet,
-    getProgressionStore: () => mainState.progressionStore,
-    getAchievementStore: () => mainState.achievementStore,
-  })
-
-  registerGrowthMaintenanceIpc({
-    ipcMain,
-    assertTrustedIpcSender,
-    getPanelWindow: () => mainState.panelWindow,
-    resetGrowth: growth.resetGrowth,
-    runDbMaintenance: dbMaintenance.run,
-  })
-
-  registerPermissionIpc({
-    ipcMain,
-    assertTrustedIpcSender,
-    getPetWindow: () => mainState.petWindow,
-    getPanelWindow: () => mainState.panelWindow,
-    getPermissionBroker: () => mainState.permissionBroker,
-    listAudit: limit => listPermissionAuditEntries(limit),
-    clearAudit: () => clearPermissionAuditLog(),
-  })
-
-  registerAdapterIpc({
-    ipcMain,
-    assertTrustedIpcSender,
-    getPanelWindow: () => mainState.panelWindow,
-    getPetWindow: () => mainState.petWindow,
-    getAgentAdapterRegistry: () => mainState.agentAdapterRegistry,
-  })
-
-  registerQuotaIpc({
-    ipcMain,
-    assertTrustedIpcSender,
-    getQuotaUsage,
-    getHistoryStore: () => mainState.historyStore,
-    broadcastHistoryUpdated,
-    getWindows: () => [mainState.petWindow, mainState.panelWindow],
-    logError: (message, error) => console.error(message, error),
-  })
-
-  registerHistoryIpc({
-    ipcMain,
-    assertTrustedIpcSender,
-    getPanelWindow: () => mainState.panelWindow,
-    getHistoryStore: () => mainState.historyStore,
-    refreshLocalUsage,
-    currentHistorySummary,
-    broadcastHistoryUpdated,
-    onHistoryCleared: () => pruneCorruptCopies(appUserDataPaths().history, 0),
-    documentsPath: () => app.getPath('documents'),
-    joinPath: join,
-    showSaveDialog: (window, options) => nativeDialogs.showSaveDialog(window, options),
-    writeJsonAtomic,
-    writeTextFile: (filePath, text) => fs.writeFileSync(filePath, text, { encoding: 'utf8', mode: 0o600 }),
-    revealPath: filePath => shell.showItemInFolder(filePath),
-    growthExport: petId => ({
-      progression: mainState.progressionStore?.getSnapshot(petId) ?? null,
-      achievements: (mainState.achievementStore?.getSnapshot(petId, mainState.progressionStore?.getSnapshot(petId))
-        .achievements ?? []).filter(item => item.unlocked).map(item => ({ id: item.id, unlockedAt: item.unlockedAt ?? null })),
-    }),
-    activePetId: () => mainState.progressionStore?.getActivePetId() ?? null,
-  })
-
-  registerIntegrationIpc({
-    ipcMain,
-    assertTrustedIpcSender,
-    getPanelWindow: () => mainState.panelWindow,
-    sendIntegrationTestEvent,
-    waitForIntegrationTestReceipt,
-    installIntegration,
-    uninstallIntegration,
-    isIntegrationTarget,
-    agentConfigReady: agentConfigEnvReady,
-  })
-
-  registerProjectPetsIpc({
-    ipcMain,
-    assertTrustedIpcSender,
-    getPanelWindow: () => mainState.panelWindow,
-    getPetWindow: () => mainState.petWindow,
-    getStore: () => mainState.projectRoutingStore,
-    availablePetIds,
-    isDialogOpen: () => nativeDialogs.isOpen(),
-    showOpenDialog: (window, options) => nativeDialogs.showOpenDialog(window, options),
-    chooseProjectPetTitle: () => t('chooseProjectPet'),
-    chooseProjectPetHelp: () => t('chooseProjectPetHelp'),
-    logError: (message, error) => console.error(message, error),
-  })
-
-  const onboardingStore = new OnboardingStore(appUserDataPaths().onboarding)
-  registerOnboardingIpc({
-    ipcMain,
-    assertTrustedIpcSender: event => assertTrustedIpcSender(event),
-    getStore: () => onboardingStore,
-  })
-
-  registerProjectMcpIpc({
-    ipcMain,
-    assertTrustedIpcSender,
-    getPanelWindow: () => mainState.panelWindow,
-    getPetWindow: () => mainState.petWindow,
-    isDialogOpen: () => nativeDialogs.isOpen(),
-    showOpenDialog: (window, options) => nativeDialogs.showOpenDialog(window, options),
-    ensurePresentationMcpScript,
-    installOptions: (write) => ({ nodeExecutable: write ? requireNodeBin() : resolveNodeBin(), bridgePath: presentationMcpScriptPath() }),
-    getRegistry: () => mainState.projectMcpRegistry,
-    getLocale: () => currentDesktopPreferences().locale,
-    installProjectMcp,
-    planProjectMcp,
-    removeProjectMcp,
-  })
-
-  registerPetsIpc({
-    ipcMain,
-    assertTrustedIpcSender,
-    fs: fs.promises,
-    path,
-    builtinPetsPath: getPetsJsonPath,
-    customPetsPath: hookScriptDeployPath,
-    parseBehaviorManifest: parsePetBehaviorManifest,
-    sanitizePetId,
-    safeJoin,
-    pluginsEnabled: () => mainState.pluginPreferencesSnapshot?.pluginsEnabled === true,
-    pluginContexts: () => mainState.pluginRuntimeContexts,
-    enabledPluginRoot,
-    createPluginSkinPetId,
-    readRegularFileWithin,
-    rasterContentType,
-    pluginSkinImageMaxBytes: PLUGIN_ARCHIVE_SKIN_IMAGE_MAX_BYTES,
-    locale: () => locale.value,
-    pluginVersion: pluginId => mainState.pluginRegistry?.list().find(entry => entry.id === pluginId)?.currentVersion ?? '',
-  })
-
-  mainState.petImport = new PetImportStaging({
-    root: hookScriptDeployPath(),
-    sanitizePetId,
-    builtinPetIds: async () => {
-      const raw = JSON.parse(await fs.promises.readFile(getPetsJsonPath(), 'utf-8')) as unknown
-      return Array.isArray(raw) ? raw.flatMap(pet => (pet && typeof pet.id === 'string' ? [pet.id] : [])) : []
-    },
-  })
-  void mainState.petImport.recoverStale().catch(() => undefined)
-  registerPetAssetIpc({
-    ipcMain,
-    assertTrustedIpcSender,
-    getPanelWindow: () => mainState.panelWindow,
-    getPetWindow: () => mainState.petWindow,
-    showOpenDialog: (window, options) => nativeDialogs.showOpenDialog(window, options),
-    customPetsRoot: hookScriptDeployPath,
-    safeJoin,
-    sanitizePetId,
-    ensureDir: directory => ensureDirectoryWithin(hookScriptDeployPath(), directory),
-    writeFileEnsured: (filePath, contents) => writeFileWithin(hookScriptDeployPath(), filePath, contents),
-    parsePetBehaviorManifest,
-    isSupportedRasterImage,
-    petImport: mainState.petImport!,
-    fs: fs.promises,
-    path,
-    customPetDescription: () => t('customPet'),
-    maxPetZipBytes: MAX_PET_ZIP_BYTES,
-    maxPetZipEntries: MAX_PET_ZIP_ENTRIES,
-    maxPetUncompressedBytes: MAX_PET_UNCOMPRESSED_BYTES,
-    maxPetJsonBytes: MAX_PET_JSON_BYTES,
-    maxPetImageBytes: MAX_PET_IMAGE_BYTES,
-  })
-
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createPetWindow()
-      createPanelWindow()
-    } else {
-      showPetWindow()
-    }
-  })
-
-  // Created last so the second renderer does not compete with the pet's first paint; ensureDesktopWindows() creates it on demand and every consumer tolerates null.
-  await startupStep('panel-window', createPanelWindow)
-  syncWindowsFullscreenTargets()
-  if (startupResults.some(result => !result.ok)) {
-    // Services start independently; only offer retry/quit when nothing visible could be created.
-    if (!mainState.petWindow) await showStartupFailureDialog()
-  }
+  await startup.run(startupSteps(services, {
+    electron: { protocol, powerMonitor, screen },
+    refreshIntegrations,
+    registerIpc: registerAllIpc,
+    afterServices: onServicesReady,
+  }))
+  // Services start independently; only offer retry/quit when nothing visible could be created.
+  if (!windows.pet()) await showStartupFailureDialog()
 }
 
 app.whenReady().then(bootstrapApp).catch(async error => {
-  startupLog('error', 'Application bootstrap failed', error)
+  markIpcReady()
+  startup.log('error', 'Application bootstrap failed', error)
   hookStartupMarker.clear()
   try {
-    if (!mainState.petWindow) createPetWindow()
+    windows.createPet()
   } catch (windowError) {
-    startupLog('error', 'Fallback pet window failed', windowError)
+    startup.log('error', 'Fallback pet window failed', windowError)
   }
   await showStartupFailureDialog()
 })
 
-function teardownMainServices(): void {
-  mainState.isQuitting = true
-  runMarker.clear()
-  hookStartupMarker.clear()
-  flushMainLog()
-  pluginRuntime.dispose()
-  mainState.windowsFullscreenDetector?.stop()
-  mainState.windowsFullscreenDetector = null
-  if (mainState.panelBlurHideHandle) clearTimeout(mainState.panelBlurHideHandle)
-  mainState.panelBlurHideHandle = null
-  mainState.windowsFullscreenAutoHiddenPet = false
-  mainState.windowsFullscreenAutoHiddenPanel = false
-  historyRuntime.dispose()
-  pluginCatalogRuntime.dispose()
-  appUpdateRuntime.dispose()
-  if (mainState.localUsageScanTimer) clearInterval(mainState.localUsageScanTimer)
-  mainState.localUsageScanTimer = null
-  mainState.localUsageReader = null
-  mainState.localUsageScanPromise = null
-  mainState.presentationController?.clear()
-  mainState.permissionBroker?.shutdown()
-  growth.dispose()
-  mainState.historyStore?.close()
-  mainState.historyStore = null
-  mainState.projectRoutingStore?.close()
-  mainState.projectRoutingStore = null
-  petWindowModes.dispose()
-  disposeMainTimers(mainState)
-}
-
-const shutdown = createShutdownCoordinator({
-  // Debounced position writes must land before the stores close or the app exits.
-  flush: () => {
-    if (mainState.persistBoundsHandle || mainState.shimejiPersistHandle) persistCurrentPetWindowState()
-  },
-  pendingWork: () => mainState.localUsageScanPromise,
-  teardown: teardownMainServices,
-  quit: () => app.quit(),
-  log: (message, error) => console.error(message, error),
-})
-
 app.on('before-quit', event => {
-  mainState.isQuitting = true
+  services.beginQuit()
   shutdown.onBeforeQuit(event)
 })
-
-app.on('will-quit', () => {
-  unregisterPermissionHotkeys()
-  mainState.permissionRelay?.shutdown()
-  mainState.permissionRelay = null
-  mainState.permissionBroker = null
-  mainState.permissionAdapterServer?.closeAllConnections?.()
-  mainState.permissionAdapterServer?.close()
-  mainState.permissionAdapterServer = null
-  mainState.desktopNotifications?.destroy()
-  mainState.desktopNotifications = null
-  mainState.desktopTray?.destroy()
-  mainState.desktopTray = null
-  mainState.presentationMcpServer?.closeAllConnections?.()
-  mainState.presentationMcpServer?.close()
-  mainState.presentationMcpServer = null
-  mainState.presentationController = null
-  turnEndWatcher?.stop()
-  turnEndWatcher = null
-  mainState.eventServer?.closeAllConnections?.()
-  mainState.eventServer?.close()
-  mainState.eventServer = null
-})
-
-let turnEndWatcher: TurnEndWatcher | null = null
+app.on('will-quit', closeServices)
 
 // Agent Pets is a tray application on every supported desktop platform.
 // Hiding or closing its windows must not stop hooks or background status.

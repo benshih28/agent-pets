@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createAgentStoreHarness, START_TIME } from './support/agent-store-harness.mts'
+import { createAgentStoreHarness } from './support/agent-store-harness.mts'
+import { START_TIME } from './support/tracked-timers.mts'
 const { setLocale } = await import('../src/i18n.ts')
 const { useQuotaFormat } = await import('../src/composables/useQuotaFormat.ts')
 

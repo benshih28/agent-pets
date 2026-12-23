@@ -1,18 +1,21 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { t, type TranslationKey } from '@/i18n'
-import type { DbMaintenanceResult, DbMaintenanceSuccess, GrowthResetResult } from '@/types/growth-maintenance'
-import { formatBytes } from '@/utils/bytes-format'
-import Button from '@/components/ui/Button.vue'
-import Card from '@/components/ui/Card.vue'
-import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
+import { backend } from '#src/backend.ts'
+import { t } from '#src/i18n.ts'
+import type { TranslationKey } from '#shared/i18n.ts'
+import type { DbMaintenanceResult, DbMaintenanceSuccess, GrowthResetResult } from '#shared/types/growth-maintenance.ts'
+import { useBusyTask } from '#src/composables/useBusyTask.ts'
+import { formatBytes } from '#src/utils/bytes-format.ts'
+import Button from '#src/components/ui/Button.vue'
+import Card from '#src/components/ui/Card.vue'
+import ConfirmDialog from '#src/components/ui/ConfirmDialog.vue'
 
 const confirmReset = ref(false)
-const resetting = ref(false)
+const { busy: resetting, run: runReset } = useBusyTask(false)
 const resetMessage = ref('')
 const resetFailed = ref(false)
 
-const compacting = ref(false)
+const { busy: compacting, run: runCompact } = useBusyTask(false)
 const compactResult = ref<DbMaintenanceSuccess | null>(null)
 const compactMessage = ref('')
 
@@ -27,36 +30,30 @@ const COMPACT_ERRORS: Record<string, TranslationKey> = {
   rate_limited: 'growth.maintenanceRateLimited',
 }
 
-async function performReset(): Promise<void> {
+function performReset(): Promise<void> {
   confirmReset.value = false
-  if (resetting.value) return
-  resetting.value = true
-  resetMessage.value = ''
-  try {
+  return runReset(true, async () => {
+    resetMessage.value = ''
     // 確認後才向主程序申請一次性 token。
-    const armed = await window.electronAPI?.armGrowthReset()
+    const armed = await backend()?.armGrowthReset()
     const result: GrowthResetResult | undefined = armed?.ok
-      ? await window.electronAPI?.resetGrowth(armed.token)
+      ? await backend()?.resetGrowth(armed.token)
       : armed
     resetFailed.value = !result?.ok
     resetMessage.value = result?.ok
       ? t('growth.resetDone')
       : t(RESET_ERRORS[result?.error ?? ''] ?? 'growth.resetFailed')
-  } catch {
+  }, () => {
     resetFailed.value = true
     resetMessage.value = t('growth.resetFailed')
-  } finally {
-    resetting.value = false
-  }
+  })
 }
 
-async function compactDatabases(): Promise<void> {
-  if (compacting.value) return
-  compacting.value = true
-  compactResult.value = null
-  compactMessage.value = ''
-  try {
-    const result: DbMaintenanceResult | undefined = await window.electronAPI?.runDbMaintenance()
+function compactDatabases(): Promise<void> {
+  return runCompact(true, async () => {
+    compactResult.value = null
+    compactMessage.value = ''
+    const result: DbMaintenanceResult | undefined = await backend()?.runDbMaintenance()
     if (result?.ok) compactResult.value = result
     else if (result?.error === 'insufficient_space') {
       compactMessage.value = t('growth.compactInsufficientSpace', {
@@ -64,11 +61,7 @@ async function compactDatabases(): Promise<void> {
         available: formatBytes(result.availableBytes),
       })
     } else compactMessage.value = t(COMPACT_ERRORS[result?.error ?? ''] ?? 'growth.compactFailed')
-  } catch {
-    compactMessage.value = t('growth.compactFailed')
-  } finally {
-    compacting.value = false
-  }
+  }, () => { compactMessage.value = t('growth.compactFailed') })
 }
 
 const compactSummary = computed(() => {

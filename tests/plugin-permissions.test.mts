@@ -3,8 +3,8 @@ import test from 'node:test'
 import {
   groupPermissionUnits, installAcknowledgementReasons, parsePermissionUnit, permissionUnitsOfPlan, shouldFocusCancelOnInstall,
 } from '../src/utils/plugin-permissions.ts'
-import { nextTrapIndex } from '../src/utils/focus-trap.ts'
-import type { PluginLocalizedText, PluginSkinContribution } from '../src/types/plugin.ts'
+import { nextTrapIndex } from '../src/composables/useDialogA11y.ts'
+import type { PluginLocalizedText, PluginSkinContribution } from '#shared/types/plugin.ts'
 
 const text: PluginLocalizedText = { 'zh-TW': 'x', 'en-US': 'x' }
 
@@ -88,7 +88,7 @@ test('every unit a manifest can produce is a known permission with copy in both 
   assert.equal(units.length, 15)
   for (const unit of units) assert.equal(parsePermissionUnit(unit).known, true, `${unit} should be known`)
   for (const locale of ['zh-TW', 'en-US']) {
-    const catalog = JSON.parse(readFileSync(new URL(`../src/locales/${locale}.json`, import.meta.url), 'utf8')) as Record<string, string>
+    const catalog = JSON.parse(readFileSync(new URL(`../shared/locales/${locale}.json`, import.meta.url), 'utf8')) as Record<string, string>
     for (const key of [
       'pluginPermissionNetwork', 'pluginPermissionLinks', 'pluginPermissionStorage', 'pluginPermissionAgentStatus', 'pluginPermissionSchedule',
       'pluginPermissionSecret', 'pluginPermissionFeed', 'pluginPermissionReaction', 'pluginPermissionPanel', 'pluginPermissionCommands',

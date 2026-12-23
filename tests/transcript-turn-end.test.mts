@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import {
@@ -10,7 +9,7 @@ import {
   probeTranscript,
   turnEndFromTail,
 } from '../electron/transcript-turn-end.ts'
-import { removeTempTree } from './support/temp-dir.mts'
+import { tempDirectory } from './support/temp-dir.mts'
 
 const jsonl = (...records: unknown[]) => records.map(record => JSON.stringify(record)).join('\n') + '\n'
 const at = (iso: string) => Date.parse(iso)
@@ -106,36 +105,28 @@ test('unreadable input is treated as still running', () => {
   assert.equal(familyHasTranscript('opencode'), false)
 })
 
-function tempDir(): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-transcript-'))
-}
+test('locate finds the Claude and Codex files from the config folder and the session id only', async (t) => {
+  const home = tempDirectory(t, 'agent-pets-transcript-')
+  const claudeId = '291b53e3-8c8c-4a53-982e-469bc66bcb1d'
+  const claudeFile = path.join(home, 'projects', 'C--work-demo', `${claudeId}.jsonl`)
+  fs.mkdirSync(path.dirname(claudeFile), { recursive: true })
+  fs.mkdirSync(path.join(home, 'projects', 'C--other'), { recursive: true })
+  fs.writeFileSync(claudeFile, '')
+  assert.equal(await locateTranscript('claude', home, claudeId), claudeFile)
+  assert.equal(await locateTranscript('claude', home, '00000000-0000-0000-0000-000000000000'), null)
 
-test('locate finds the Claude and Codex files from the config folder and the session id only', async () => {
-  const home = tempDir()
-  try {
-    const claudeId = '291b53e3-8c8c-4a53-982e-469bc66bcb1d'
-    const claudeFile = path.join(home, 'projects', 'C--work-demo', `${claudeId}.jsonl`)
-    fs.mkdirSync(path.dirname(claudeFile), { recursive: true })
-    fs.mkdirSync(path.join(home, 'projects', 'C--other'), { recursive: true })
-    fs.writeFileSync(claudeFile, '')
-    assert.equal(await locateTranscript('claude', home, claudeId), claudeFile)
-    assert.equal(await locateTranscript('claude', home, '00000000-0000-0000-0000-000000000000'), null)
-
-    const codexId = '01a1c835-aa5f-7711-b91c-41bdd5d8588b'
-    const older = path.join(home, 'sessions', '2026', '11', '10')
-    const newer = path.join(home, 'sessions', '2026', '11', '11')
-    fs.mkdirSync(older, { recursive: true })
-    fs.mkdirSync(newer, { recursive: true })
-    fs.mkdirSync(path.join(home, 'sessions', 'not-a-date'), { recursive: true })
-    fs.writeFileSync(path.join(older, `rollout-2026-11-10T08-00-00-${codexId}.jsonl`), '')
-    fs.writeFileSync(path.join(newer, 'rollout-2026-11-11T09-00-00-11111111-2222-3333-4444-555555555555.jsonl'), '')
-    assert.equal(await locateTranscript('codex', home, codexId), path.join(older, `rollout-2026-11-10T08-00-00-${codexId}.jsonl`))
-    assert.equal(await locateTranscript('codex', home, '99999999-0000-0000-0000-000000000000'), null)
-    assert.equal(await locateTranscript('opencode', home, codexId), null)
-    assert.equal(await locateTranscript('claude', path.join(home, 'missing'), claudeId), null)
-  } finally {
-    removeTempTree(home)
-  }
+  const codexId = '01a1c835-aa5f-7711-b91c-41bdd5d8588b'
+  const older = path.join(home, 'sessions', '2026', '11', '10')
+  const newer = path.join(home, 'sessions', '2026', '11', '11')
+  fs.mkdirSync(older, { recursive: true })
+  fs.mkdirSync(newer, { recursive: true })
+  fs.mkdirSync(path.join(home, 'sessions', 'not-a-date'), { recursive: true })
+  fs.writeFileSync(path.join(older, `rollout-2026-11-10T08-00-00-${codexId}.jsonl`), '')
+  fs.writeFileSync(path.join(newer, 'rollout-2026-11-11T09-00-00-11111111-2222-3333-4444-555555555555.jsonl'), '')
+  assert.equal(await locateTranscript('codex', home, codexId), path.join(older, `rollout-2026-11-10T08-00-00-${codexId}.jsonl`))
+  assert.equal(await locateTranscript('codex', home, '99999999-0000-0000-0000-000000000000'), null)
+  assert.equal(await locateTranscript('opencode', home, codexId), null)
+  assert.equal(await locateTranscript('claude', path.join(home, 'missing'), claudeId), null)
 })
 
 test('a session id that could change the path is refused before the file system is touched', async () => {
@@ -148,30 +139,26 @@ test('a session id that could change the path is refused before the file system 
   assert.equal(touched, 0)
 })
 
-test('probe reads only the tail, reports unchanged files, and fails closed', async () => {
-  const dir = tempDir()
-  try {
-    const file = path.join(dir, 'session.jsonl')
-    fs.writeFileSync(file, jsonl(claudeAssistant('2026-11-10T08:00:00.000Z')))
-    const first = await probeTranscript('claude', file)
-    assert.equal(first?.turnEnd, null)
+test('probe reads only the tail, reports unchanged files, and fails closed', async (t) => {
+  const dir = tempDirectory(t, 'agent-pets-transcript-')
+  const file = path.join(dir, 'session.jsonl')
+  fs.writeFileSync(file, jsonl(claudeAssistant('2026-11-10T08:00:00.000Z')))
+  const first = await probeTranscript('claude', file)
+  assert.equal(first?.turnEnd, null)
 
-    assert.equal((await probeTranscript('claude', file, first!.fingerprint))?.turnEnd, 'unchanged')
+  assert.equal((await probeTranscript('claude', file, first!.fingerprint))?.turnEnd, 'unchanged')
 
-    fs.appendFileSync(file, jsonl(claudeInterrupt('2026-11-10T08:00:05.000Z')))
-    const second = await probeTranscript('claude', file, first!.fingerprint)
-    assert.deepEqual(second?.turnEnd, { endedAt: at('2026-11-10T08:00:05.000Z'), reason: 'interrupted' })
-    assert.ok(second!.fingerprint.size > first!.fingerprint.size)
+  fs.appendFileSync(file, jsonl(claudeInterrupt('2026-11-10T08:00:05.000Z')))
+  const second = await probeTranscript('claude', file, first!.fingerprint)
+  assert.deepEqual(second?.turnEnd, { endedAt: at('2026-11-10T08:00:05.000Z'), reason: 'interrupted' })
+  assert.ok(second!.fingerprint.size > first!.fingerprint.size)
 
-    const big = path.join(dir, 'big.jsonl')
-    const filler = jsonl(claudeUser('2026-11-10T07:00:00.000Z', 'x'.repeat(1024)))
-    fs.writeFileSync(big, filler.repeat(Math.ceil((TRANSCRIPT_TAIL_BYTES * 2) / filler.length)) + jsonl(codexEvent('2026-11-04T03:23:52.669Z', 'turn_aborted')))
-    assert.deepEqual((await probeTranscript('codex', big))?.turnEnd, { endedAt: at('2026-11-04T03:23:52.669Z'), reason: 'interrupted' })
-    assert.equal((await probeTranscript('claude', big))?.turnEnd, null)
+  const big = path.join(dir, 'big.jsonl')
+  const filler = jsonl(claudeUser('2026-11-10T07:00:00.000Z', 'x'.repeat(1024)))
+  fs.writeFileSync(big, filler.repeat(Math.ceil((TRANSCRIPT_TAIL_BYTES * 2) / filler.length)) + jsonl(codexEvent('2026-11-04T03:23:52.669Z', 'turn_aborted')))
+  assert.deepEqual((await probeTranscript('codex', big))?.turnEnd, { endedAt: at('2026-11-04T03:23:52.669Z'), reason: 'interrupted' })
+  assert.equal((await probeTranscript('claude', big))?.turnEnd, null)
 
-    assert.equal(await probeTranscript('claude', path.join(dir, 'missing.jsonl')), null)
-    assert.equal(await probeTranscript('claude', dir), null)
-  } finally {
-    removeTempTree(dir)
-  }
+  assert.equal(await probeTranscript('claude', path.join(dir, 'missing.jsonl')), null)
+  assert.equal(await probeTranscript('claude', dir), null)
 })

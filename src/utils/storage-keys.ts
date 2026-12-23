@@ -1,14 +1,14 @@
 // key 字串是使用者既有偏好的位置，改名等於清掉所有人的設定；`tests/storage-keys.test.mts` 固定完整清單。
 // 解析規則逐一照搬自各呼叫點的舊實作（含「無效值回退預設」的細節差異），不是統一後的新規則。
 // Node 測試會直接載入本檔，所以執行期 import 只用相對路徑。
-import { isAgentFamilyKey } from '../types/agent.ts'
-import { deepFreeze } from '../types/freeze.ts'
-import { HISTORY_RANGE_OPTIONS, type HistoryRangeDays } from '../types/history.ts'
-import { DEFAULT_LOCALE, isAppLocale, type AppLocale } from '../types/locale.ts'
-import { isPetThemePreference, isThemePreference, type PetThemePreference, type ThemePreference } from '../types/theme.ts'
-import { parseStoredDashboardTab } from './plugin-tabs.ts'
-import { DEFAULT_SETTINGS_GROUP, isSettingsGroupId, type SettingsGroupId } from './settingsRegistry.ts'
-import { DEFAULT_PET_ID } from './pet-id.ts'
+import { isAgentFamilyKey } from '#shared/types/agent.ts'
+import { deepFreeze } from '#shared/types/freeze.ts'
+import { HISTORY_RANGE_OPTIONS, type HistoryRangeDays } from '#shared/types/history.ts'
+import { DEFAULT_LOCALE, isAppLocale, type AppLocale } from '#shared/types/locale.ts'
+import { isPetThemePreference, isThemePreference, type PetThemePreference, type ThemePreference } from '#src/types/theme.ts'
+import { parseStoredDashboardTab } from '#src/utils/plugin-tabs.ts'
+import { DEFAULT_SETTINGS_GROUP, isSettingsGroupId, type SettingsGroupId } from '#src/utils/settingsRegistry.ts'
+import { DEFAULT_PET_ID } from '#shared/utils/pet-id.ts'
 
 export { DEFAULT_PET_ID }
 
@@ -116,7 +116,7 @@ export const STORAGE_KEYS = deepFreeze({
   patCount: defineStorageKey({ key: 'agent-pet-pat', parse: parsePatCount, serialize: ({ day, count }: PatCount) => `${day}:${count}`, sync: false }),
 
   // 主程序的偏好送到之前的快取；只有 '1' 算開，與 SOUND_DEFAULTS.soundEnabled 的關一致。
-  sound: defineStorageKey({ key: 'agent-pet-sound', parse: onlyOne, serialize: flag, sync: true }),
+  sound: defineStorageKey({ key: 'agent-pet-sound', parse: onlyOne, serialize: flag, sync: false }),
   reactions: defineStorageKey({ key: 'agent-pet-fx', parse: notZero, serialize: flag, sync: true }),
   bubble: defineStorageKey({ key: 'agent-pet-bubble', parse: notZero, serialize: flag, sync: true }),
   // 這兩個開關沒有存值時的啟動預設看舊的 fx／bubble（`readPetFeedbackDefaults`）；

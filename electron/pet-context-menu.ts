@@ -1,5 +1,5 @@
 import type { MenuItemConstructorOptions } from 'electron'
-import type { PetWindowMode } from '../src/types/pet-window'
+import type { PetWindowMode } from '#shared/types/pet-window.ts'
 
 export interface PetContextMenuActions {
   isDndEnabled(): boolean

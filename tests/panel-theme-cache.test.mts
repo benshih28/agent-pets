@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict'
 import * as fs from 'node:fs'
-import * as os from 'node:os'
 import * as path from 'node:path'
 import test from 'node:test'
 import { canonicalJson, PANEL_THEME_CACHE_MAX_ENTRIES, panelThemeContentHash, PanelThemeResolveCache } from '../electron/main/panel-theme-cache.ts'
 import { PanelThemeRuntime } from '../electron/main/panel-theme-runtime.ts'
 import { parsePluginManifest } from '../electron/plugin-manifest.ts'
-import { resolvePanelThemes } from '../electron/plugin-panel-themes.ts'
+import { resolvePanelThemes } from '#shared/panel-theme/panel-themes.ts'
 import { DARK_COLORS, LIGHT_COLORS, manifest, theme } from './support/panel-theme-fixtures.mts'
-import { removeTempTree } from './support/temp-dir.mts'
+import { tempDirectory } from './support/temp-dir.mts'
 
 function countingCache(maxEntries?: number) {
   let calls = 0
@@ -60,45 +59,41 @@ test('retain drops entries of removed or replaced plugins and the cache never ex
   assert.equal(bounded.size, PANEL_THEME_CACHE_MAX_ENTRIES)
 })
 
-test('the runtime revalidates a same-version update, drops removed plugins and keeps validation off the hot path', () => {
-  const userData = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agent-pets-panel-theme-cache-')))
-  try {
-    const { cache, calls } = countingCache()
-    const runtime = new PanelThemeRuntime({
-      userDataDirectory: userData,
-      pluginRoot: (pluginId, version) => path.join(userData, 'plugins', pluginId, version),
-      readRegularFileWithin: async () => null,
-      send: () => {},
-      sendPetStatus: () => {},
-      rendererOrigin: () => 'agent-pets://app',
-      sendPluginTheme: () => {},
-      schedulePluginTheme: callback => callback(),
-      salt: new Uint8Array(32).fill(3),
-      resolveCache: cache,
-    })
-    const parse = (accent: string) => {
-      const parsed = parsePluginManifest(manifest([theme({ modes: { light: { colors: { ...LIGHT_COLORS, accent } }, dark: { colors: DARK_COLORS } } })]))
-      if (!parsed.ok) throw new Error(parsed.error)
-      return parsed.manifest
-    }
-    const sync = (pluginManifest: ReturnType<typeof parse> | null) => runtime.sync({
-      registry: pluginManifest ? [{ id: 'theme-pack', currentVersion: '1.0.0', status: 'enabled' }] : [],
-      contexts: new Map(pluginManifest ? [['theme-pack', { manifest: pluginManifest, enabled: true, pluginsEnabled: true }]] : []),
-      pluginsEnabled: true,
-    })
-    const original = parse('#1f7a80')
-    sync(original)
-    sync(original)
-    sync(original)
-    assert.equal(calls(), 1, 'repeated syncs reuse the cached validation')
-    sync(parse('#1b6d72'))
-    assert.equal(calls(), 2)
-    assert.equal(runtime.getState().themes[0]!.modes.light!.properties['--organic-accent'], 'rgb(27 109 114 / 1)')
-    assert.equal(cache.size, 1, 'the replaced content is dropped')
-    sync(null)
-    assert.equal(cache.size, 0, 'a removed plugin leaves nothing behind')
-    assert.equal(runtime.getState().themes.length, 0)
-  } finally {
-    removeTempTree(userData)
+test('the runtime revalidates a same-version update, drops removed plugins and keeps validation off the hot path', (t) => {
+  const userData = fs.realpathSync(tempDirectory(t, 'agent-pets-panel-theme-cache-'))
+  const { cache, calls } = countingCache()
+  const runtime = new PanelThemeRuntime({
+    userDataDirectory: userData,
+    pluginRoot: (pluginId, version) => path.join(userData, 'plugins', pluginId, version),
+    readRegularFileWithin: async () => null,
+    send: () => {},
+    sendPetStatus: () => {},
+    rendererOrigin: () => 'agent-pets://app',
+    sendPluginTheme: () => {},
+    schedulePluginTheme: callback => callback(),
+    salt: new Uint8Array(32).fill(3),
+    resolveCache: cache,
+  })
+  const parse = (accent: string) => {
+    const parsed = parsePluginManifest(manifest([theme({ modes: { light: { colors: { ...LIGHT_COLORS, accent } }, dark: { colors: DARK_COLORS } } })]))
+    if (!parsed.ok) throw new Error(parsed.error)
+    return parsed.manifest
   }
+  const sync = (pluginManifest: ReturnType<typeof parse> | null) => runtime.sync({
+    registry: pluginManifest ? [{ id: 'theme-pack', currentVersion: '1.0.0', status: 'enabled' }] : [],
+    contexts: new Map(pluginManifest ? [['theme-pack', { manifest: pluginManifest, enabled: true, pluginsEnabled: true }]] : []),
+    pluginsEnabled: true,
+  })
+  const original = parse('#1f7a80')
+  sync(original)
+  sync(original)
+  sync(original)
+  assert.equal(calls(), 1, 'repeated syncs reuse the cached validation')
+  sync(parse('#1b6d72'))
+  assert.equal(calls(), 2)
+  assert.equal(runtime.getState().themes[0]!.modes.light!.properties['--organic-accent'], 'rgb(27 109 114 / 1)')
+  assert.equal(cache.size, 1, 'the replaced content is dropped')
+  sync(null)
+  assert.equal(cache.size, 0, 'a removed plugin leaves nothing behind')
+  assert.equal(runtime.getState().themes.length, 0)
 })
