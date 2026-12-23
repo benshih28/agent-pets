@@ -44,6 +44,8 @@ export interface PermissionService {
   hasAttention(): boolean
   /** 同步畫面、通知圖示與熱鍵；同一輪事件裡的變更會先全部套用。 */
   scheduleSync(): void
+  /** 寵物泡泡回報使用者正看得到、且可以按的請求；熱鍵只替這一筆註冊。 */
+  reportShown(requestId: string | null): void
   isClaudeRespondEnabled(): boolean
   applyClaudeRespond(preferences: DesktopPreferences): void
   hasRecentRequest(source: string, sessionId: string): boolean
@@ -59,6 +61,7 @@ export function createPermissionService(deps: PermissionServiceDeps): Permission
   let relay: PermissionAdapterRelay | null = null
   let server: Server | null = null
   let requestCount = 0
+  let shownRequestId: string | null = null
   // 快取：權限伺服器每個請求都要查，不能每次讀偏好（或系統登入項目）。
   let claudeRespondEnabled = false
   const hotkeys = new PermissionHotkeys({
@@ -83,13 +86,19 @@ export function createPermissionService(deps: PermissionServiceDeps): Permission
     if (toggled) deps.onAttentionToggled()
     deps.onRequestsChanged(listed)
     const hotkeyInfo = deps.isAppReady()
-      ? hotkeys.sync(listed[0], deps.preferences().permissionBubbleEnabled && deps.isPetVisible())
+      ? hotkeys.sync(listed[0], deps.preferences().permissionBubbleEnabled && deps.isPetVisible() && listed[0]?.requestId === shownRequestId)
       : null
     deps.broadcast(attachHotkeyInfo(listed, hotkeyInfo))
   }
 
   function scheduleSync(): void {
     queueMicrotask(sync)
+  }
+
+  function reportShown(requestId: string | null): void {
+    if (requestId === shownRequestId) return
+    shownRequestId = requestId
+    scheduleSync()
   }
 
   function start(token: string): void {
@@ -162,6 +171,7 @@ export function createPermissionService(deps: PermissionServiceDeps): Permission
     hasActiveRequests: () => broker?.hasActiveRequests() ?? false,
     hasAttention: () => requestCount > 0,
     scheduleSync,
+    reportShown,
     isClaudeRespondEnabled: () => claudeRespondEnabled,
     applyClaudeRespond,
     hasRecentRequest: (source, sessionId) => broker?.hasRecentRequestForSession(source, sessionId, CLAUDE_ANSWERABLE_GRACE_MS) ?? false,

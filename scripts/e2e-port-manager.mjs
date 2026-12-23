@@ -438,7 +438,7 @@ async function main() {
   console.log(`test server 127.0.0.1:${fixture.port}, sink http ${sink.httpPort} udp ${sink.udpPort}, driver pid ${process.pid}`)
 
   await waitFor('pet window renderer', () => e2eCall(debugPort, petTarget, 'return typeof window.electronAPI?.togglePanel === "function"'))
-  await e2eCall(debugPort, petTarget, 'window.electronAPI.togglePanel(); return true')
+  await e2eCall(debugPort, petTarget, 'window.electronAPI.openPanel(); return true')
   await waitFor('panel window renderer', () => e2eCall(debugPort, panelTarget, 'return typeof window.electronAPI?.selectPluginFolder === "function"'))
 
   const panel = (expression) => e2eCall(debugPort, panelTarget, expression)

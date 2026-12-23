@@ -1,6 +1,6 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { readJsonOrNull, writeJsonAtomic } from './storage/json-file.ts'
+import { RecoverableJsonFile, type ParsedJson } from './storage/json-file.ts'
 import { dndHasExpired, normalizeDndUntil } from './dnd-schedule.ts'
 import type { DesktopPreferences, DesktopPreferencesPatch, LaunchAtStartupStatus } from '#shared/types/desktop.ts'
 import { DEFAULT_LOCALE, isAppLocale } from '#shared/types/locale.ts'
@@ -15,6 +15,8 @@ import {
   type DesktopVisibilityCapabilities,
 } from '#shared/types/desktop-visibility.ts'
 import { isRecord } from '#shared/utils/value-guards.ts'
+
+const PREFERENCES_MAX_BYTES = 64 * 1024
 
 type StoredDesktopPreferences = Omit<DesktopPreferences, 'launchAtStartupSupported' | 'launchAtStartupStatus' | 'visibilityCapabilities'>
 
@@ -136,6 +138,12 @@ function sanitizeStored(value: unknown): Partial<StoredDesktopPreferences> {
   )))
 }
 
+function parseStored(value: unknown): ParsedJson<Partial<StoredDesktopPreferences>> | null {
+  if (!isRecord(value)) return null
+  const stored = sanitizeStored(value)
+  return { value: stored, complete: Object.keys(RULES).every(key => !Object.hasOwn(value, key) || Object.hasOwn(stored, key)) }
+}
+
 export function parseDesktopPreferencesPatch(value: unknown): DesktopPreferencesPatch {
   if (!isRecord(value)) throw new TypeError('Desktop preferences patch must be an object')
   for (const key of Object.keys(value)) {
@@ -147,17 +155,24 @@ export function parseDesktopPreferencesPatch(value: unknown): DesktopPreferences
 }
 
 export class DesktopPreferencesStore {
-  private readonly filePath: string
+  private readonly file: RecoverableJsonFile<Partial<StoredDesktopPreferences>>
   private readonly loginItem: LoginItemAdapter
   private visibilityCapabilities: DesktopVisibilityCapabilities
-  private stored: Partial<StoredDesktopPreferences> | null = null
+  /** 寫入失敗的變更在這次執行中仍然有效。 */
+  private unsaved: Partial<StoredDesktopPreferences> | null = null
 
   constructor(
     filePath: string,
     loginItem: LoginItemAdapter,
     visibilityCapabilities: DesktopVisibilityCapabilities = UNSUPPORTED_DESKTOP_VISIBILITY_CAPABILITIES,
   ) {
-    this.filePath = filePath
+    this.file = new RecoverableJsonFile(filePath, {
+      maxBytes: PREFERENCES_MAX_BYTES,
+      parse: parseStored,
+      empty: () => ({}),
+      irregular: 'set-aside',
+      unsafeError: () => new Error('Desktop preferences could not be read, so they were not overwritten'),
+    })
     this.loginItem = loginItem
     this.visibilityCapabilities = visibilityCapabilities
   }
@@ -175,23 +190,15 @@ export class DesktopPreferencesStore {
       stored.fullscreenAutoHideEnabled,
       visibilityCapabilities.fullscreenAutoHide.supported,
     )
-    if (stored.captureExclusionEnabled !== captureExclusionEnabled
-      || stored.fullscreenAutoHideEnabled !== fullscreenAutoHideEnabled) {
-      this.stored = {
-        ...stored,
-        captureExclusionEnabled,
-        fullscreenAutoHideEnabled,
-      }
-      this.persist(this.get())
+    if (!this.file.unsafe && (stored.captureExclusionEnabled !== captureExclusionEnabled
+      || stored.fullscreenAutoHideEnabled !== fullscreenAutoHideEnabled)) {
+      this.persist(this.project({ ...stored, captureExclusionEnabled, fullscreenAutoHideEnabled }))
     }
     return this.get()
   }
 
   private load(): Partial<StoredDesktopPreferences> {
-    if (this.stored === null) {
-      this.stored = sanitizeStored(readJsonOrNull(this.filePath))
-    }
-    return this.stored
+    return this.unsaved ?? this.file.get()
   }
 
   private currentLaunchAtStartup(stored: Partial<StoredDesktopPreferences>): {
@@ -205,7 +212,10 @@ export class DesktopPreferencesStore {
   }
 
   get(): DesktopPreferences {
-    const stored = this.load()
+    return this.project(this.load())
+  }
+
+  private project(stored: Partial<StoredDesktopPreferences>): DesktopPreferences {
     const now = Date.now()
     const dndExpired = dndHasExpired(stored.dndEnabled ?? false, stored.dndUntil, now)
     return {
@@ -229,9 +239,8 @@ export class DesktopPreferencesStore {
 
   initializeLegacySound(legacySoundEnabled: boolean): DesktopPreferences {
     const stored = this.load()
-    if (typeof stored.soundEnabled !== 'boolean') {
-      this.stored = { ...stored, soundEnabled: legacySoundEnabled }
-      this.persist(this.get())
+    if (!this.file.unsafe && typeof stored.soundEnabled !== 'boolean') {
+      this.persist(this.project({ ...stored, soundEnabled: legacySoundEnabled }))
     }
     return this.get()
   }
@@ -269,12 +278,14 @@ export class DesktopPreferencesStore {
       }
     }
 
-    this.stored = toStored(next)
     this.persist(next)
     return next
   }
 
   private persist(preferences: DesktopPreferences): void {
-    writeJsonAtomic(this.filePath, toStored(preferences))
+    const stored = toStored(preferences)
+    if (!this.file.unsafe) this.unsaved = stored
+    this.file.write(stored)
+    this.unsaved = null
   }
 }

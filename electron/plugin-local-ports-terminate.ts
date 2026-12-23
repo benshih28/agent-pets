@@ -66,6 +66,8 @@ type Revalidation =
   | { kind: 'match'; entry: PortInventoryEntry }
   | { kind: 'gone' | 'stale' | 'unavailable' }
 
+interface TerminateOwner { pluginId: string, run: symbol }
+
 type StageOutcome = { ok: true } | { ok: false; value: PluginPortTerminateResult }
 
 function fail(error: PluginErrorCode): PluginPortTerminateResult {
@@ -85,7 +87,7 @@ export class PluginLocalPortTerminator {
   private readonly options: PluginPortTerminatorOptions
   private readonly limiters = new KeyedLimiter(PLUGIN_LOCAL_PORTS_TERMINATE_WINDOW_MS, PLUGIN_LOCAL_PORTS_TERMINATE_PER_WINDOW)
   private readonly cancels = new Map<string, { count: number; lastAt: number }>()
-  private readonly pending = new Set<string>()
+  private readonly pending = new Map<string, symbol>()
 
   constructor(options: PluginPortTerminatorOptions) {
     this.options = options
@@ -145,18 +147,19 @@ export class PluginLocalPortTerminator {
     if (gateError) return fail(gateError)
     if (this.coolingDown(pluginId)) return fail('denied')
     if (this.pending.has(pluginId) || !this.limiters.consume(pluginId, this.now())) return fail('rate_limited')
-    this.pending.add(pluginId)
+    const run = Symbol(pluginId)
+    this.pending.set(pluginId, run)
     try {
       const verified = this.options.signer.verify(pluginId, id, this.now())
       if (!verified.ok) return fail(verified.error)
-      return await this.execute(pluginId, verified.claim, subject)
+      return await this.execute({ pluginId, run }, verified.claim, subject)
     } finally {
-      this.pending.delete(pluginId)
+      if (this.pending.get(pluginId) === run) this.pending.delete(pluginId)
     }
   }
 
   private async execute(
-    pluginId: string,
+    owner: TerminateOwner,
     claim: LocalPortTokenClaim,
     subject: { port: number | null; processName: string | null },
   ): Promise<PluginPortTerminateResult> {
@@ -168,7 +171,7 @@ export class PluginLocalPortTerminator {
     subject.processName = listed.processName
     if (this.isProtected(listed)) return fail('process_protected')
 
-    const first = await this.confirmStage(pluginId, 'graceful', listed)
+    const first = await this.confirmStage(owner, 'graceful', listed)
     if (!first.ok) return first.value
     const fresh = await this.revalidate(claim)
     if (fresh.kind === 'gone') return done('gone')
@@ -178,13 +181,13 @@ export class PluginLocalPortTerminator {
     // 兩段結束共用同一個目標，結束流程的每條路徑都要關閉它。
     const target = this.options.processControl.target(pid, claim.startedAt as number)
     try {
-      return await this.endProcess(pluginId, claim, target, pid)
+      return await this.endProcess(owner, claim, target, pid)
     } finally {
       target.close()
     }
   }
 
-  private async endProcess(pluginId: string, claim: LocalPortTokenClaim, target: ProcessTarget, pid: number): Promise<PluginPortTerminateResult> {
+  private async endProcess(owner: TerminateOwner, claim: LocalPortTokenClaim, target: ProcessTarget, pid: number): Promise<PluginPortTerminateResult> {
     let exited = await this.signalAndWait(target, pid, false)
 
     if (!exited) {
@@ -192,7 +195,7 @@ export class PluginLocalPortTerminator {
       if (pending.kind === 'unavailable') return fail('port_inventory_unavailable')
       if (pending.kind !== 'match') exited = true
       else {
-        const second = await this.confirmStage(pluginId, 'force', pending.entry)
+        const second = await this.confirmStage(owner, 'force', pending.entry)
         if (!second.ok) return second.value
         const again = await this.revalidate(claim)
         if (again.kind === 'gone') exited = true
@@ -210,7 +213,7 @@ export class PluginLocalPortTerminator {
     return done(stillListening ? 'still_listening' : 'terminated')
   }
 
-  private async confirmStage(pluginId: string, stage: TerminateStage, entry: PortInventoryEntry): Promise<StageOutcome> {
+  private async confirmStage({ pluginId, run }: TerminateOwner, stage: TerminateStage, entry: PortInventoryEntry): Promise<StageOutcome> {
     let confirmed: boolean
     try {
       confirmed = await this.options.confirm({
@@ -220,7 +223,8 @@ export class PluginLocalPortTerminator {
     } catch {
       return { ok: false, value: fail('host_unavailable') }
     }
-    const gateError = this.gateError(pluginId)
+    // 等待期間清除過的話，這個答覆屬於上一次安裝。
+    const gateError = this.gateError(pluginId) ?? (this.pending.get(pluginId) === run ? null : 'disabled')
     if (gateError) return { ok: false, value: fail(gateError) }
     if (confirmed) {
       this.cancels.delete(pluginId)

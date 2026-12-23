@@ -107,3 +107,23 @@ test('turning completion markers off clears the unread count, from the setter or
   assert.equal(store.completionMarkersEnabled, false)
   assert.equal(store.unreadResults.count, 0)
 })
+
+test('a skin reported as removed keeps its choice when it is back, or when the user already chose another pet', async () => {
+  const cat = 'plugin:alpha:cat'
+  let listed = [pet('mine'), pet(cat)]
+  const listing = Promise.withResolvers<void>()
+  const { store, storage } = open({ api: { loadPets: async () => { await listing.promise; return listed } } })
+  store.pets = listed
+  store.setPet(cat)
+  store.setFamilyPet('claude', cat)
+  listing.resolve()
+  await store.handlePluginSkinsChanged([cat])
+  assert.deepEqual([store.selectedPet, store.familyPetIds.claude], [cat, cat])
+
+  listed = [pet('mine')]
+  const change = store.handlePluginSkinsChanged([cat])
+  store.setPet('mine')
+  await change
+  assert.equal(storage.getItem('agent-pet-id'), 'mine')
+  assert.equal(store.familyPetIds.claude, store.defaultPetId)
+})

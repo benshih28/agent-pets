@@ -29,7 +29,6 @@ function fixture(t: TestContext, options: { available?: boolean; dialog?: string
   ]
   const runtime = new PanelThemeRuntime({
     userDataDirectory: directory,
-    pluginRoot: (pluginId, version) => path.join(directory, 'plugins', pluginId, version),
     readRegularFileWithin: async () => null,
     send: () => { calls.push('publish') },
     sendPetStatus: () => {},
@@ -40,7 +39,7 @@ function fixture(t: TestContext, options: { available?: boolean; dialog?: string
   })
   const install = (pluginId: string, contributions: unknown[], enabled: boolean) => {
     runtime.sync({
-      registry: [{ id: pluginId, currentVersion: '1.0.0', status: 'installed' }],
+      registry: [{ id: pluginId, revision: '1.0.0', root: path.join(directory, 'plugins', pluginId, '1.0.0'), status: 'installed' }],
       contexts: new Map([[pluginId, {
         manifest: { name: { 'zh-TW': pluginId, 'en-US': pluginId }, contributes: { panelThemes: contributions as PanelThemeRuntimeContext['manifest']['contributes']['panelThemes'] } },
         enabled,

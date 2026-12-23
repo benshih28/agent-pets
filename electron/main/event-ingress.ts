@@ -17,7 +17,7 @@ export interface EventIngressDeps {
   windows: WindowPair
   servers: Pick<LocalServers, 'ports' | 'register' | 'verbose'>
   hookMarker: Pick<HookStartupMarker, 'listening' | 'clear'>
-  transcripts: Pick<TurnEndWatcherDeps, 'configDir' | 'hasTranscript' | 'locate' | 'probe'>
+  transcripts: Pick<TurnEndWatcherDeps, 'configDir' | 'hasTranscript' | 'locate' | 'probe' | 'onTurnEnd'>
   normalize: EventIngressNormalizer
   /** 每個事件依序送給各服務；一個失敗不影響其他。 */
   consumers: ReadonlyArray<{ name: string; handle(event: AgentStatusEvent): void }>

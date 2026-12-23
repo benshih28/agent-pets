@@ -6,7 +6,7 @@ import { createRenderer, type App, type Component } from 'vue'
 import { compileScript, parse } from 'vue/compiler-sfc'
 
 Object.assign(globalThis, {
-  document: { documentElement: {}, activeElement: null, hidden: false, addEventListener() {}, removeEventListener() {}, hasFocus: () => true },
+  document: { documentElement: {}, body: {}, activeElement: null, hidden: false, addEventListener() {}, removeEventListener() {}, hasFocus: () => true },
   requestAnimationFrame: (callback: () => void) => setTimeout(callback, 0),
   window: globalThis,
   HTMLElement: class {},

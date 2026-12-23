@@ -9,8 +9,6 @@
   "permission.remaining": "{time} left",
   "permission.expiringSoon": "expiring soon",
   "permission.waited": "waited {time}",
-  "permission.expand": "Expand",
-  "permission.collapse": "Collapse",
   "permission.copy": "Copy",
   "permission.copied": "Copied",
   "permission.argumentsLabel": "What will run",

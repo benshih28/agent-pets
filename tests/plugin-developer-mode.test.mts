@@ -76,3 +76,19 @@ test('developer reload failures are reported and no timer outlives destroy()', a
     watcher.destroy()
   }
 })
+
+test('deleting the watched folder ends the watch after one last change', async (t) => {
+  const root = path.join(tempDirectory(t, 'agent-pets-developer-mode-'), 'source')
+  fs.mkdirSync(root)
+  const watcher = new PluginDeveloperModeWatcher(50)
+  t.after(() => watcher.destroy())
+  let changes = 0
+  assert.equal(watcher.watch('demo-one', root, () => { changes += 1 }), true)
+  fs.rmSync(root, { recursive: true })
+  for (let waited = 0; changes === 0 && waited < 5_000; waited += 20) await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(watcher.isWatching('demo-one'), false)
+  await new Promise(resolve => setTimeout(resolve, 200))
+  assert.equal(changes, 1)
+  fs.mkdirSync(root)
+  assert.equal(watcher.watch('demo-one', root, () => {}), true)
+})

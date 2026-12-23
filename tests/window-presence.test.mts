@@ -73,6 +73,15 @@ test('toggling the panel recreates it when missing, opens it restored, and hides
   assert.deepEqual(h.log, ['forget:panel', 'panel.hide'])
 })
 
+test('opening an open panel keeps it open and gives it focus', t => {
+  const h = setup(t)
+  h.presence.showPanel('restore')
+  h.log.length = 0
+  h.presence.showPanel('restore')
+  assert.equal(h.visible.panel, true)
+  assert.ok(h.log.includes('panel.focus') && !h.log.some(entry => entry === 'panel.hide' || entry.startsWith('closeView')))
+})
+
 test('the panel is shown transparent, then revealed on its first frame or after a timeout', t => {
   const h = setup(t)
   h.presence.showPanel()

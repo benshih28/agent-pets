@@ -1,6 +1,6 @@
 // 插件頁面的隔離：Worker 宿主與面板共用同一份 session、webContents 與 webPreferences 限制。
 import type { PluginProtocolRequestLike } from './plugin-protocol.ts'
-import { pluginNoEgressProxy, PLUGIN_WEBRTC_IP_HANDLING_POLICY, type PluginNoEgressProxy } from './plugin-session-egress.ts'
+import { applyProxy, pluginNoEgressProxy, PLUGIN_WEBRTC_IP_HANDLING_POLICY, type ProxiedSession } from './plugin-session-egress.ts'
 
 export interface CancelableEvent {
   preventDefault: () => void
@@ -11,7 +11,7 @@ interface PermissionSession {
   setPermissionCheckHandler: (handler: (...args: unknown[]) => boolean) => void
 }
 
-export interface PluginSession extends PermissionSession {
+export interface PluginSession extends PermissionSession, ProxiedSession {
   protocol: {
     handle: (scheme: string, handler: (request: PluginProtocolRequestLike) => Response | Promise<Response>) => void | Promise<void>
   }
@@ -21,7 +21,6 @@ export interface PluginSession extends PermissionSession {
       listener: (details: { url: string; method?: string }, callback: (decision: { cancel: boolean }) => void) => void,
     ) => void
   }
-  setProxy: (config: PluginNoEgressProxy) => Promise<void>
   on: (event: 'will-download', listener: (event: CancelableEvent) => void) => void
 }
 
@@ -62,7 +61,7 @@ export function isolatePluginContents(contents: PluginWebContents): void {
 
 /**
  * 不變量：每個分割區恰好設定一次，而且載入任何頁面前要先等 `isolate()` 完成。
- * Electron 對同一個 scheme 的第二次註冊會丟錯，所以只有註冊前（setProxy）失敗才允許重試。
+ * Electron 對同一個 scheme 的第二次註冊會丟錯，所以只有註冊前（設定 proxy）失敗才允許重試。
  */
 export class PluginSessionIsolation {
   private readonly setups = new Map<string, Promise<void>>()
@@ -72,7 +71,7 @@ export class PluginSessionIsolation {
     if (existing) return existing
     const proxied = (async () => {
       const session = createSession(partition)
-      await session.setProxy(await pluginNoEgressProxy())
+      await applyProxy(session, await pluginNoEgressProxy())
       return session
     })()
     const setup = proxied.then(session => configure(session, rules))

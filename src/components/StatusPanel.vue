@@ -4,6 +4,7 @@ import { useAgentStore } from '#src/stores/agentStore.ts'
 import { t } from '#src/i18n.ts'
 import type { TranslationKey } from '#shared/i18n.ts'
 import { usePanelHostRequests } from '#src/composables/usePanelHostRequests.ts'
+import { hasOpenDialog } from '#src/composables/useDialogA11y.ts'
 import { useProgressionLabels } from '#src/composables/useProgressionLabels.ts'
 import Button from '#src/components/ui/Button.vue'
 import Icon from '#src/components/ui/Icon.vue'
@@ -33,7 +34,8 @@ import { readStored, writeStored } from '#src/utils/local-storage.ts'
 
 const store = useAgentStore()
 const panelRoot = ref<HTMLElement | null>(null)
-provide(DIALOG_HOST_KEY, panelRoot)
+const dialogHost = ref<HTMLElement | null>(null)
+provide(DIALOG_HOST_KEY, dialogHost)
 const { backdrop: panelThemeBackdrop } = usePanelTheme()
 const settingsShortcut = /Mac/i.test(navigator.platform) ? '\u2318,' : 'Ctrl+,'
 
@@ -128,17 +130,15 @@ function syncTickTimer(): void {
 }
 
 function onGlobalKeydown(event: KeyboardEvent): void {
-  if (event.defaultPrevented) return
+  if (event.defaultPrevented || event.isComposing) return
   if ((event.metaKey || event.ctrlKey) && event.key === ',') {
     event.preventDefault()
     if (store.panelView !== 'settings') store.openSettings()
     return
   }
-  if (event.key !== 'Escape') return
+  if (event.key !== 'Escape' || hasOpenDialog()) return
   event.preventDefault()
-  if (store.showWizard) store.closeSetupWizard()
-  else if (store.showProjectMcpPanel) store.closeProjectMcpPanel()
-  else if (store.panelView === 'settings') store.backToSessions()
+  if (store.panelView === 'settings') store.backToSessions()
   else store.closePanel()
 }
 
@@ -199,6 +199,7 @@ watch(() => [store.panelView, store.panelOpenCount] as const, ([view]) => {
 
 watch(() => store.panelOpenCount, async () => {
   await nextTick()
+  if (hasOpenDialog()) return
   const target = store.panelView === 'settings'
     ? panelRoot.value?.querySelector<HTMLElement>('.panel-header button')
     : document.getElementById(`tab-${dashboardTab.value}`)
@@ -229,93 +230,97 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div ref="panelRoot" class="status-panel" :inert="store.showWizard || store.showProjectMcpPanel" @click.stop>
-    <PanelThemeBackdrop :backdrop="panelThemeBackdrop" />
-    <div class="panel-header">
-      <Button v-if="store.panelView === 'settings'" variant="ghost" icon-only :title="t('back')" :aria-label="t('back')" @click="store.backToSessions()">
-        <Icon name="back" />
-      </Button>
-      <template v-if="store.panelView === 'sessions'">
-        <!-- raw-control: 按鈕內容是寵物動畫頭像；Button 的 icon-only 尺寸與 hover 底色會蓋掉 sprite -->
-        <button type="button" class="panel-pet-avatar" :title="t('panel.changePet')" :aria-label="t('panel.changePet')" @click="openPetSettings">
-          <PetAnimation class="panel-pet-animation" aria-hidden="true" :state="store.currentState" :pet-id="store.activePetId" :since="store.highestPrioritySession?.lastSeenAt" :mood="store.mood" />
-        </button>
-        <div class="panel-title-group">
-          <span class="panel-title">{{ activePetName }}</span>
-          <span class="panel-subtitle">{{ panelPetSubtitle }}</span>
+  <div ref="panelRoot" class="status-panel" @click.stop>
+    <div class="panel-content">
+      <PanelThemeBackdrop :backdrop="panelThemeBackdrop" />
+      <div class="panel-header">
+        <Button v-if="store.panelView === 'settings'" variant="ghost" icon-only :title="t('back')" :aria-label="t('back')" @click="store.backToSessions()">
+          <Icon name="back" />
+        </Button>
+        <template v-if="store.panelView === 'sessions'">
+          <!-- raw-control: 按鈕內容是寵物動畫頭像；Button 的 icon-only 尺寸與 hover 底色會蓋掉 sprite -->
+          <button type="button" class="panel-pet-avatar" :title="t('panel.changePet')" :aria-label="t('panel.changePet')" @click="openPetSettings">
+            <PetAnimation class="panel-pet-animation" aria-hidden="true" :state="store.currentState" :pet-id="store.activePetId" :since="store.highestPrioritySession?.lastSeenAt" :mood="store.mood" />
+          </button>
+          <div class="panel-title-group">
+            <span class="panel-title">{{ activePetName }}</span>
+            <span class="panel-subtitle">{{ panelPetSubtitle }}</span>
+          </div>
+        </template>
+        <h1 v-else class="panel-title settings-panel-title">
+          {{ t('settings') }}<Icon class="breadcrumb-sep" name="chevron-right" :size="12" /><span class="breadcrumb-current">{{ settingsGroupLabel }}</span>
+        </h1>
+        <div class="header-right">
+          <ActionMenu
+            v-if="store.panelView === 'sessions'"
+            class="header-more"
+            :items="headerMenuItems"
+            :aria-label="t('panel.more')"
+            icon-only
+            variant="ghost"
+            @select="onHeaderMenu"
+          >
+            <span class="header-more-icon">
+              <Icon name="more" :size="18" />
+              <span v-if="store.dndEnabled" class="header-more-dot" role="img" :aria-label="t('panel.dndActive')" />
+            </span>
+          </ActionMenu>
+          <Button v-if="store.panelView === 'sessions'" variant="ghost" icon-only :title="`${t('settings')} (${settingsShortcut})`" :aria-label="t('settings')" @click="store.openSettings()">
+            <Icon name="settings" />
+          </Button>
+          <Button variant="ghost" icon-only :title="`${t('close')} (Esc)`" :aria-label="t('close')" @click="store.closePanel()">
+            <Icon name="close" />
+          </Button>
         </div>
-      </template>
-      <h1 v-else class="panel-title settings-panel-title">
-        {{ t('settings') }}<Icon class="breadcrumb-sep" name="chevron-right" :size="12" /><span class="breadcrumb-current">{{ settingsGroupLabel }}</span>
-      </h1>
-      <div class="header-right">
-        <ActionMenu
-          v-if="store.panelView === 'sessions'"
-          class="header-more"
-          :items="headerMenuItems"
-          :aria-label="t('panel.more')"
-          icon-only
-          variant="ghost"
-          @select="onHeaderMenu"
-        >
-          <span class="header-more-icon">
-            <Icon name="more" :size="18" />
-            <span v-if="store.dndEnabled" class="header-more-dot" role="img" :aria-label="t('panel.dndActive')" />
-          </span>
-        </ActionMenu>
-        <Button v-if="store.panelView === 'sessions'" variant="ghost" icon-only :title="`${t('settings')} (${settingsShortcut})`" :aria-label="t('settings')" @click="store.openSettings()">
-          <Icon name="settings" />
-        </Button>
-        <Button variant="ghost" icon-only :title="`${t('close')} (Esc)`" :aria-label="t('close')" @click="store.closePanel()">
-          <Icon name="close" />
-        </Button>
       </div>
-    </div>
 
-    <template v-if="store.panelView === 'sessions'">
-      <ServerHealthBanner />
-      <InlinePermissionCard
-        v-if="store.permissionRequest"
-        class="panel-inline-permission"
-        :request="store.permissionRequest"
-        @decide="store.decidePermission(store.permissionRequest.requestId, $event)"
-      />
-      <PermissionOutcomeNotice v-else-if="store.permissionOutcome" />
-      <div v-else-if="store.permissionNotice" class="inline-permission-notice" role="status">
-        <Icon name="warning" :size="18" />
-        <span><strong>{{ store.permissionNotice.title }}</strong><small>{{ store.permissionNotice.detail }}</small></span>
-      </div>
-      <div class="dashboard-nav">
-        <SegmentedControl
-          :model-value="dashboardTab"
-          :options="dashboardTabs"
-          :ariaLabel="t('dashboardSections')"
-          id-prefix="tab-"
-          panel-id-prefix="panel-"
-          scrollable
-          :scroll-prev-label="t('plugins.dashTabScrollPrev')"
-          :scroll-next-label="t('plugins.dashTabScrollNext')"
-          @update:model-value="selectDashboardTab($event as DashboardTab)"
+      <template v-if="store.panelView === 'sessions'">
+        <ServerHealthBanner />
+        <InlinePermissionCard
+          v-if="store.permissionRequest"
+          class="panel-inline-permission"
+          :request="store.permissionRequest"
+          @decide="store.decidePermission(store.permissionRequest.requestId, $event)"
         />
-      </div>
-      <StatusPanelSessions v-show="dashboardTab === 'sessions'" :now-tick="nowTick" :plugin-event-source-statuses="pluginEventSourceStatuses" @manage-plugins="openPluginSettings" />
-      <StatusPanelUsage v-if="visitedTabs.has('usage')" v-show="dashboardTab === 'usage'" :active="dashboardTab === 'usage'" :now-tick="nowTick" />
-      <StatusPanelHistory v-if="visitedTabs.has('history')" v-show="dashboardTab === 'history'" :active="dashboardTab === 'history'" />
-      <PluginTabContent
-        v-if="activePluginTab"
-        :key="activePluginTab.pluginId"
-        :tab="activePluginTab"
-        :active="!store.showWizard && !store.showProjectMcpPanel"
-        :feed="pluginTabs.feedFor(activePluginTab.pluginId)"
-        :loading="pluginTabs.loading.value"
-        @open-settings="openPluginTabSettings($event, 'settings')"
-        @open-detail="openPluginTabSettings($event, 'overview')"
-        @open-themes="openPluginTabSettings($event, 'themes')"
-      />
-    </template>
+        <PermissionOutcomeNotice v-else-if="store.permissionOutcome" />
+        <div v-else-if="store.permissionNotice" class="inline-permission-notice" role="status">
+          <Icon name="warning" :size="18" />
+          <span><strong>{{ store.permissionNotice.title }}</strong><small>{{ store.permissionNotice.detail }}</small></span>
+        </div>
+        <div class="dashboard-nav">
+          <SegmentedControl
+            :model-value="dashboardTab"
+            :options="dashboardTabs"
+            :ariaLabel="t('dashboardSections')"
+            id-prefix="tab-"
+            panel-id-prefix="panel-"
+            scrollable
+            :scroll-prev-label="t('plugins.dashTabScrollPrev')"
+            :scroll-next-label="t('plugins.dashTabScrollNext')"
+            @update:model-value="selectDashboardTab($event as DashboardTab)"
+          />
+        </div>
+        <StatusPanelSessions v-show="dashboardTab === 'sessions'" :now-tick="nowTick" :plugin-event-source-statuses="pluginEventSourceStatuses" @manage-plugins="openPluginSettings" />
+        <StatusPanelUsage v-if="visitedTabs.has('usage')" v-show="dashboardTab === 'usage'" :active="dashboardTab === 'usage'" :now-tick="nowTick" />
+        <StatusPanelHistory v-if="visitedTabs.has('history')" v-show="dashboardTab === 'history'" :active="dashboardTab === 'history'" />
+        <PluginTabContent
+          v-if="activePluginTab"
+          :key="activePluginTab.pluginId"
+          :tab="activePluginTab"
+          :active="!store.showWizard && !store.showProjectMcpPanel"
+          :feed="pluginTabs.feedFor(activePluginTab.pluginId)"
+          :loading="pluginTabs.loading.value"
+          @open-settings="openPluginTabSettings($event, 'settings')"
+          @open-detail="openPluginTabSettings($event, 'overview')"
+          @open-themes="openPluginTabSettings($event, 'themes')"
+        />
+      </template>
 
-    <SettingsPage v-else v-model:group="settingsGroup" :requested-plugin-id="requestedPluginViewId" :requested-plugin-nonce="pluginViewRequestNonce" />
-    <PanelThemeEditor v-if="panelThemeEditorRequest" :key="panelThemeEditorRequest.nonce" :request="panelThemeEditorRequest" @close="closePanelThemeEditor()" />
+      <SettingsPage v-else v-model:group="settingsGroup" :requested-plugin-id="requestedPluginViewId" :requested-plugin-nonce="pluginViewRequestNonce" />
+      <PanelThemeEditor v-if="panelThemeEditorRequest" :key="panelThemeEditorRequest.nonce" :request="panelThemeEditorRequest" @close="closePanelThemeEditor()" />
+    </div>
+    <slot />
+    <div ref="dialogHost" class="dialog-host" />
   </div>
 </template>
 

@@ -44,6 +44,8 @@ export interface AgentStatusEvent {
   permissionNotice?: PermissionNotice
   /** 只允許白名單 id。 */
   host?: AgentHost
+  /** 子代理送的事件；它可能用主代理的 session id，也可能晚於主回合結束。 */
+  subagent?: true
 }
 
 export interface AgentSession {
@@ -277,6 +279,8 @@ export const LOCAL_USAGE_SOURCES: ReadonlySet<string> = new Set(LOCAL_USAGE_FAMI
 
 /** 設定精靈與診斷送出的測試事件；不可以進統計、通知或跳轉目標。 */
 export const INTEGRATION_TEST_EVENT = 'AgentPetsIntegrationTest'
+/** 監看器從紀錄檔發現回合已結束時補送的事件。 */
+export const TURN_END_EVENT = 'AgentPetsTurnEnded'
 
 export function isIntegrationTestEvent(event: { readonly originalEvent?: unknown }): boolean {
   return event.originalEvent === INTEGRATION_TEST_EVENT

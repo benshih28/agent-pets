@@ -10,6 +10,8 @@ import { PluginHostMemoryMonitor, pluginHostMemoryMb } from './plugin-host-memor
 import { dispatchPluginUiMessage, PluginUiMessageGuard, type PluginUiMessageResult } from './plugin-ui-messages.ts'
 import { join } from 'node:path'
 import { isCurrentPluginRuntimeToken, runPluginRpcForCurrentToken } from './plugin-host-token.ts'
+import type { AppLocale } from '#shared/types/locale.ts'
+import type { PluginDataTopic } from '#shared/types/plugin-data.ts'
 import type { PluginThemeSnapshot } from '#shared/types/plugin-theme.ts'
 import { isRecord } from '#shared/utils/value-guards.ts'
 
@@ -85,6 +87,15 @@ export class PluginHostWindowController {
   notifyThemeChanged(snapshot: PluginThemeSnapshot): void {
     if (this.workers.desiredCount === 0) return
     this.post({ type: 'theme-changed', value: snapshot })
+  }
+
+  notifyLocaleChanged(value: AppLocale): void {
+    if (this.workers.desiredCount === 0) return
+    this.post({ type: 'locale-changed', value })
+  }
+
+  notifyDataChanged(pluginId: string, topic: PluginDataTopic): void {
+    if (this.workers.isDesired(pluginId)) this.post({ type: 'data-changed', pluginId, topic })
   }
 
   invokeCommand(pluginId: string, commandId: string): boolean {

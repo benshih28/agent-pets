@@ -1,16 +1,34 @@
 // 保留期修剪與清除。
 import { asInteger, changedCount, type SqliteStore } from '../storage/sqlite.ts'
-import { LOCAL_USAGE_CUTOFF_KEY, writeMetadata } from './metadata.ts'
+import { LOCAL_USAGE_CUTOFF_KEY, readMetadata, writeMetadata } from './metadata.ts'
 import type { SessionSearchIndex } from './search-index.ts'
 
-export function pruneEvents(database: SqliteStore, cutoff: number): number {
-  return changedCount(database.prepare('DELETE FROM events WHERE occurred_at < ?').run(cutoff))
+export function pruneEvents(database: SqliteStore, cutoff: number): { events: number, usage: boolean } {
+  return database.transaction(() => {
+    const usage = sealExpiredUsage(database, cutoff)
+    return { events: changedCount(database.prepare('DELETE FROM events WHERE occurred_at < ?').run(cutoff)), usage }
+  })
 }
 
-export interface PruneStep { events: number, sessions: number, more: boolean }
+/**
+ * 每日統計留著、事件刪掉之後，就無法再用事件去重；把匯入界線推到被刪的最後一筆，
+ * 系統時鐘曾經超前時也不會重複計入。走 token_usage 的部分索引，O(log n)。
+ */
+function sealExpiredUsage(database: SqliteStore, cutoff: number): boolean {
+  const last = database.prepare(`
+    SELECT occurred_at FROM events WHERE type = 'agent.token_usage' AND occurred_at < ? ORDER BY occurred_at DESC LIMIT 1
+  `).get(cutoff)?.occurred_at
+  if (last === undefined) return false
+  const sealed = Number(readMetadata(database, LOCAL_USAGE_CUTOFF_KEY))
+  if (!(sealed >= Number(last))) writeMetadata(database, LOCAL_USAGE_CUTOFF_KEY, String(last))
+  return true
+}
+
+export interface PruneStep { events: number, sessions: number, usage: boolean, more: boolean }
 
 export function pruneExpired(database: SqliteStore, searchIndex: SessionSearchIndex, cutoff: number, limit: number): PruneStep {
   return database.transaction(() => {
+    const usage = sealExpiredUsage(database, cutoff)
     const events = changedCount(database.prepare(`
       DELETE FROM events WHERE rowid IN (
         SELECT rowid FROM events WHERE occurred_at < ? LIMIT ?
@@ -30,7 +48,7 @@ export function pruneExpired(database: SqliteStore, searchIndex: SessionSearchIn
         SELECT rowid FROM session_model_usage WHERE last_at < ? LIMIT ?
       )
     `).run(cutoff, limit))
-    return { events, sessions, more: events >= limit || sessions >= limit || sessionUsage >= limit }
+    return { events, sessions, usage: usage && events > 0, more: events >= limit || sessions >= limit || sessionUsage >= limit }
   })
 }
 

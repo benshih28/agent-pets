@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { PluginPanelViewController, type PluginPanelNativeView, type PluginPanelViewSession } from '../electron/plugin-panel-view.ts'
 import { PluginUiMessageGuard } from '../electron/plugin-ui-messages.ts'
 import { seededRandom } from './support/seeded.mts'
+import { fakeProxiedSession } from './support/fake-proxied-session.mts'
 
 const bounds = { x: 0, y: 0, width: 100, height: 100 }
 
@@ -28,7 +29,8 @@ test('seeded random open/close races keep one live view, one token and one proto
         webRequest: { onBeforeRequest: () => {} },
         setPermissionRequestHandler: () => {},
         setPermissionCheckHandler: () => {},
-        setProxy: async () => { if (random.chance(0.1)) throw new Error('proxy') },
+        clearStorageData: async () => {},
+        ...fakeProxiedSession(async () => { if (random.chance(0.1)) throw new Error('proxy') }),
         on: () => {},
       }),
       createView: () => ({
@@ -63,7 +65,7 @@ test('seeded random open/close races keep one live view, one token and one proto
         case 0: {
           newest = ++openToken
           pending.push(controller.open({
-            pluginId: random.pick(['alpha', 'beta']), entry: 'index.html', storageDirectory: 'data', revision: '1', openToken: newest, bounds,
+            pluginId: random.pick(['alpha', 'beta']), entry: 'index.html', revision: '1', openToken: newest, bounds,
           }))
           break
         }

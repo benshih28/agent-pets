@@ -64,7 +64,6 @@ test('the runtime revalidates a same-version update, drops removed plugins and k
   const { cache, calls } = countingCache()
   const runtime = new PanelThemeRuntime({
     userDataDirectory: userData,
-    pluginRoot: (pluginId, version) => path.join(userData, 'plugins', pluginId, version),
     readRegularFileWithin: async () => null,
     send: () => {},
     sendPetStatus: () => {},
@@ -80,7 +79,7 @@ test('the runtime revalidates a same-version update, drops removed plugins and k
     return parsed.manifest
   }
   const sync = (pluginManifest: ReturnType<typeof parse> | null) => runtime.sync({
-    registry: pluginManifest ? [{ id: 'theme-pack', currentVersion: '1.0.0', status: 'enabled' }] : [],
+    registry: pluginManifest ? [{ id: 'theme-pack', revision: '1.0.0', root: path.join(userData, 'plugins', 'theme-pack', '1.0.0'), status: 'enabled' }] : [],
     contexts: new Map(pluginManifest ? [['theme-pack', { manifest: pluginManifest, enabled: true, pluginsEnabled: true }]] : []),
     pluginsEnabled: true,
   })

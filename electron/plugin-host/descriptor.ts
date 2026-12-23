@@ -1,4 +1,5 @@
 import { isPluginId, isPluginCommandId } from '#shared/types/id-patterns.ts'
+import { isPluginDataTopic, type PluginDataTopic } from '#shared/types/plugin-data.ts'
 import { isRecord } from '#shared/utils/value-guards.ts'
 
 export interface PluginHostDescriptor {
@@ -8,6 +9,7 @@ export interface PluginHostDescriptor {
   scheduleEnabled?: boolean
   scheduleMinIntervalSec?: number
   agentStatusEnabled?: boolean
+  dataTopics?: PluginDataTopic[]
   commandIds?: string[]
 }
 
@@ -19,6 +21,7 @@ export function isValidPluginHostDescriptor(value: unknown): value is PluginHost
   if (value.commandIds !== undefined && (!Array.isArray(value.commandIds) || value.commandIds.length > 10
     || value.commandIds.some(id => !isPluginCommandId(id))
     || new Set(value.commandIds).size !== value.commandIds.length)) return false
+  if (value.dataTopics !== undefined && (!Array.isArray(value.dataTopics) || !value.dataTopics.every(isPluginDataTopic))) return false
   if (value.revision !== undefined && (typeof value.revision !== 'string' || value.revision.length > 128)) return false
   return !value.entry.split('/').some(segment => !segment || segment === '.' || segment === '..')
 }
@@ -29,4 +32,5 @@ export function needsWorkerRestart(running: PluginHostDescriptor, next: PluginHo
     || next.scheduleEnabled !== running.scheduleEnabled
     || next.scheduleMinIntervalSec !== running.scheduleMinIntervalSec
     || next.agentStatusEnabled !== running.agentStatusEnabled
+    || (next.dataTopics ?? []).join() !== (running.dataTopics ?? []).join()
 }

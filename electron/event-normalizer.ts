@@ -102,6 +102,7 @@ export function normalizeAgentStatusEvent(
     ...(toolName ? { toolName } : {}),
     ...(tokenUsage ? { tokenUsage } : {}),
     ...(host ? { host } : {}),
+    ...(raw.subagent === true ? { subagent: true } : {}),
     ...(originalEvent ? { originalEvent } : {}),
     ...(state === 'waiting-permission'
       ? { permissionNotice: { ...EXTERNAL_ONLY_PERMISSION_NOTICE } }

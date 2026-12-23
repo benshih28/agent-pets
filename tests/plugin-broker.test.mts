@@ -3,9 +3,14 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import test from 'node:test'
 import { PluginBroker, PLUGIN_LOG_MAX_ENTRIES, PLUGIN_RPC_MAX_BYTES } from '../electron/plugin-broker.ts'
+import { PluginStorageStore } from '../electron/plugin-broker/storage.ts'
+import type { PluginBrokerContext } from '../electron/plugin-broker/types.ts'
+import { isJsonValue } from '../electron/plugin-json-value.ts'
 import { PluginFeedController } from '../electron/plugin-feed.ts'
 import type { PluginManifest } from '#shared/types/plugin.ts'
 import { SKIP_WITHOUT_FILE_SYMLINKS } from './support/fs-capabilities.mts'
+import { withFsFailure } from './support/fs-failure.mts'
+import { invalid } from './support/invalid.mts'
 import { tempDirectory } from './support/temp-dir.mts'
 import type { TestContext } from 'node:test'
 
@@ -496,4 +501,38 @@ test('storage.get never reads inherited Object.prototype members after writes', 
   } finally {
     harness.cleanup()
   }
+})
+
+test('storage that failed to write is written when the broker shuts down', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const h = createHarness(t)
+  h.broker.handle('sample', request('1', 'storage.set', ['key', 'kept']))
+  const file = path.join(h.userDataDirectory, 'plugins', 'sample', 'data', 'storage.json')
+  await withFsFailure('renameSync', target => target.includes('storage.json'), () => t.mock.timers.runAll(), 'EIO')
+  assert.equal(fs.existsSync(file), false)
+  h.broker.destroy()
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { key: 'kept' })
+  // 沒有新變動就不再寫。
+  fs.rmSync(file)
+  h.broker.destroy()
+  assert.equal(fs.existsSync(file), false)
+})
+
+test('whatever storage accepted is readable after a restart, however deep or wide the whole file is', t => {
+  const root = tempDirectory(t, 'plugin-storage-shape-')
+  fs.mkdirSync(path.join(root, 'plugins', 'sample-plugin'), { recursive: true })
+  const context = invalid<PluginBrokerContext>({ manifest: { permissions: { storage: true } }, storageBytesPerPlugin: 5_000_000 })
+  const diagnosed: string[] = []
+  const open = () => new PluginStorageStore({ userDataDirectory: root, diagnose: (_id, code) => { diagnosed.push(code) } })
+  let deepest: unknown = 1
+  while (isJsonValue([deepest])) deepest = [deepest]
+  const first = open()
+  assert.deepEqual(first.handle('sample-plugin', context, 'storage.set', ['deep', deepest]), { stored: true })
+  for (let index = 0; index < 50_001; index += 1) first.handle('sample-plugin', context, 'storage.set', [`k${index}`, 1])
+  first.destroy()
+  const next = open()
+  assert.deepEqual(next.handle('sample-plugin', context, 'storage.get', ['deep']), { found: true, value: deepest })
+  assert.deepEqual(next.handle('sample-plugin', context, 'storage.remove', ['k50000']), { removed: true })
+  next.destroy()
+  assert.deepEqual(diagnosed, [])
 })

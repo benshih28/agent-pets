@@ -69,10 +69,9 @@ export function createProjectMcpService({ registry, ensureScript, installOptions
     },
 
     apply: ({ projectPath, clients, localOnly, updateStale }) => {
-      const known = pickedProjects.includes(projectPath) || registry.has(projectPath)
-      if (!known) return { ok: false, results: [], error: 'Project folder was not chosen in this session' }
-
       try {
+        const known = pickedProjects.includes(projectPath) || registry.has(projectPath)
+        if (!known) return { ok: false, results: [], error: 'Project folder was not chosen in this session' }
         ensureScript()
         const alreadyTracked = registry.has(projectPath)
         // Track first: if the registry cannot be written nothing has been changed yet.
@@ -107,11 +106,11 @@ export function createProjectMcpService({ registry, ensureScript, installOptions
     },
 
     remove: projectPath => {
-      // Removal, like apply, may only act on folders that are already tracked.
-      if (!registry.has(projectPath)) {
-        return { ok: false, projectPath, results: [], error: 'Project folder is not tracked' }
-      }
       try {
+        // Removal, like apply, may only act on folders that are already tracked.
+        if (!registry.has(projectPath)) {
+          return { ok: false, projectPath, results: [], error: 'Project folder is not tracked' }
+        }
         const options = prepare(false)
         const summary = setup.remove(projectPath, options)
         if (summary.ok) registry.forget(summary.projectPath)

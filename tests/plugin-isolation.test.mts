@@ -3,6 +3,7 @@ import test from 'node:test'
 import {
   isolatePluginContents, PLUGIN_WEB_PREFERENCES, PluginSessionIsolation, type CancelableEvent, type PluginSession,
 } from '../electron/plugin-isolation.ts'
+import { fakeProxiedSession } from './support/fake-proxied-session.mts'
 
 function fakeSession(setProxy: PluginSession['setProxy'] = async () => {}) {
   const calls: string[] = []
@@ -13,7 +14,7 @@ function fakeSession(setProxy: PluginSession['setProxy'] = async () => {}) {
     request?: Parameters<PluginSession['webRequest']['onBeforeRequest']>[1]
   } = {}
   const session: PluginSession = {
-    setProxy: async config => { calls.push(`proxy:${config.mode}:${config.proxyBypassRules}`); await setProxy(config) },
+    ...fakeProxiedSession(async config => { calls.push(`proxy:${config.mode}:${config.proxyBypassRules}`); await setProxy(config) }),
     protocol: { handle: scheme => { calls.push(`protocol:${scheme}`) } },
     setPermissionRequestHandler: handler => { handlers.permission = handler },
     setPermissionCheckHandler: handler => { handlers.check = handler },
@@ -40,6 +41,23 @@ test('a plugin session is proxied first, then denies permissions, downloads and 
     return result
   }
   assert.deepEqual([cancelled('ok'), cancelled('ok', 'POST'), cancelled('other')], [false, true, true])
+})
+
+test('nothing is served until the proxy is in effect, and never when it does not take effect', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const flush = async () => { for (let turn = 0; turn < 10; turn += 1) await Promise.resolve() }
+  for (const takesEffect of [true, false]) {
+    const { session, calls } = fakeSession()
+    const { resolveProxy } = session
+    session.resolveProxy = async () => 'DIRECT'
+    let outcome = 'waiting'
+    new PluginSessionIsolation().isolate('p', () => session, { serve, allows: () => true }).then(() => { outcome = 'ready' }, () => { outcome = 'refused' })
+    await flush()
+    assert.deepEqual([outcome, calls], ['waiting', ['proxy:fixed_servers:<-loopback>']])
+    if (takesEffect) session.resolveProxy = resolveProxy
+    for (let tick = 0; tick < 501; tick += 1) { t.mock.timers.tick(10); await flush() }
+    assert.deepEqual([outcome, calls.includes('protocol:agent-pets')], takesEffect ? ['ready', true] : ['refused', false])
+  }
 })
 
 test('each partition is configured once; only a failure before registration may be retried', async () => {

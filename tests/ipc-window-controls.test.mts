@@ -18,6 +18,7 @@ function createDeps(overrides: Partial<WindowControlsIpcDependencies>): WindowCo
     setPetContentHeight: () => undefined,
     hidePetWindow: () => undefined,
     togglePanel: () => undefined,
+    openPanel: () => undefined,
     hidePanel: () => undefined,
     quit: () => undefined,
     relaunch: () => undefined,
@@ -45,6 +46,7 @@ test('window control IPC keeps sender scopes, bounds clamps, and hidden-pet pref
     setPetContentHeight: height => calls.push(`content-height:${height}`),
     hidePetWindow: () => calls.push('hide-pet'),
     togglePanel: () => calls.push('toggle-panel'),
+    openPanel: () => calls.push('open-panel'),
     hidePanel: () => calls.push('panel-hide'),
     quit: () => calls.push('quit'),
     relaunch: () => calls.push('relaunch'),
@@ -52,7 +54,7 @@ test('window control IPC keeps sender scopes, bounds clamps, and hidden-pet pref
     publishPresentationStatus: value => { status = value },
   }) })
   const send = (channel: string, ...args: unknown[]) => handlers.get(channel)?.(trustedIpcEvent(channel), ...args)
-  assert.equal(handlers.size, 12)
+  assert.equal(handlers.size, 13)
   const arrayWithFields = Object.assign([], { ignore: true, release: true, pinned: true, modal: true, width: 300, height: 300 })
   for (const malformed of [null, undefined, 'x', 7, true, [], arrayWithFields]) {
     for (const channel of [
@@ -77,6 +79,7 @@ test('window control IPC keeps sender scopes, bounds clamps, and hidden-pet pref
   send(IPC.windowControls.setPanelBlurLock.channel, { modal: false })
   send(IPC.windowControls.setPanelBlurLock.channel, { pinned: 'x' })
   send(IPC.windowControls.togglePanel.channel)
+  send(IPC.windowControls.openPanel.channel)
   send(IPC.windowControls.hidePanel.channel)
   send(IPC.windowControls.resizeWindow.channel, { width: 2_000, height: 20 })
   send(IPC.windowControls.reportContentHeight.channel, { height: 1_800 })
@@ -94,6 +97,7 @@ test('window control IPC keeps sender scopes, bounds clamps, and hidden-pet pref
     'blur-lock:{"pinned":true}',
     'blur-lock:{"modal":false}',
     'toggle-panel',
+    'open-panel',
     'panel-hide',
     'pet-size:{"width":1600,"height":80}',
     'content-height:1600',
@@ -110,6 +114,7 @@ test('window control IPC keeps sender scopes, bounds clamps, and hidden-pet pref
     IPC.windowControls.setMousePassthrough.channel,
     IPC.windowControls.requestPetHide.channel,
     IPC.windowControls.togglePanel.channel,
+    IPC.windowControls.openPanel.channel,
     IPC.windowControls.resizePanel.channel,
     IPC.windowControls.resetPanelSize.channel,
     IPC.windowControls.setPanelBlurLock.channel,

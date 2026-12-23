@@ -23,7 +23,7 @@ function fixture() {
     dailyUpdateCheck: false,
   }
   const registry = {
-    list: () => [{ id: 'sample-plugin' }],
+    read: () => [{ id: 'sample-plugin' }],
     setStatus: (id: string, status: string) => {
       calls.push(`status:${id}:${status}`)
       return statusWritable
@@ -39,7 +39,7 @@ function fixture() {
     getPlugin: () => ({ enabled: false }),
     updatePlugin: (pluginId: string, patch: Record<string, unknown>) => {
       calls.push(`plugin:update:${pluginId}:${String(patch.enabled)}`)
-      return preferences
+      return { preferences, replaced: { enabled: false, grantedHosts: [] } }
     },
   }
   const suite = { registry, preferences: store } as unknown as PluginSuite
@@ -51,6 +51,7 @@ function fixture() {
       preferences: () => ({ resources: { maxEnabledPlugins: maxEnabled } }) as PluginPreferences,
       markEnabled: id => { calls.push(`order:enabled:${id}`) },
       markDisabled: id => { calls.push(`order:disabled:${id}`) },
+      retire: () => {},
       panelSnapshot: async () => ({ ok: false, error: 'plugin_service_unavailable' }),
     },
     sync: async () => { calls.push('host:sync') },

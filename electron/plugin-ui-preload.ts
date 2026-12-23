@@ -35,19 +35,21 @@ try {
   applyThemeTokens(ipcRenderer.sendSync(PLUGIN_IPC.initialTheme.channel))
 } catch {}
 
+function subscribe(channel: string) {
+  return (listener: (value: unknown) => void): (() => void) => {
+    const handler = (_event: unknown, value: unknown) => listener(value)
+    ipcRenderer.on(channel, handler)
+    return () => ipcRenderer.removeListener(channel, handler)
+  }
+}
+
 const api = createPluginPanelPublicApi({
   invoke: (method, args) => ipcRenderer.invoke(PLUGIN_IPC.api.channel, method, args),
   consumeUserActivation,
-  onMessage: listener => {
-    const handler = (_event: unknown, data: unknown) => listener(data)
-    ipcRenderer.on(PLUGIN_IPC.uiMessage.channel, handler)
-    return () => ipcRenderer.removeListener(PLUGIN_IPC.uiMessage.channel, handler)
-  },
-  onThemeChange: listener => {
-    const handler = (_event: unknown, snapshot: unknown) => listener(snapshot)
-    ipcRenderer.on(PLUGIN_IPC.themeChanged.channel, handler)
-    return () => ipcRenderer.removeListener(PLUGIN_IPC.themeChanged.channel, handler)
-  },
+  onMessage: subscribe(PLUGIN_IPC.uiMessage.channel),
+  onThemeChange: subscribe(PLUGIN_IPC.themeChanged.channel),
+  onLocaleChange: subscribe(PLUGIN_IPC.localeChanged.channel),
+  onDataChange: subscribe(PLUGIN_IPC.dataChanged.channel),
 })
 
 // contextBridge 複製 Error 時只保留 message 與 stack，所以在 main world 重建帶 code 的 Error。

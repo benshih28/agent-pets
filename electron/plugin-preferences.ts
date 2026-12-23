@@ -6,7 +6,7 @@ import { CodedError } from './coded-error.ts'
 import { isPluginCatalogUrl } from './plugin-catalog.ts'
 import { DEFAULT_PLUGIN_CATALOG_URL } from '#shared/types/plugin-catalog.ts'
 import { isWithinBounds, PLUGIN_RATE_BOUNDS, PLUGIN_RESOURCE_BOUNDS } from '#shared/types/plugin-resources.ts'
-import { RecoverableJsonFile } from './storage/json-file.ts'
+import { RecoverableJsonFile, type ParsedJson } from './storage/json-file.ts'
 import { isPluginId } from '#shared/types/id-patterns.ts'
 import { isRecord } from '#shared/utils/value-guards.ts'
 
@@ -96,24 +96,28 @@ function parseGrantedHosts(value: unknown): { hosts: string[] } | { error: 'list
   return { hosts: [...hosts] }
 }
 
-function parseStoredPluginPreference(value: unknown): PluginInstancePreferences | null {
-  if (!isRecord(value)) return null
-  const defaults = defaultPluginPreference()
-  const enabled = value.enabled === undefined ? defaults.enabled : value.enabled
-  const muted = value.muted === undefined ? defaults.muted : value.muted
-  const rateLimitPer10Min = value.rateLimitPer10Min === undefined ? defaults.rateLimitPer10Min : value.rateLimitPer10Min
-  const targetPetId = value.targetPetId === undefined ? defaults.targetPetId : value.targetPetId
-  const grantedHosts = value.grantedHosts === undefined ? defaults.grantedHosts : value.grantedHosts
-  if (typeof enabled !== 'boolean' || typeof muted !== 'boolean'
-    || !isWithinBounds(rateLimitPer10Min, PLUGIN_RATE_BOUNDS)) return null
-  if (targetPetId !== null && !isValidPetId(targetPetId, 64)) return null
-  const parsedHosts = parseGrantedHosts(grantedHosts)
-  if ('error' in parsedHosts) return null
-  return { enabled, muted, rateLimitPer10Min, targetPetId, grantedHosts: parsedHosts.hosts }
+/** `enabled` 看不懂時無法判斷使用者的意思，整筆當成沒啟用過；其他欄位不合法只重設該欄位。 */
+function parseStoredPluginPreference(value: unknown): ParsedJson<PluginInstancePreferences> | null {
+  if (!isRecord(value) || (value.enabled !== undefined && typeof value.enabled !== 'boolean')) return null
+  const preference = defaultPluginPreference()
+  let complete = true
+  const { enabled, muted, rateLimitPer10Min, targetPetId, grantedHosts } = value
+  if (enabled !== undefined) preference.enabled = enabled
+  if (typeof muted === 'boolean') preference.muted = muted
+  else if (muted !== undefined) complete = false
+  if (isWithinBounds(rateLimitPer10Min, PLUGIN_RATE_BOUNDS)) preference.rateLimitPer10Min = rateLimitPer10Min
+  else if (rateLimitPer10Min !== undefined) complete = false
+  if (isValidPetId(targetPetId, 64)) preference.targetPetId = targetPetId
+  else if (targetPetId !== undefined && targetPetId !== null) complete = false
+  if (grantedHosts !== undefined) {
+    const parsed = parseGrantedHosts(grantedHosts)
+    if ('error' in parsed) complete = false
+    else preference.grantedHosts = parsed.hosts
+  }
+  return { value: preference, complete }
 }
 
-function parseStoredPreferences(value: unknown): PluginPreferences | null {
-  if (!isRecord(value)) return null
+function parseStoredPreferences(value: Record<string, unknown>): ParsedJson<PluginPreferences> {
   const pluginsEnabled = typeof value.pluginsEnabled === 'boolean' ? value.pluginsEnabled : false
   const developerMode = typeof value.developerMode === 'boolean' ? value.developerMode : false
   const onlineCatalogEnabled = value.onlineCatalogEnabled === true
@@ -125,15 +129,20 @@ function parseStoredPreferences(value: unknown): PluginPreferences | null {
   const resources = parseResourceValues(value.resources, false) ?? { ...DEFAULT_PLUGIN_RESOURCES }
 
   const plugins: Record<string, PluginInstancePreferences> = {}
-  if (isRecord(value.plugins)) {
-    for (const [pluginId, rawPreference] of Object.entries(value.plugins)) {
-      if (!isPluginId(pluginId)) continue
-      const preference = parseStoredPluginPreference(rawPreference)
-      if (preference) plugins[pluginId] = preference
-    }
+  let complete = value.plugins === undefined || isRecord(value.plugins)
+  for (const [pluginId, rawPreference] of isRecord(value.plugins) ? Object.entries(value.plugins) : []) {
+    const parsed = isPluginId(pluginId) ? parseStoredPluginPreference(rawPreference) : null
+    if (parsed) plugins[pluginId] = parsed.value
+    if (!parsed?.complete) complete = false
   }
 
-  return { pluginsEnabled, developerMode, onlineCatalogEnabled, dailyUpdateCheck, catalogUrl, resources, plugins }
+  const preferences = { pluginsEnabled, developerMode, onlineCatalogEnabled, dailyUpdateCheck, catalogUrl, resources, plugins }
+  // 欄位值與檔案不同就是被重設過；缺少的欄位與這版不認得的欄位不算。
+  const kept = (raw: Record<string, unknown>, parsed: object) => Object.entries(parsed).every(([key, item]) => (
+    raw[key] === undefined || typeof item === 'object' || raw[key] === item
+  ))
+  complete &&= kept(value, preferences) && (value.resources === undefined || (isRecord(value.resources) && kept(value.resources, resources)))
+  return { value: preferences, complete }
 }
 
 function isIsoCalendarDay(value: string): boolean {
@@ -231,22 +240,24 @@ interface StoredPreferences {
   lastCatalogAutoCheckDay: string | null
 }
 
-function parseStored(value: unknown): StoredPreferences | null {
-  const preferences = parseStoredPreferences(value)
-  if (!preferences) return null
-  const day = (value as { lastCatalogAutoCheckDay?: unknown }).lastCatalogAutoCheckDay
-  return { preferences, lastCatalogAutoCheckDay: typeof day === 'string' && isIsoCalendarDay(day) ? day : null }
+function parseStored(value: unknown): ParsedJson<StoredPreferences> | null {
+  if (!isRecord(value)) return null
+  const { value: preferences, complete } = parseStoredPreferences(value)
+  const day = value.lastCatalogAutoCheckDay
+  return { value: { preferences, lastCatalogAutoCheckDay: typeof day === 'string' && isIsoCalendarDay(day) ? day : null }, complete }
 }
 
 export class PluginPreferencesStore {
   private readonly file: RecoverableJsonFile<StoredPreferences>
-  private stored: StoredPreferences | null = null
 
   constructor(userDataDirectory: string) {
     if (!path.isAbsolute(userDataDirectory)) throw new TypeError('Plugin preferences require an absolute userData directory')
     this.file = new RecoverableJsonFile(path.join(userDataDirectory, PLUGIN_PREFERENCES_FILENAME), {
       maxBytes: PLUGIN_PREFERENCES_MAX_BYTES,
       parse: parseStored,
+      empty: () => ({ preferences: clonePluginPreferences(DEFAULT_PLUGIN_PREFERENCES), lastCatalogAutoCheckDay: null }),
+      serialize: ({ preferences, lastCatalogAutoCheckDay }) => ({ ...preferences, ...(lastCatalogAutoCheckDay ? { lastCatalogAutoCheckDay } : {}) }),
+      irregular: 'refuse',
       unsafeError: () => new PluginPreferencesFileError(),
     })
   }
@@ -256,12 +267,12 @@ export class PluginPreferencesStore {
   }
 
   getLastCatalogAutoCheckDay(): string | null {
-    return this.loadStored().lastCatalogAutoCheckDay
+    return this.file.get().lastCatalogAutoCheckDay
   }
 
   setLastCatalogAutoCheckDay(day: string): void {
     if (!isIsoCalendarDay(day)) throw new TypeError('Catalog auto-check day is invalid')
-    this.persist(this.load(), day)
+    this.persist({ ...this.file.get(), lastCatalogAutoCheckDay: day })
   }
 
   getPlugin(pluginId: string): PluginInstancePreferences {
@@ -272,7 +283,8 @@ export class PluginPreferencesStore {
 
   updateGlobal(value: unknown): PluginPreferences {
     const patch = parseGlobalPatch(value)
-    const current = this.load()
+    const stored = this.file.get()
+    const current = stored.preferences
     const next: PluginPreferences = {
       ...current,
       ...patch,
@@ -284,14 +296,16 @@ export class PluginPreferencesStore {
     if (next.dailyUpdateCheck && !next.onlineCatalogEnabled) {
       throw new TypeError('Daily plugin update checks require the online catalog')
     }
-    this.persist(next)
+    this.persist({ ...stored, preferences: next })
     return clonePluginPreferences(next)
   }
 
-  updatePlugin(pluginId: string, value: unknown): PluginPreferences {
+  /** `replaced` 是這次真的換掉的值：只有它能拿來還原，另外讀的可能是讀不到時的預設值。 */
+  updatePlugin(pluginId: string, value: unknown): { preferences: PluginPreferences, replaced: PluginInstancePreferences } {
     if (!isPluginId(pluginId)) throw new TypeError('Plugin id is invalid')
     const patch = parsePluginPatch(value)
-    const current = this.load()
+    const stored = this.file.get()
+    const current = stored.preferences
     const existing = current.plugins[pluginId] ?? defaultPluginPreference()
     const next: PluginPreferences = {
       ...current,
@@ -305,32 +319,27 @@ export class PluginPreferencesStore {
         },
       },
     }
-    this.persist(next)
-    return clonePluginPreferences(next)
+    this.persist({ ...stored, preferences: next })
+    return { preferences: clonePluginPreferences(next), replaced: { ...existing, grantedHosts: [...existing.grantedHosts] } }
   }
 
   removePlugin(pluginId: string): PluginPreferences {
     if (!isPluginId(pluginId)) throw new TypeError('Plugin id is invalid')
-    const current = this.load()
+    const stored = this.file.get()
+    const current = stored.preferences
     const plugins = { ...current.plugins }
     delete plugins[pluginId]
     const next: PluginPreferences = { ...current, resources: { ...current.resources }, plugins }
-    this.persist(next)
+    this.persist({ ...stored, preferences: next })
     return clonePluginPreferences(next)
   }
 
   private load(): PluginPreferences {
-    return this.loadStored().preferences
+    return this.file.get().preferences
   }
 
-  private loadStored(): StoredPreferences {
-    this.stored ??= this.file.read()
-      ?? { preferences: clonePluginPreferences(DEFAULT_PLUGIN_PREFERENCES), lastCatalogAutoCheckDay: null }
-    return this.stored
-  }
-
-  private persist(preferences: PluginPreferences, lastCatalogAutoCheckDay = this.loadStored().lastCatalogAutoCheckDay): void {
-    this.file.write({ ...preferences, ...(lastCatalogAutoCheckDay ? { lastCatalogAutoCheckDay } : {}) })
-    this.stored = { preferences: clonePluginPreferences(preferences), lastCatalogAutoCheckDay }
+  /** `stored` 要從同一次 `file.get()` 改出來：中途再讀一次若成功，就會用第一次讀不到時的預設值蓋掉檔案。 */
+  private persist(stored: StoredPreferences): void {
+    this.file.write({ ...stored, preferences: clonePluginPreferences(stored.preferences) })
   }
 }

@@ -41,7 +41,7 @@ export function readRegularJson(filePath: string, maxBytes: number): RegularJson
   }
 }
 
-/** 讀不到、不安全或損壞都當沒有。 */
+/** 讀不到、不安全或損壞都當沒有；結果不能拿來改寫同一個檔案，那要用 `RecoverableJsonFile`。 */
 export function readJsonOrNull(filePath: string, maxBytes = 64 * 1024): unknown {
   const read = readRegularJson(filePath, maxBytes)
   return read.status === 'ok' ? read.value : null
@@ -66,37 +66,67 @@ export function writeJsonAtomic(filePath: string, value: unknown, indent = 2): v
   })
 }
 
-/** 改名為第一個未使用的 `<檔名>.corrupt-<時間>`，回傳備份的路徑與時間。 */
-export function setAsideCorruptFile(filePath: string, now = Date.now()): { path: string, timestamp: number } {
+function unusedCorruptBackup(filePath: string, now: number): { path: string, timestamp: number } {
   let timestamp = now
   while (fs.existsSync(`${filePath}.corrupt-${timestamp}`)) timestamp += 1
-  const backup = `${filePath}.corrupt-${timestamp}`
-  renameSyncWithRetry(filePath, backup)
-  return { path: backup, timestamp }
+  return { path: `${filePath}.corrupt-${timestamp}`, timestamp }
 }
 
-/** 只由本 app 寫入的 JSON 檔：內容損壞時，下一次寫入前先備份；不安全的檔案一律拒寫。 */
+/** 改名為第一個未使用的 `<檔名>.corrupt-<時間>`，回傳備份的路徑與時間。 */
+export function setAsideCorruptFile(filePath: string, now = Date.now()): { path: string, timestamp: number } {
+  const backup = unusedCorruptBackup(filePath, now)
+  renameSyncWithRetry(filePath, backup.path)
+  return backup
+}
+
+/** 解析器必須交代有沒有丟掉看不懂的部分；`complete: false` 時，下一次寫入前會先備份原檔。 */
+export interface ParsedJson<T> {
+  value: T
+  complete: boolean
+}
+
+export interface RecoverableJsonFileOptions<T> {
+  maxBytes: number
+  /** 整份看不懂時回傳 null。 */
+  parse(value: unknown): ParsedJson<T> | null
+  /** 檔案不存在或整份損毀時的內容。 */
+  empty(): T
+  /** 省略時原樣寫出。 */
+  serialize?(value: T): unknown
+  /** symlink 或目錄：拒絕寫入，或比照損毀移開後重建。 */
+  irregular: 'refuse' | 'set-aside'
+  unsafeError(): Error
+}
+
+/**
+ * 只由本 app 寫入的 JSON 檔。讀到（或確定不存在）之前不能寫入，所以暫時讀不到時的預設值不會蓋掉使用者的資料。
+ */
 export class RecoverableJsonFile<T> {
   private readonly filePath: string
-  private readonly maxBytes: number
-  private readonly parse: (value: unknown) => T | null
-  private readonly unsafeError: () => Error
-  private state: 'clean' | 'corrupt' | 'unsafe' = 'clean'
+  private readonly options: RecoverableJsonFileOptions<T>
+  /** null 代表還沒成功讀過。 */
+  private loaded: { value: T } | null = null
+  private lossy = false
 
-  constructor(filePath: string, options: { maxBytes: number, parse(value: unknown): T | null, unsafeError(): Error }) {
+  constructor(filePath: string, options: RecoverableJsonFileOptions<T>) {
     this.filePath = filePath
-    this.maxBytes = options.maxBytes
-    this.parse = options.parse
-    this.unsafeError = options.unsafeError
+    this.options = options
   }
 
+  /** 上一次 `get` 沒讀到。這裡不重讀：呼叫端手上的值就是那一次的預設值。 */
   get unsafe(): boolean {
-    return this.state === 'unsafe'
+    return this.loaded === null
   }
 
-  /** 讀不出來，或曾經損毀而留有備份：目前的內容可能少了舊資料，不能拿來判斷什麼沒人用。 */
+  /** 讀不到時回傳 `empty()` 但不記住，下次呼叫會重讀。 */
+  get(): T {
+    this.loaded ??= this.load()
+    return this.loaded ? this.loaded.value : this.options.empty()
+  }
+
+  /** 讀不出來、有看不懂的部分，或曾經損毀而留有備份：目前的內容可能少了舊資料，不能拿來判斷什麼沒人用。 */
   mayMissData(): boolean {
-    if (this.state !== 'clean') return true
+    if (this.unsafe || this.lossy) return true
     const backupPrefix = `${path.basename(this.filePath)}.corrupt-`
     try {
       return fs.readdirSync(path.dirname(this.filePath)).some(name => name.startsWith(backupPrefix))
@@ -105,20 +135,27 @@ export class RecoverableJsonFile<T> {
     }
   }
 
-  read(): T | null {
-    const read = readRegularJson(this.filePath, this.maxBytes)
-    const parsed = read.status === 'ok' ? this.parse(read.value) : null
-    if (read.status === 'unsafe') this.state = 'unsafe'
-    else this.state = read.status === 'missing' || parsed !== null ? 'clean' : 'corrupt'
-    return parsed
+  write(value: T): void {
+    const replaceable = isReplaceableFile(this.filePath)
+    if (this.unsafe || (!replaceable && this.options.irregular === 'refuse')) throw this.options.unsafeError()
+    const stored = this.options.serialize ? this.options.serialize(value) : value
+    // 寫得進去就一定要讀得回來。
+    if (Buffer.byteLength(JSON.stringify(stored, null, 2)) > this.options.maxBytes) throw new RangeError('file would be too large to read back')
+    if (!replaceable) setAsideCorruptFile(this.filePath)
+    else if (this.lossy && fs.existsSync(this.filePath)) {
+      // 用複製而不是改名：之後的寫入若失敗，原檔還在原位。
+      fs.copyFileSync(this.filePath, unusedCorruptBackup(this.filePath, Date.now()).path, fs.constants.COPYFILE_EXCL)
+    }
+    this.lossy = false
+    writeJsonAtomic(this.filePath, stored)
+    this.loaded = { value }
   }
 
-  write(value: unknown): void {
-    if (this.unsafe || !isReplaceableFile(this.filePath)) throw this.unsafeError()
-    if (this.state === 'corrupt') {
-      if (fs.existsSync(this.filePath)) setAsideCorruptFile(this.filePath)
-      this.state = 'clean'
-    }
-    writeJsonAtomic(this.filePath, value)
+  private load(): { value: T } | null {
+    const read = readRegularJson(this.filePath, this.options.maxBytes)
+    if (read.status === 'unsafe' && (read.error !== undefined || this.options.irregular === 'refuse')) return null
+    const parsed = read.status === 'ok' ? this.options.parse(read.value) : null
+    this.lossy = read.status !== 'missing' && !parsed?.complete
+    return { value: parsed ? parsed.value : this.options.empty() }
   }
 }

@@ -6,6 +6,8 @@ import test, { type TestContext } from 'node:test'
 import type { MessageBoxReturnValue } from 'electron'
 import { createPluginService, type PluginServiceDeps } from '../electron/main/plugin-service.ts'
 import { createPluginSuite, type PluginSuiteDeps } from '../electron/main/plugin-suite.ts'
+import { codeDirectoryOf, type PluginRegistryEntry } from '../electron/plugin-registry.ts'
+import { PluginPreferencesStore } from '../electron/plugin-preferences.ts'
 import { prepareUserImage } from '../electron/panel-theme-images.ts'
 import { fakeBrowserWindow } from './support/fake-electron.mts'
 import { invalid } from './support/invalid.mts'
@@ -27,14 +29,14 @@ function archive(overrides: Parameters<typeof testManifest>[0] = {}, files: Reco
 
 function start(root: string) {
   const state = { answer: ALLOW, dialogs: 0, skinChanges: 0, duringDialog: async () => {} }
-  const versionRoot = (id: string, version: string) => join(root, 'plugins', id, version)
+  const codeRoot = (entry: PluginRegistryEntry) => codeDirectoryOf(join(root, 'plugins', entry.id), entry)
   const windows = fakeWindowPair({ panel: fakeBrowserWindow({ isDestroyed: () => false }) })
   const networkSession = {
     setPermissionCheckHandler: () => {}, setPermissionRequestHandler: () => {}, setDevicePermissionHandler: () => {},
     webRequest: { onBeforeSendHeaders: () => {}, onHeadersReceived: () => {} },
   }
   const createSuite: PluginServiceDeps['createSuite'] = (contexts, live, sync, disableCrashed) => createPluginSuite({
-    userDataDirectory: root, versionRoot, uiPreloadPath: '/preload.js', tokensCss: '', windows, contexts, live, sync, disableCrashed,
+    userDataDirectory: root, uiPreloadPath: '/preload.js', tokensCss: '', windows, contexts, live, sync, disableCrashed,
     electron: {
       nativeTheme: { shouldUseDarkColors: false },
       session: { fromPartition: () => networkSession },
@@ -52,7 +54,7 @@ function start(root: string) {
     rendererOrigin: () => null, send: new Proxy({}, { get: () => () => {} }),
   } as unknown as PluginSuiteDeps)
   const service = createPluginService({
-    windows, versionRoot, createSuite, dndEnabled: () => false, onSkinsChanged: () => { state.skinChanges += 1 }, onSynced: () => {},
+    windows, codeRoot, createSuite, dndEnabled: () => false, onSkinsChanged: () => { state.skinChanges += 1 }, onSynced: () => {},
   })
   let requests = 0
   const suite = () => service.suite()!
@@ -203,4 +205,213 @@ test('reinstalling the same version with a new skin image announces it', async t
   await app.install(archive({ contributes: { skins } }, { 'cat.png': png(128, 128) }))
   assert.equal(app.state.skinChanges, 1)
   assert.notEqual(app.service.contexts.revision(ID), before)
+})
+
+test('a record the registry cannot understand deletes no background image, chosen theme or secret', async t => {
+  const app = await runningWithImage(t)
+  app.suite().secrets.set(ID, 'token', 'mine', ['token'])
+  const file = join(app.root, 'plugins', 'registry.json')
+  const registry = JSON.parse(fs.readFileSync(file, 'utf8')) as { plugins: Record<string, { status: string }> }
+  registry.plugins[ID].status = 'future'
+  fs.writeFileSync(file, JSON.stringify(registry))
+  app.service.dispose()
+  const next = start(app.root)
+  await next.service.start()
+  await next.service.sync()
+  const plan = next.suite().registry.planInstall(archive())
+  assert.ok(plan.ok)
+  assert.equal((await next.service.install(plan.value.token, { permissions: true, signature: true })).ok, true)
+  assert.equal(next.suite().secrets.has(ID, 'token'), true)
+})
+
+test('a registry that disappeared deletes nothing, runs nothing, and a confirmed reinstall recovers', async t => {
+  const app = await runningWithImage(t)
+  app.suite().secrets.set(ID, 'token', 'mine', ['token'])
+  app.service.dispose()
+  fs.rmSync(join(app.root, 'plugins', 'registry.json'))
+  const next = start(app.root)
+  await next.service.start()
+  await next.service.sync()
+  const { slots } = JSON.parse(fs.readFileSync(join(app.root, 'panel-theme.json'), 'utf8')) as { slots: { light: unknown } }
+  assert.deepEqual([app.images(), slots.light], [1, REF])
+  assert.equal(next.service.contexts.all().size, 0)
+  await next.install(archive())
+  assert.equal(next.suite().secrets.has(ID, 'token'), true)
+})
+
+test('a theme file with one entry it does not understand keeps every background image', async t => {
+  const app = await runningWithImage(t)
+  app.service.dispose()
+  const file = join(app.root, 'panel-theme.json')
+  const stored = JSON.parse(fs.readFileSync(file, 'utf8')) as { userImages: Record<string, Record<string, { light: { blur: unknown } }>> }
+  stored.userImages[ID].aurora.light.blur = 'future'
+  fs.writeFileSync(file, JSON.stringify(stored))
+  for (let round = 0; round < 2; round += 1) {
+    const next = start(app.root)
+    await next.service.start()
+    next.suite().themes.setSlot('dark', REF)
+    next.service.dispose()
+    assert.equal(app.images(), 1)
+  }
+})
+
+test('nothing a plugin stores while it is being removed reaches the next installation', async t => {
+  const app = await running(t, archive({ permissions: { storage: true } }))
+  const rpc = (method: string, ...args: unknown[]) => app.suite().broker.handle(ID, { id: 'x', method, args }) as { ok: boolean; error?: string; value?: unknown }
+  const removing = app.service.remove(ID, false)
+  assert.equal(rpc('storage.set', 'key', 'old').error, 'disabled')
+  await removing
+  await app.install(archive({ permissions: { storage: true } }))
+  await app.enable()
+  assert.deepEqual(rpc('storage.get', 'key').value, { found: false, value: null })
+})
+
+test('a dialog that outlived an update does not block later requests for the same host', async t => {
+  const app = await running(t)
+  app.state.duringDialog = async () => {
+    app.state.duringDialog = async () => {}
+    await app.install(archive({ version: '1.1.0' }))
+  }
+  assert.equal((await app.requestHost()).error, 'disabled')
+  assert.equal((await app.requestHost()).ok, true)
+  assert.equal(app.state.dialogs, 2)
+})
+
+const hosts = (app: ReturnType<typeof start>) => app.service.contexts.hostDescriptors().map(host => host.id)
+
+test('a running plugin whose record becomes unreadable stops, stays visible and can be removed', async t => {
+  const app = await running(t)
+  makeUnreadable(app.root)
+  await app.service.sync()
+  assert.deepEqual([hosts(app), app.service.contexts.root(ID)], [[], null])
+  const snapshot = await app.service.contexts.panelSnapshot()
+  assert.deepEqual(snapshot.ok && snapshot.value.plugins.map(item => [item.id, item.status, item.manifest]), [[ID, 'unreadable', null]])
+  assert.deepEqual(await app.service.updatePlugin(ID, { enabled: true }), { ok: false, error: 'registry_unavailable' })
+  assert.equal((await app.service.remove(ID, false)).ok, true)
+  assert.equal(fs.existsSync(join(app.root, 'plugins', ID)), false)
+})
+
+test('a running plugin can be disabled while the registry cannot be read', async t => {
+  const app = await running(t)
+  const repair = breakRegistry(app.root)
+  await app.service.sync()
+  assert.deepEqual(hosts(app), [ID])
+  assert.equal((await app.service.updatePlugin(ID, { enabled: false })).ok, true)
+  assert.deepEqual(hosts(app), [])
+  assert.deepEqual(await app.service.remove(ID, false), { ok: false, error: 'registry_unavailable' })
+  repair()
+  assert.equal((await app.service.remove(ID, false)).ok, true)
+})
+
+test('a package installed over an unreadable record needs confirmation and gets neither its switch nor its hosts', async t => {
+  const app = await running(t)
+  assert.equal((await app.requestHost()).ok, true)
+  makeUnreadable(app.root)
+  await app.service.sync()
+  const folder = join(app.root, 'source')
+  fs.mkdirSync(folder)
+  fs.writeFileSync(join(folder, 'plugin.json'), JSON.stringify(testManifest({ id: ID, entry: 'main.js' })))
+  fs.writeFileSync(join(folder, 'main.js'), 'x')
+  const plan = await app.suite().registry.planInstallDirectory(folder)
+  assert.ok(plan.ok)
+  assert.equal(plan.value.requiresSignatureConfirmation, true)
+  assert.deepEqual(await app.service.install(plan.value.token, { permissions: true, signature: false }), { ok: false, error: 'signature_confirmation_required' })
+  assert.equal((await app.service.install(plan.value.token, { permissions: true, signature: true })).ok, true)
+  const { enabled, grantedHosts } = app.suite().preferences.getPlugin(ID)
+  assert.deepEqual([enabled, grantedHosts, hosts(app)], [false, [], []])
+})
+
+function makeUnreadable(root: string): void {
+  const file = join(root, 'plugins', 'registry.json')
+  const stored = JSON.parse(fs.readFileSync(file, 'utf8')) as { plugins: Record<string, { status: string }> }
+  stored.plugins[ID]!.status = 'future'
+  fs.writeFileSync(file, JSON.stringify(stored))
+}
+
+test('removing an unreadable plugin with its data kept still revokes its switch and hosts', async t => {
+  const app = await running(t)
+  assert.equal((await app.requestHost()).ok, true)
+  makeUnreadable(app.root)
+  await app.service.sync()
+  assert.equal((await app.service.remove(ID, true)).ok, true)
+  await app.install(archive())
+  const { enabled, grantedHosts } = app.suite().preferences.getPlugin(ID)
+  assert.deepEqual([enabled, grantedHosts, hosts(app)], [false, [], []])
+})
+
+test('a failed action gives back the switch and hosts that were really stored, not the defaults of a failed read', async t => {
+  type App = Awaited<ReturnType<typeof running>>
+  for (const act of [(app: App) => app.service.remove(ID, false), (app: App) => app.service.updatePlugin(ID, { enabled: true })]) {
+    const app = await running(t)
+    assert.equal((await app.requestHost()).ok, true)
+    const { registry, preferences } = app.suite()
+    const stored = preferences.getPlugin(ID)
+    assert.ok(stored.enabled && stored.grantedHosts.length > 0)
+    preferences.getPlugin = () => ({ ...stored, enabled: false, grantedHosts: [] })
+    registry.remove = () => ({ ok: false, error: 'install_failed' })
+    registry.setStatus = () => false
+    assert.equal((await act(app)).ok, false)
+    const { enabled, grantedHosts } = new PluginPreferencesStore(app.root).getPlugin(ID)
+    assert.deepEqual([enabled, grantedHosts], [true, stored.grantedHosts])
+  }
+})
+
+test('an update ends the previous installation: it cannot run on, and what it left in memory cannot be read back', async t => {
+  const bytes = archive({ contributes: invalid({ feed: true }) })
+  const app = await running(t, bytes)
+  const say = () => app.suite().feed.submit(ID, { title: 't', body: 'b', dedupeKey: 'bit-1' })
+  assert.equal(say().accepted, true)
+  assert.deepEqual(say(), { accepted: false, error: 'duplicate' })
+  const updating = app.install(bytes)
+  assert.equal(app.service.contexts.root(ID), null, 'the old permissions never meet the new code')
+  assert.equal((await updating).ok, true)
+  assert.notEqual(app.service.contexts.root(ID), null)
+  assert.equal(say().accepted, true)
+})
+
+test('reloading a developer folder ends the previous installation like any other update', async t => {
+  const app = await running(t)
+  const { developerWatcher, eventSource } = app.suite()
+  const folder = join(app.root, 'source')
+  const write = (version: string) => {
+    fs.mkdirSync(folder, { recursive: true })
+    fs.writeFileSync(join(folder, 'plugin.json'), JSON.stringify(testManifest({ id: ID, entry: 'main.js', version })))
+    fs.writeFileSync(join(folder, 'main.js'), 'x')
+  }
+  let reload = async () => {}
+  t.mock.method(developerWatcher, 'watch', (_id: string, _folder: string, onChange: () => Promise<void>) => { reload = onChange })
+  write('1.0.0')
+  const plan = await app.suite().registry.planInstallDirectory(folder)
+  assert.ok(plan.ok)
+  assert.equal((await app.service.install(plan.value.token, { permissions: true, signature: true })).ok, true)
+  await app.enable()
+  const cleared = t.mock.method(eventSource, 'clearPlugin')
+  write('1.1.0')
+  await reload()
+  assert.match(app.service.contexts.revision(ID) ?? '', /^1\.1\.0:/)
+  assert.ok(cleared.mock.callCount() > 0)
+})
+
+test('an installation that was replaced does not come back when the registry becomes unreadable right after', async t => {
+  const app = await running(t)
+  const { registry } = app.suite()
+  const install = registry.install.bind(registry)
+  t.mock.method(registry, 'install', (...args: Parameters<typeof install>) => {
+    const result = install(...args)
+    breakRegistry(app.root)
+    return result
+  })
+  await app.install(archive({ version: '1.1.0' }))
+  assert.deepEqual([hosts(app), app.service.contexts.root(ID)], [[], null])
+})
+
+test('an update the registry refuses gives an unreadable plugin its stored switch and hosts back', async t => {
+  const app = await running(t)
+  assert.equal((await app.requestHost()).ok, true)
+  makeUnreadable(app.root)
+  await app.service.sync()
+  t.mock.method(app.suite().registry, 'install', () => ({ ok: false, error: 'install_failed' }))
+  assert.equal((await app.install(archive())).ok, false)
+  const { enabled, grantedHosts } = app.suite().preferences.getPlugin(ID)
+  assert.deepEqual([enabled, grantedHosts], [true, [HOST]])
 })

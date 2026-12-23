@@ -21,6 +21,7 @@ export interface WindowControlsIpcDependencies {
   setPetContentHeight(height: number): void
   hidePetWindow(): void
   togglePanel(): void
+  openPanel(): void
   hidePanel(): void
   quit(): void
   relaunch(): void
@@ -47,6 +48,8 @@ export function createWindowControlsIpc(deps: WindowControlsIpcDependencies): Ip
     },
 
     togglePanel: () => deps.togglePanel(),
+
+    openPanel: () => deps.openPanel(),
 
     resizePanel: (_context, payload) => {
       const data = recordOrEmpty(payload)

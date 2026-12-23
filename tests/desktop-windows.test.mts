@@ -43,7 +43,7 @@ function setup() {
   const flags = { ready: true, quitting: false }
   const record = (name: string) => () => { log.push(name) }
   const events: DesktopWindowsDeps['events'] = {
-    petCreated: record('petCreated'), petReady: record('petReady'), petLoaded: record('petLoaded'),
+    petCreated: record('petCreated'), petReady: record('petReady'), petLoaded: record('petLoaded'), petPageLost: record('petPageLost'),
     petVisibilityChanged: record('petVisibility'), petCloseRequested: record('petCloseRequested'), petClosed: record('petClosed'),
     panelCreated: record('panelCreated'), panelShown: record('panelShown'), panelHidden: record('panelHidden'),
     panelReloading: record('panelReloading'), panelWillResize: record('panelWillResize'), panelResized: record('panelResized'),
@@ -67,6 +67,19 @@ function setup() {
   })
   return { windows, created, log, flags }
 }
+
+test('a crashed or reloading pet page is reported, so nothing it showed counts as shown', () => {
+  const { windows, created, log } = setup()
+  windows.ensure()
+  const [pet, panel] = created
+  for (const event of ['render-process-gone', 'did-start-loading']) {
+    log.length = 0
+    panel.webContents.emit(event, {}, { reason: 'crashed' })
+    assert.ok(!log.includes('petPageLost'))
+    pet.webContents.emit(event, {}, { reason: 'crashed' })
+    assert.ok(log.includes('petPageLost'), event)
+  }
+})
 
 test('pet and panel windows keep their isolated webPreferences', () => {
   const { windows, created } = setup()

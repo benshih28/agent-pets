@@ -19,6 +19,8 @@ export interface DesktopWindowsDeps {
     petCreated(): void
     petReady(): void
     petLoaded(): void
+    /** 頁面當掉或重新載入：它先前回報的畫面狀態不再成立。 */
+    petPageLost(): void
     petVisibilityChanged(): void
     /** 關閉寵物視窗等於隱藏；真正關閉只發生在結束程式時。 */
     petCloseRequested(): void
@@ -118,6 +120,8 @@ export function createDesktopWindows(deps: DesktopWindowsDeps): DesktopWindows {
     window.setIgnoreMouseEvents(false)
     window.once('ready-to-show', events.petReady)
     window.webContents.once('did-finish-load', events.petLoaded)
+    window.webContents.on('did-start-loading', events.petPageLost)
+    window.webContents.on('render-process-gone', events.petPageLost)
     window.on('close', event => {
       if (deps.isQuitting()) return
       event.preventDefault()

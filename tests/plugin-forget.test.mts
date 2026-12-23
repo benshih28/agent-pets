@@ -74,16 +74,18 @@ test('forgetting a removed plugin clears every limit held for it and leaves othe
     ...controllers,
     localPorts: { clearPlugin: (id: string) => { removed.push(`ports:${id}`) } },
     themes: { removePlugin: (id: string) => { removed.push(`themes:${id}`) } },
-    registry: { list: () => [{ id: 'sample' }], remove: () => ({ ok: true, value: { removed: true, keptData: true } }) },
+    registry: { read: () => [{ id: 'sample' }], remove: () => ({ ok: true, value: { removed: true, keptData: true } }) },
     preferences: { getPlugin: () => ({ enabled: true, grantedHosts: [] }) },
     secrets: { remove: () => {} },
-    broker: { removePlugin: () => {} },
+    badges: { clearPlugin: () => {} },
+    eventSource: { clearPlugin: () => {} },
+    broker: { removePlugin: () => {}, clearPlugin: () => {} },
     developerWatcher: { unwatch: () => {} },
   } as unknown as PluginSuite
   const operations = createPluginOperations({
     suite: () => suite,
     // 移除流程不讀插件的執行條件。
-    contexts: {} as Parameters<typeof createPluginOperations>[0]['contexts'],
+    contexts: { retire: () => {} } as unknown as Parameters<typeof createPluginOperations>[0]['contexts'],
     sync: async () => {},
     sourceFolders: new Map(),
   })

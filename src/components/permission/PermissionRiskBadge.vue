@@ -34,6 +34,8 @@ const label = computed(() => t(PERMISSION_RISK_LABEL_KEYS[props.risk]))
 <style scoped>
 .permission-risk {
   display: inline-flex;
+  flex: none;
+  white-space: nowrap;
   align-items: center;
   gap: var(--space-1);
   font-size: var(--font-xs);

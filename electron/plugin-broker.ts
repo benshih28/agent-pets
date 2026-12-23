@@ -1,10 +1,12 @@
 // RPC 派送：封包驗證、能力 handler、storage 與紀錄各在 plugin-broker/。
 import { enabledContext } from './plugin-active-context.ts'
 import { isPluginErrorCode, type PluginErrorCode } from '#shared/types/plugin-errors.ts'
+import { PLUGIN_DATA_READS, type PluginDataRead } from '#shared/types/plugin-data.ts'
 import { isPluginId } from '#shared/types/id-patterns.ts'
 import { createBrokerHandlers, type BrokerMethodHandler } from './plugin-broker/handlers.ts'
 import { PluginBrokerRecords } from './plugin-broker/records.ts'
 import { parseRpcRequest } from './plugin-broker/rpc-request.ts'
+import { KeyedLimiter } from './keyed-limiter.ts'
 import { PluginStorageStore } from './plugin-broker/storage.ts'
 import type { PluginBrokerDiagnostic, PluginBrokerLogEntry, PluginBrokerOptions, RpcResponse } from './plugin-broker/types.ts'
 
@@ -13,10 +15,13 @@ export { PLUGIN_RPC_ID_MAX_LENGTH, PLUGIN_RPC_MAX_BYTES } from './plugin-broker/
 export { PLUGIN_STORAGE_FLUSH_DELAY_MS, PLUGIN_STORAGE_KEY_MAX_LENGTH } from './plugin-broker/storage.ts'
 export type { PluginBrokerContext, PluginBrokerDiagnostic, PluginBrokerLogEntry, PluginBrokerOptions, PluginReactionRequest } from './plugin-broker/types.ts'
 
+export const PLUGIN_DATA_READS_PER_MINUTE = 30
+
 export class PluginBroker {
   private readonly getContext: PluginBrokerOptions['getContext']
   private readonly records: PluginBrokerRecords
   private readonly storage: PluginStorageStore
+  private readonly dataReads: Readonly<Record<PluginDataRead, KeyedLimiter>>
   private readonly handlers: Readonly<Record<string, BrokerMethodHandler>>
 
   constructor(options: PluginBrokerOptions) {
@@ -26,7 +31,9 @@ export class PluginBroker {
       userDataDirectory: options.userDataDirectory,
       diagnose: (pluginId, code, method) => this.records.diagnose(pluginId, code, method),
     })
-    this.handlers = createBrokerHandlers(options, this.storage, this.records)
+    this.dataReads = Object.fromEntries(PLUGIN_DATA_READS
+      .map(kind => [kind, new KeyedLimiter(60_000, PLUGIN_DATA_READS_PER_MINUTE)])) as Record<PluginDataRead, KeyedLimiter>
+    this.handlers = createBrokerHandlers(options, this.storage, this.records, this.dataReads)
   }
 
   handle(pluginId: string, rawRequest: unknown): RpcResponse | { ok: false; error: PluginErrorCode } | Promise<RpcResponse | { ok: false; error: PluginErrorCode }> {
@@ -89,6 +96,11 @@ export class PluginBroker {
   removePlugin(pluginId: string, keepData: boolean): void {
     this.storage.remove(pluginId, keepData)
     this.records.forget(pluginId)
+    this.clearPlugin(pluginId)
+  }
+
+  clearPlugin(pluginId: string): void {
+    for (const limiter of Object.values(this.dataReads)) limiter.forget(pluginId)
   }
 
   destroy(): void {

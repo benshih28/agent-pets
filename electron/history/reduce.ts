@@ -274,9 +274,8 @@ export function normalizeUsageRecord(
   if (input === 0 && output === 0 && cacheRead === 0 && cacheWrite === 0) return null
   if (record.quality !== 'exact' && record.quality !== 'estimated') return null
   const safeReceivedAt = Number.isFinite(receivedAt) ? receivedAt : now()
-  const occurredAt = Number.isFinite(record.occurredAt)
-    ? Math.min(record.occurredAt, safeReceivedAt)
-    : safeReceivedAt
+  // 不壓到現在：匯入界線比的是原始時間，兩邊不同的話，到期清理後會再算一次。
+  const occurredAt = Number.isFinite(record.occurredAt) ? record.occurredAt : safeReceivedAt
   return {
     adapterId,
     agentId,

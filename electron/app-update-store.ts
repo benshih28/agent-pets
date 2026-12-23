@@ -1,6 +1,6 @@
 import * as path from 'node:path'
 import { isAppReleaseUrl, isValidAppVersion } from './app-update.ts'
-import { readJsonOrNull, writeJsonAtomic } from './storage/json-file.ts'
+import { RecoverableJsonFile } from './storage/json-file.ts'
 import { isRecord } from '#shared/utils/value-guards.ts'
 import type { AppUpdateResult } from '#shared/types/app-update.ts'
 
@@ -48,22 +48,26 @@ export function sanitizeAppUpdateStored(value: unknown): AppUpdateStored {
 }
 
 export class AppUpdateStore {
-  private readonly filePath: string
-  private cache: AppUpdateStored | null = null
+  private readonly file: RecoverableJsonFile<AppUpdateStored>
 
   constructor(userDataDirectory: string) {
-    this.filePath = path.join(userDataDirectory, 'app-update.json')
+    this.file = new RecoverableJsonFile(path.join(userDataDirectory, 'app-update.json'), {
+      maxBytes: 64 * 1024,
+      // 每個欄位都能由下一次檢查重建，所以單一欄位不合法不留備份。
+      parse: value => (isRecord(value) ? { value: sanitizeAppUpdateStored(value), complete: true } : null),
+      empty: () => APP_UPDATE_DEFAULTS,
+      irregular: 'set-aside',
+      unsafeError: () => new Error('App update state could not be read, so it was not overwritten'),
+    })
   }
 
   get(): AppUpdateStored {
-    this.cache ??= sanitizeAppUpdateStored(readJsonOrNull(this.filePath))
-    return this.cache
+    return this.file.get()
   }
 
   update(patch: Partial<AppUpdateStored>): AppUpdateStored {
     const next = sanitizeAppUpdateStored({ ...this.get(), ...patch })
-    writeJsonAtomic(this.filePath, next)
-    this.cache = next
+    this.file.write(next)
     return next
   }
 }

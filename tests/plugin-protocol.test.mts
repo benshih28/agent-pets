@@ -26,6 +26,7 @@ test('plugin protocol serves only current plugin files with the required CSP and
   assert.equal(response.headers.get('content-type'), 'text/javascript; charset=utf-8')
   assert.equal(response.headers.get('x-content-type-options'), 'nosniff')
   assert.equal(response.headers.get('content-security-policy'), PLUGIN_CONTENT_SECURITY_POLICY)
+  assert.equal(response.headers.get('connection-allowlist'), '(response-origin)')
   assert.equal(await response.text(), 'export default 1')
 })
 
@@ -104,6 +105,7 @@ test('plugin-host partition handler serves only token-scoped plugin files and em
   const pluginResponse = await handler({ url: `agent-pets://plugin/${token}/dist/main.js`, method: 'GET' })
   assert.equal(pluginResponse.status, 200)
   assert.equal(pluginResponse.headers.get('content-security-policy'), PLUGIN_WORKER_CONTENT_SECURITY_POLICY)
+  assert.equal(pluginResponse.headers.get('connection-allowlist'), '(response-origin)')
   // 每個 Worker 是 opaque origin（Origin: null），載入插件模組一定是 CORS 請求；只有帶 token 的插件檔案回這個標頭，host 資產不回。
   assert.equal(pluginResponse.headers.get('access-control-allow-origin'), '*')
   assert.equal((await handler({ url: 'agent-pets://plugin/_host/host.js', method: 'GET' })).headers.get('access-control-allow-origin'), null)
@@ -142,6 +144,7 @@ test('plugin panel protocol serves only token-scoped plugin files and read-only 
   const entry = await handler({ url: `agent-pets://plugin/${token}/ui/index.html`, method: 'GET' })
   assert.equal(entry.status, 200)
   assert.equal(entry.headers.get('content-security-policy'), PLUGIN_PANEL_CONTENT_SECURITY_POLICY)
+  assert.equal(entry.headers.get('connection-allowlist'), '(response-origin)')
   assert.equal(entry.headers.get('cache-control'), 'no-store')
   assert.equal(await entry.text(), '<main>ok</main>')
 

@@ -1,6 +1,6 @@
 .mcp-overlay {
   position: fixed;
-  z-index: var(--z-system);
+  z-index: var(--z-modal);
   inset: 0;
   display: flex;
   align-items: center;
@@ -34,6 +34,19 @@
 .mcp-list-heading {
   display: flex;
   align-items: center;
+}
+
+.mcp-body {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--dialog-shell-gap);
+  overflow-y: auto;
+}
+
+.mcp-body > * {
+  flex: none;
 }
 
 .wizard-header,
@@ -143,10 +156,8 @@
 
 .tools-list {
   display: flex;
-  min-height: 80px;
   flex-direction: column;
   gap: var(--organic-space-2);
-  overflow-y: auto;
 }
 
 .mcp-project-heading {

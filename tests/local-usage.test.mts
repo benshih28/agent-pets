@@ -239,6 +239,26 @@ test('local usage scanning registers a project that has never sent a live event'
   assert.equal(seenProjects.length, 1)
 })
 
+test('a usage record stamped ahead of the clock is counted once, before and after it expires', async t => {
+  const fixture = setup(t)
+  const DAY = 86_400_000
+  let now = Date.UTC(2026, 7, 13, 1, 0, 0)
+  const stamped = now + 2 * DAY
+  writeJsonl(path.join(fixture.home, '.codex', 'sessions', 'session.jsonl'), [{
+    type: 'event_msg',
+    timestamp: new Date(stamped).toISOString(),
+    payload: { type: 'token_count', info: { last_token_usage: { input_tokens: 100, output_tokens: 0 }, total_token_usage: { input_tokens: 100, output_tokens: 0 } } },
+  }])
+  for (const days of [0, 1, 29, 1, 1, 1, 30]) {
+    now += days * DAY
+    const store = new HistoryStore(fixture.database, { retentionDays: 30, now: () => now, localDate: at => new Date(at).toISOString().slice(0, 10) })
+    await new LocalUsageReader({ homeDir: fixture.home, history: store, now: () => now }).scan()
+    // 還沒到的那天不在總計裡。
+    assert.equal(store.getSummary(undefined, undefined, 90).totals.tokenInput, now < stamped ? 0 : 100, new Date(now).toISOString())
+    store.close()
+  }
+})
+
 test('clear history establishes a local usage cutoff and later log entries can be imported', async t => {
   const fixture = setup(t)
   let now = Date.UTC(2026, 7, 13, 1, 0, 0)
@@ -945,4 +965,36 @@ test('a scan that fails after reading does not advance the cached parser state',
   await assert.rejects(reader.scan(), /database busy/)
   await reader.scan()
   assert.equal(store.getSummary().totals.tokenInput, 25)
+})
+
+test('a history clear in the middle of an import is never undone by later batches', async t => {
+  const fixture = setup(t)
+  let now = Date.UTC(2026, 7, 13, 1, 0, 0)
+  const store = new HistoryStore(fixture.database, { now: () => now })
+  t.after(() => store.close())
+  writeJsonl(path.join(fixture.home, '.claude', 'projects', 'p', 'session.jsonl'), Array.from({ length: 5 }, (_, index) => ({
+    type: 'assistant',
+    timestamp: new Date(now - 10_000 + index).toISOString(),
+    sessionId: 'claude-session',
+    message: { id: `msg-${index}`, model: 'claude-opus-4-5', usage: { input_tokens: 10, output_tokens: 1 } },
+  })))
+  const delivered: string[] = []
+  const reader = new LocalUsageReader({
+    homeDir: fixture.home,
+    history: store,
+    now: () => now,
+    importBatchRecords: 1,
+    onRecordsImported: records => {
+      delivered.push(...records.map(record => record.sourceEventId))
+      if (delivered.length !== 1) return
+      now += 1_000
+      store.clear()
+    },
+  })
+
+  const result = await reader.scan()
+
+  assert.equal(result.recordsImported, 1)
+  assert.equal(delivered.length, 1)
+  assert.equal(store.getSummary().totals.tokenInput, 0)
 })

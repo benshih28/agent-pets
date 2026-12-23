@@ -33,6 +33,10 @@ const PERMISSION_UNIT_CLASSES: ReadonlyMap<string, { group: PermissionGroupId; r
   ['storage', { group: 'data', risk: 'medium' }],
   ['schedule', { group: 'data', risk: 'medium' }],
   ['agentStatus', { group: 'data', risk: 'medium' }],
+  ['usage', { group: 'data', risk: 'medium' }],
+  ['quota', { group: 'data', risk: 'medium' }],
+  ['turns', { group: 'data', risk: 'medium' }],
+  ['skills', { group: 'data', risk: 'high' }],
 ])
 const KNOWN_CONTRIBUTIONS = new Set(['feed', 'reaction', 'panelView', 'commands', 'tray', 'badge', 'eventSource'])
 
@@ -80,10 +84,11 @@ export type InstallAcknowledgementReason =
   | 'added-network'
   | 'added-secrets'
   | 'added-terminate'
+  | 'data-egress'
 
 // 只會讓流程更嚴格：主行程仍照原本的 requiresReconsent / requiresSignatureConfirmation 驗證。
 export function installAcknowledgementReasons(
-  plan: Pick<PluginInstallPlan, 'kind' | 'signatureChange' | 'requiresSignatureConfirmation' | 'addedPermissions' | 'requiresReconsent'> | null,
+  plan: Pick<PluginInstallPlan, 'kind' | 'signatureChange' | 'requiresSignatureConfirmation' | 'addedPermissions' | 'requiresReconsent' | 'dataEgress'> | null,
 ): InstallAcknowledgementReason[] {
   if (!plan || plan.kind === 'incompatible') return []
   const reasons: InstallAcknowledgementReason[] = []
@@ -96,6 +101,7 @@ export function installAcknowledgementReasons(
   }
   // 新安裝沒有舊授權，addedPermissions 就是全部權限，所以首次安裝也會要求勾選。
   if (plan.addedPermissions.includes('localPorts:terminate')) reasons.push('added-terminate')
+  if (plan.dataEgress) reasons.push('data-egress')
   return reasons
 }
 

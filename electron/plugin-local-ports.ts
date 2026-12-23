@@ -80,11 +80,16 @@ export class PluginLocalPortsController {
 
   async openInBrowser(pluginId: string, id: unknown, userActivated: unknown): Promise<PluginLocalPortsResult<{ opened: true }>> {
     if (userActivated !== true) return { ok: false, error: 'denied' }
-    const gateError = this.gate(pluginId, 'openInBrowser')
-    if (gateError) return { ok: false, error: gateError }
-    const verified = this.signer.verify(pluginId, id, this.now())
-    if (!verified.ok) return verified
+    const authorize = () => {
+      const error = this.gate(pluginId, 'openInBrowser')
+      return error ? { ok: false, error } as const : this.signer.verify(pluginId, id, this.now())
+    }
+    const requested = authorize()
+    if (!requested.ok) return requested
     const snapshot = await this.captureSnapshot()
+    // 掃描期間插件可能已被停用、更新或移除；token 那時就失效了。
+    const verified = authorize()
+    if (!verified.ok) return verified
     if (!snapshot) return { ok: false, error: 'port_inventory_unavailable' }
     const entry = findExactEntry(snapshot, verified.claim)
     if (!entry) return { ok: false, error: 'entry_stale' }
@@ -105,6 +110,7 @@ export class PluginLocalPortsController {
   clearPlugin(pluginId: string): void {
     this.listLimiters.forget(pluginId)
     this.openLimiters.forget(pluginId)
+    this.signer.revoke(pluginId)
     this.terminator?.clearPlugin(pluginId)
   }
 

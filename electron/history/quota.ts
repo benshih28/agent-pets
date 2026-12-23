@@ -9,9 +9,10 @@ const QUOTA_SNAPSHOT_RETENTION_MS = 30 * DAY_MS
 const MAX_QUOTA_PROVIDERS = 8
 const MAX_QUOTA_WINDOWS = 32
 
+/** 以寫入順序為準：系統時鐘往回調之後，時間最大的那筆可能是舊的。 */
 export function latestQuotaSnapshot(database: SqliteStore): HistoryQuotaSnapshot | null {
   return parseQuotaSnapshot(database.prepare(
-    'SELECT payload_json FROM quota_snapshots ORDER BY updated_at DESC LIMIT 1',
+    'SELECT payload_json FROM quota_snapshots ORDER BY rowid DESC LIMIT 1',
   ).get()?.payload_json)
 }
 
@@ -32,7 +33,7 @@ export function recordQuotaSnapshot(database: SqliteStore, value: unknown, now: 
   database.prepare(`
     DELETE FROM quota_snapshots
     WHERE snapshot_id NOT IN (
-      SELECT snapshot_id FROM quota_snapshots ORDER BY updated_at DESC LIMIT ?
+      SELECT snapshot_id FROM quota_snapshots ORDER BY rowid DESC LIMIT ?
     )
   `).run(MAX_QUOTA_SNAPSHOTS)
   return true

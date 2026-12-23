@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, inject, provide, ref, toRef, useId } from 'vue'
+import { computed, ref, toRef, useId } from 'vue'
 import { t } from '#src/i18n.ts'
 import { useDialogA11y } from '#src/composables/useDialogA11y.ts'
 import Button from '#src/components/ui/Button.vue'
 import Icon from '#src/components/ui/Icon.vue'
-import { DIALOG_HOST_KEY, DIALOG_NESTED_KEY, dialogTeleportTarget } from '#src/components/ui/dialog-host.ts'
+import { useDialogTeleport } from '#src/components/ui/dialog-host.ts'
 
 const props = withDefaults(defineProps<{
   open: boolean
@@ -41,15 +41,12 @@ useDialogA11y({
 
 const describedBy = computed(() => (props.description ? descriptionId : undefined))
 
-// 遮罩掛到面板根元素，才不會被所在卡片或捲動區裁切。
-const host = inject(DIALOG_HOST_KEY, null)
-const nested = inject(DIALOG_NESTED_KEY, false)
-provide(DIALOG_NESTED_KEY, true)
-const teleportTarget = computed(() => dialogTeleportTarget(host?.value, nested))
+// 遮罩掛到面板的對話框掛載點，才不會被所在卡片或捲動區裁切。
+const teleport = useDialogTeleport()
 </script>
 
 <template>
-  <Teleport :to="teleportTarget ?? 'body'" :disabled="!teleportTarget">
+  <Teleport v-bind="teleport">
     <Transition name="dialog">
       <div v-if="open" ref="scopeRef" class="scrim" @click.self="dismissOnScrim && emit('close')">
         <div
@@ -81,7 +78,6 @@ const teleportTarget = computed(() => dialogTeleportTarget(host?.value, nested))
           </div>
           <footer v-if="$slots.footer" class="footer"><slot name="footer" /></footer>
         </div>
-        <slot name="overlay" />
       </div>
     </Transition>
   </Teleport>

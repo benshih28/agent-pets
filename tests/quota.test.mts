@@ -44,10 +44,10 @@ test('Claude Code /usage windows map to the canonical session and weekly ids', (
     '  57%  See what fills your context · run /context',
   ].join('\n'), now)
   assert.deepEqual(windows, [
-    { id: 'session', label: 'Session', usedPercent: 16, remainingPercent: 84, resetsAt: '2026-10-23T05:39:00.000Z' },
-    { id: 'weekly', label: 'Weekly', usedPercent: 51, remainingPercent: 49, resetsAt: '2026-10-27T09:59:00.000Z' },
-    { id: 'sonnet', label: 'Sonnet', usedPercent: 3, remainingPercent: 97 },
-    { id: 'week-scope-fable', label: 'Fable only', usedPercent: 0, remainingPercent: 100 },
+    { id: 'session', label: 'Session', usedPercent: 16, remainingPercent: 84, resetsAt: '2026-10-23T05:39:00.000Z', windowMinutes: 300 },
+    { id: 'weekly', label: 'Weekly', usedPercent: 51, remainingPercent: 49, resetsAt: '2026-10-27T09:59:00.000Z', windowMinutes: 10_080 },
+    { id: 'sonnet', label: 'Sonnet', usedPercent: 3, remainingPercent: 97, windowMinutes: 10_080 },
+    { id: 'week-scope-fable', label: 'Fable only', usedPercent: 0, remainingPercent: 100, windowMinutes: 10_080 },
   ])
 })
 

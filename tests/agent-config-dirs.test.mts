@@ -25,6 +25,7 @@ test('unset variables keep the 1.12.5 default paths on POSIX and Windows', () =>
     claude: { path: '/home/u/.claude', defaultPath: '/home/u/.claude', source: 'default', variable: 'CLAUDE_CONFIG_DIR' },
     codex: { path: '/home/u/.codex', defaultPath: '/home/u/.codex', source: 'default', variable: 'CODEX_HOME' },
     opencode: { path: '/home/u/.config/opencode', defaultPath: '/home/u/.config/opencode', source: 'default', variable: 'XDG_CONFIG_HOME' },
+    gemini: { path: '/home/u/.gemini', defaultPath: '/home/u/.gemini', source: 'default', variable: 'GEMINI_CLI_HOME' },
   })
   const win = resolveAgentConfigDirs(windows())
   assert.equal(win.claude.path, 'C:\\Users\\u\\.claude')
@@ -130,10 +131,10 @@ test('a failing or timed-out login shell leaves process.env as the only source',
   assert.deepEqual(environment.snapshot(), {})
 })
 
-test('Windows, or all three variables already set, never spawns a shell', async () => {
+test('Windows, or every variable already set, never spawns a shell', async () => {
   for (const deps of [
     environmentDeps({ platform: 'win32', env: {} }),
-    environmentDeps({ env: { CLAUDE_CONFIG_DIR: '/a', CODEX_HOME: '/b', XDG_CONFIG_HOME: '/c' } }),
+    environmentDeps({ env: { CLAUDE_CONFIG_DIR: '/a', CODEX_HOME: '/b', XDG_CONFIG_HOME: '/c', GEMINI_CLI_HOME: '/d' } }),
   ]) {
     await createAgentConfigEnvironment(deps).ready()
     assert.equal(deps.calls.length, 0)

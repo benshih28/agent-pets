@@ -15,6 +15,12 @@
   box-shadow: var(--shadow-panel);
 }
 
+/* 固定的一層：對話框開著時整個內容停用，之後換頁也一樣。 */
+.panel-content,
+.dialog-host {
+  display: contents;
+}
+
 .status-panel :deep(.panel-header) {
   display: flex;
   flex-shrink: 0;

@@ -6,8 +6,7 @@ import type { PluginUiMessageGuard } from '../plugin-ui-messages.ts'
 export interface PluginPanelViewDescriptor {
   pluginId: string
   entry: string
-  /** `pluginStorageDirectoryName(manifest)`：面板分割區與儲存目錄同一個鍵，能列出連接埠的版本與能連網的版本不共用瀏覽器儲存。 */
-  storageDirectory: string
+  /** 這次安裝的身分；瀏覽器儲存以它分開。 */
   revision: string
   openToken: number
   bounds: { x: number; y: number; width: number; height: number }
@@ -24,7 +23,7 @@ export interface PluginPanelViewWebPreferences {
   devTools: false
 }
 
-export type PluginPanelViewSession = PluginSession
+export type PluginPanelViewSession = PluginSession & { clearStorageData: () => Promise<void> }
 
 export interface PluginPanelViewWebContents extends PluginWebContents {
   on: PluginWebContents['on'] & ((event: 'render-process-gone' | 'destroyed', listener: () => void) => void)
@@ -54,7 +53,7 @@ export interface PluginPanelViewControllerOptions<View extends PluginPanelNative
   getParentWindow: () => PluginPanelViewParent<View> | null
   createSession: (partition: string) => PluginPanelViewSession
   createView: (options: { webPreferences: PluginPanelViewWebPreferences }) => View
-  createToken: (pluginId: string) => string
+  createToken: (pluginId: string, revision: string) => string
   revokeToken: (pluginId: string, token: string) => void
   pluginRootForToken: (token: string) => string | null
   messageGuard: PluginUiMessageGuard

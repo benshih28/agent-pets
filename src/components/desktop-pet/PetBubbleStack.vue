@@ -51,7 +51,7 @@ function openFromToast(): void {
   store.markPetInteraction()
   store.clearUnreadResults()
   store.dismissToast()
-  store.togglePanel()
+  store.openPanel()
 }
 
 function openPluginFeedLink(itemId: string): void {
@@ -65,7 +65,7 @@ function openPluginPanelFromFeed(pluginId: string): void {
 
 <template>
   <Transition v-if="bubbleSelection === 'permission-request'" name="toast" mode="out-in">
-    <PermissionBubble :key="store.permissionRequest ? `permission-${store.permissionRequest.requestId}` : `permission-outcome-${store.permissionOutcome?.requestId}`" />
+    <PermissionBubble :key="store.permissionRequest ? `permission-${store.permissionRequest.requestId}` : `permission-outcome-${store.permissionOutcome?.requestId}`" :request="store.permissionRequest" />
   </Transition>
 
   <Transition v-else-if="bubbleSelection === 'permission-notice' && store.permissionBubbleActive && store.permissionNotice" name="toast" mode="out-in">

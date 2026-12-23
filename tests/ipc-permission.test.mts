@@ -17,8 +17,9 @@ const requestView: PermissionRequestView = {
 const auditEntry: PermissionAuditEntry = { resolvedAt: 0, agentId: 'agent-a', action: 'bash', risk: 'low', status: 'allowed', terminalReason: 'allowed' }
 
 test('permission IPC keeps request decisions bounded and sender-scoped', async () => {
-  const { ipcMain, handlers } = createFakeIpcMain()
+  const { ipcMain, handlers, listeners } = createFakeIpcMain()
   const decisions: unknown[][] = []
+  const reported: Array<string | null> = []
   let audit: PermissionAuditEntry[] = [auditEntry]
   let brokerAvailable = true
   const broker = {
@@ -27,6 +28,7 @@ test('permission IPC keeps request decisions bounded and sender-scoped', async (
   }
 
   registerIpc(ipcMain, ipcWindows, { permission: createPermissionIpc({
+    reportShown: requestId => { reported.push(requestId) },
     listAudit: () => audit,
     clearAudit: () => { audit = [] },
     getPermissionBroker: () => brokerAvailable ? fakeService<PermissionBroker>(broker) : null,
@@ -40,6 +42,10 @@ test('permission IPC keeps request decisions bounded and sender-scoped', async (
     IPC.permission.listPermissionAudit.channel,
     IPC.permission.clearPermissionAudit.channel,
   ])
+  for (const value of ['request-a', null, { requestId: 'request-a' }]) listeners.get(IPC.permission.reportShownPermission.channel)?.(ipcEvent('pet'), value)
+  assert.deepEqual(reported, ['request-a', null, null])
+  listeners.get(IPC.permission.reportShownPermission.channel)?.(ipcEvent('panel'), 'request-a')
+  assert.equal(reported.length, 3, 'only the pet window shows the bubble')
   assert.deepEqual(await invoke(IPC.permission.initializePermissionRequests.channel), [requestView])
   assert.deepEqual(await invoke(IPC.permission.decidePermission.channel, null), { ok: false, error: 'invalid_decision' })
   assert.deepEqual(await invoke(IPC.permission.decidePermission.channel, { requestId: 'request-a', decision: 'allow' }), { ok: false, error: 'invalid_decision' })

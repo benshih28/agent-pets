@@ -10,8 +10,11 @@ on:
   pull_request:
     paths:
       - '.github/workflows/ci-platforms.yml'
-      - 'scripts/ci-smoke-electron.mjs'
+      - 'scripts/ci-*.mjs'
       - 'scripts/e2e-isolated-electron.mjs'
+      - 'scripts/e2e-plugin-data.mjs'
+      - 'scripts/e2e-ui-layout.mjs'
+      - 'electron/plugin-data/**'
       - 'scripts/lib/**'
       - 'electron/port-inventory*.ts'
       - 'electron/port-inventory/**'
@@ -73,3 +76,131 @@ jobs:
       # macOS 上 app.quit() 偶爾在清理完成（事件埠已關閉）後仍不結束，連空白 Electron app 也會；
       # 只在 macOS 容忍這種情況，事件埠沒關閉的真正卡住仍然失敗。
       - run: pnpm run test:smoke ${{ runner.os == 'macOS' && '--tolerate-quit-hang' || '' }}
+      # 插件讀取用量、額度、回合與語言：真實的 Worker、面板與主程序
+      - run: node scripts/e2e-plugin-data.mjs
+      # 對話框掛載與權限泡泡版面：字型與捲軸寬度因平台而異
+      - run: node scripts/e2e-ui-layout.mjs
+
+  # 以下 job 只在排程與手動觸發時跑（要打包、sudo、docker、WSL），不拖慢 pull request。
+  packaged:
+    name: packaged (${{ matrix.os }})
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      ELECTRON_CACHE: ${{ github.workspace }}/.cache/electron
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, arch: x64, unpacked: release/win-unpacked }
+          - { os: macos-latest, arch: arm64, unpacked: release/mac-arm64 }
+          - { os: macos-15-intel, arch: x64, unpacked: release/mac }
+          - { os: ubuntu-24.04, arch: x64, unpacked: release/linux-unpacked }
+          - { os: ubuntu-24.04-arm, arch: arm64, unpacked: release/linux-arm64-unpacked }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          check-latest: true
+          cache: pnpm
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .cache/electron
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: electron-${{ runner.os }}-${{ runner.arch }}-
+      - id: install
+        run: pnpm install --frozen-lockfile
+      # 放寬 AppArmor 的理由見 docs/dev/e2e-without-keychain.md。
+      - if: runner.os == 'Linux'
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          command -v xvfb-run || { sudo apt-get update && sudo apt-get install -y xvfb; }
+      - run: pnpm exec vite build
+      - run: pnpm exec electron-builder --dir --${{ matrix.arch }} --publish never
+      - name: Launch the unpacked app
+        shell: bash
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}node scripts/ci-packaged-smoke.mjs --unpacked ${{ matrix.unpacked }} ${{ runner.os == 'macOS' && '--tolerate-quit-hang' || '' }}
+      - name: Install the NSIS setup silently, launch and uninstall
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        shell: bash
+        run: |
+          pnpm exec electron-builder --win nsis --${{ matrix.arch }} --publish never
+          node scripts/ci-packaged-smoke.mjs --nsis release/AgentPets-Setup-*.exe
+      - name: Launch the app copied out of the dmg
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: |
+          pnpm exec electron-builder --mac dmg --${{ matrix.arch }} --publish never
+          node scripts/ci-packaged-smoke.mjs --dmg release/AgentPets-*.dmg --tolerate-quit-hang
+      - name: Plugin secrets with the real safeStorage
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        shell: bash
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}node scripts/ci-keychain-check.mjs
+
+  pidfd:
+    name: pidfd (${{ matrix.os }})
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    env:
+      PIDFD_TESTS: tests/port-inventory-pidfd.test.mts tests/port-inventory-live.test.mts tests/port-inventory-terminate-live.test.mts
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          check-latest: true
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      # 有任何測試被跳過就算失敗：pidfd 的真實核心測試在不支援的環境會靜靜 skip。
+      - name: glibc
+        run: |
+          set -o pipefail
+          node --test --test-reporter=tap $PIDFD_TESTS | tee pidfd.log
+          grep -qx '# skipped 0' pidfd.log
+          node scripts/ci-port-scenarios.mjs --only own,pidfd
+      - name: musl (node:24-alpine)
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          docker run --rm -v "$PWD:/repo:ro" -w /repo -e PIDFD_TESTS node:24-alpine sh -c \
+            'ldd --version 2>&1 | head -1; node --test --test-reporter=tap $PIDFD_TESTS && node scripts/ci-port-scenarios.mjs --only own,pidfd' | tee musl.log
+          grep -qx '# skipped 0' musl.log
+
+  port-scenarios:
+    name: port scenarios (${{ matrix.os }})
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          check-latest: true
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - run: node scripts/ci-port-scenarios.mjs

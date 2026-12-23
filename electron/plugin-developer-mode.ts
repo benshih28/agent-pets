@@ -6,7 +6,8 @@ interface WatchedSource {
   pluginId: string
   root: string
   onChange: () => void | Promise<void>
-  watcher: fs.FSWatcher
+  /** 資料夾不見後是 null；資料夾回來時由下一次 sync 重新監看。 */
+  watcher: fs.FSWatcher | null
   debounce: ReturnType<typeof setTimeout> | null
 }
 
@@ -47,7 +48,7 @@ export class PluginDeveloperModeWatcher {
     if (!source) return
     this.sources.delete(pluginId)
     if (source.debounce) clearTimeout(source.debounce)
-    source.watcher.close()
+    source.watcher?.close()
   }
 
   clear(): void {
@@ -56,7 +57,8 @@ export class PluginDeveloperModeWatcher {
 
   isWatching(pluginId: string, directory?: string): boolean {
     const source = this.sources.get(pluginId)
-    if (!source || directory === undefined) return Boolean(source)
+    if (!source?.watcher) return false
+    if (directory === undefined) return true
     try { return source.root === fs.realpathSync(path.resolve(directory)) } catch { return false }
   }
 
@@ -67,6 +69,11 @@ export class PluginDeveloperModeWatcher {
   private schedule(pluginId: string): void {
     const source = this.sources.get(pluginId)
     if (!source) return
+    if (source.watcher && !fs.existsSync(source.root)) {
+      // Windows 會對已刪除的資料夾一直送事件；不關掉就永遠不會安靜下來。
+      source.watcher.close()
+      source.watcher = null
+    }
     if (source.debounce) clearTimeout(source.debounce)
     source.debounce = setTimeout(() => {
       source.debounce = null

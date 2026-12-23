@@ -10,20 +10,31 @@ import { loadPluginModules, readPluginData, recordPluginContract, writePluginDat
 const testRoot = path.dirname(fileURLToPath(import.meta.url))
 const fixtureRoot = path.join(testRoot, 'fixtures', 'plugins')
 const released = JSON.parse(fs.readFileSync(path.join(testRoot, 'fixtures', 'plugin-compat-1.15.0.json'), 'utf8')) as {
-  workerApi: unknown
-  panelApi: unknown
+  workerApi: { calls: Record<string, unknown> }
+  panelApi: Record<string, unknown>
   manifests: Record<string, unknown>
   data: { files: Record<string, unknown>; view: unknown }
 }
 const modules = await loadPluginModules(path.dirname(testRoot))
 const current = await recordPluginContract(modules, fixtureRoot)
 
+/** 發行後新增的 API。新成員不影響舊插件，但要明確列出，才不會不小心多開或改掉已發行的成員。 */
+const ADDED_MEMBERS: readonly string[] = [
+  'usage.list', 'usage.onChange', 'quota.get', 'quota.onChange', 'turns.list', 'turns.onChange', 'skills.list', 'locale.get', 'locale.onDidChange',
+]
+
+function releasedMembers(members: Record<string, unknown>): Record<string, unknown> {
+  for (const name of ADDED_MEMBERS) assert.ok(Object.hasOwn(members, name), `${name} is listed as added but missing`)
+  return Object.fromEntries(Object.entries(members).filter(([name]) => !ADDED_MEMBERS.includes(name)))
+}
+
 test('plugin code sees the same worker API, requests and events as in the released version', () => {
-  assert.deepEqual(current.workerApi, released.workerApi)
+  const { calls, ...rest } = current.workerApi as typeof released.workerApi
+  assert.deepEqual({ ...rest, calls: releasedMembers(calls) }, released.workerApi)
 })
 
 test('plugin panels see the same page API as in the released version', () => {
-  assert.deepEqual(current.panelApi, released.panelApi)
+  assert.deepEqual(releasedMembers(current.panelApi as typeof released.panelApi), released.panelApi)
 })
 
 test('every manifest the released version accepted is read the same way', () => {

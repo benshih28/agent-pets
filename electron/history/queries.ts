@@ -160,10 +160,10 @@ export function readUsageBlocks({ database, now: clock, timezoneOffsetMinutes }:
   const rows = database.prepare(`
     SELECT adapter_id, occurred_at, token_input, token_output, token_cache_read, token_cache_write
     FROM events
-    WHERE type = 'agent.token_usage' AND occurred_at >= ?
+    WHERE type = 'agent.token_usage' AND occurred_at BETWEEN ? AND ?
     ORDER BY occurred_at DESC
     LIMIT ?
-  `).all(now - USAGE_BLOCK_LOOKBACK_MS, MAX_USAGE_BLOCK_ROWS)
+  `).all(now - USAGE_BLOCK_LOOKBACK_MS, now, MAX_USAGE_BLOCK_ROWS)
   const entries: UsageBlockEntry[] = rows.map(row => ({
     adapterId: safeText(row.adapter_id, 'unknown'),
     occurredAt: asInteger(row.occurred_at),

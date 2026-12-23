@@ -50,39 +50,47 @@ test('flags unsupported versions and revalidates a removed binary', async () => 
   assert.equal(resolver.peek(), null, 'cache is dropped when the file disappears (nvm switch / uninstall)')
 })
 
-test('windows uses where.exe and standard locations', async () => {
-  const files = new Set(['C:\\Program Files\\nodejs\\node.exe'])
+test('windows takes the first node on PATH without starting another program', async () => {
   const d = deps({
     platform: 'win32',
-    env: { ProgramFiles: 'C:\\Program Files' },
-    files,
-    run: async (file) => { if (file.endsWith('where.exe')) throw new Error('missing'); return 'v24.24.0' },
+    env: { PATH: 'C:\\Windows;relative; "D:\\tools\\node" ;E:\\later;', ProgramFiles: 'C:\\Program Files' },
+    files: new Set(['D:\\tools\\node\\node.exe', 'E:\\later\\node.exe', 'C:\\Program Files\\nodejs\\node.exe', 'relative\\node.exe']),
   })
-  const info = await createNodeResolver(d).resolve()
-  assert.ok(info?.path.includes('nodejs'))
+  const version = { path: 'D:\\tools\\node\\node.exe', version: null, supported: false }
+  assert.deepEqual(await createNodeResolver(d).resolve(), version)
+  assert.deepEqual(createNodeResolver(d).resolveSync(), version)
+  assert.deepEqual(d.calls, ['async:D:\\tools\\node\\node.exe --version', 'sync:D:\\tools\\node\\node.exe --version'])
 })
 
-test('windows runs where.exe from the system directory and ignores cwd/downloads candidates', async () => {
-  const calls: Array<{ file: string, cwd?: string }> = []
-  const files = new Set([
-    'C:\\Work\\evil\\node.exe',
-    'C:\\Users\\u\\Downloads\\app\\node.exe',
-    'D:\\tools\\node\\node.exe',
-  ])
+test('windows falls back to the standard locations', async () => {
+  const d = deps({ platform: 'win32', env: { ProgramFiles: 'C:\\Program Files' }, files: new Set(['C:\\Program Files\\nodejs\\node.exe']) })
+  assert.equal((await createNodeResolver(d).resolve())?.path, 'C:\\Program Files\\nodejs\\node.exe')
+})
+
+test('windows ignores cwd/downloads candidates on PATH', async () => {
   const d = deps({
     platform: 'win32',
-    env: { SystemRoot: 'C:\\Windows' },
-    files,
+    env: { PATH: 'C:\\Work\\evil\\;C:\\Users\\u\\Downloads\\app;D:\\tools\\node' },
+    files: new Set(['C:\\Work\\evil\\node.exe', 'C:\\Users\\u\\Downloads\\app\\node.exe', 'D:\\tools\\node\\node.exe']),
     cwd: () => 'C:\\Work\\evil',
-    run: async (file, args, _timeout, cwd) => {
-      if (args[0] === '--version') return 'v24.24.0'
-      calls.push({ file, cwd })
-      return 'C:\\Work\\evil\\node.exe\r\nC:\\Users\\u\\Downloads\\app\\node.exe\r\nD:\\tools\\node\\node.exe\r\n'
+  })
+  assert.equal((await createNodeResolver(d).resolve())?.path, 'D:\\tools\\node\\node.exe')
+})
+
+test('an unsupported answer is looked up again instead of being kept', async () => {
+  let shellIsSlow = true
+  const d = deps({
+    files: new Set(['/usr/local/bin/node', '/home/u/.nvm/node']),
+    run: async (file, args) => {
+      if (args[0] === '--version') return file === '/home/u/.nvm/node' ? 'v24.24.0' : 'v22.24.0'
+      if (shellIsSlow) throw new Error('timed out')
+      return '/home/u/.nvm/node\n'
     },
   })
-  const info = await createNodeResolver(d).resolve()
-  assert.equal(info?.path, 'D:\\tools\\node\\node.exe')
-  assert.deepEqual(calls, [{ file: 'C:\\Windows\\System32\\where.exe', cwd: 'C:\\Windows\\System32' }])
+  const resolver = createNodeResolver(d)
+  assert.equal((await resolver.resolve())?.supported, false)
+  shellIsSlow = false
+  assert.equal((await resolver.resolve())?.path, '/home/u/.nvm/node')
 })
 
 test('isSupportedNode follows engines.node', () => {

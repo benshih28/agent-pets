@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import test from 'node:test'
-import type { AgentFamilyKey, AgentState, AgentStatusEvent } from '#shared/types/agent.ts'
+import { TURN_END_EVENT, type AgentFamilyKey, type AgentState, type AgentStatusEvent } from '#shared/types/agent.ts'
 import { HistoryStore } from '../electron/history.ts'
 import { SessionSnapshotStore, type SessionSnapshotEntry } from '../electron/main/session-snapshot.ts'
 import { SESSION_REMOVE_MS } from '#shared/utils/session-lifecycle.ts'
 import type { TranscriptFingerprint, TranscriptProbe, TranscriptTurnEnd } from '../electron/transcript-turn-end.ts'
 import {
   TURN_END_CLOCK_SKEW_MS,
-  TURN_END_EVENT,
   TURN_END_QUIET_MS,
   createTurnEndWatcher,
 } from '../electron/main/turn-end-watcher.ts'
@@ -81,6 +80,33 @@ test('an interrupted turn becomes one idle event that carries the session routin
     source: 'claude-desktop', sessionId: 'sess-0001', state: 'idle', timestamp: h.now, originalEvent: TURN_END_EVENT,
     project: 'demo', projectId: 'p1', routedPetId: 'pet-1', host: { kind: 'desktop', app: 'claude-desktop', switchable: true },
   }])
+})
+
+test('the turn end callback gets the reason and the recorded time before the idle event is dispatched', async t => {
+  const errors = t.mock.method(console, 'error', () => undefined)
+  for (const reason of ['interrupted', 'completed'] as const) {
+    for (const throws of [false, true]) {
+      const log: unknown[] = []
+      const entry = session('codex', 'sess-0001', 'thinking', START, { adapterId: 'codex' })
+      const watcher = createTurnEndWatcher({
+        now: () => START + TURN_END_QUIET_MS,
+        sessions: () => [entry],
+        session: () => entry,
+        configDir: () => '/config',
+        hasTranscript: () => true,
+        locate: async () => '/config/session.jsonl',
+        probe: async () => ({ fingerprint: { size: 1, mtimeMs: 1 }, turnEnd: { endedAt: START + 3_000, reason } }),
+        onTurnEnd: ({ adapterId, source, sessionId }, end) => {
+          log.push([adapterId, source, sessionId, end])
+          if (throws) throw new Error('boom')
+        },
+        dispatch: event => { log.push(event.state) },
+      })
+      assert.equal(await watcher.check(), 1)
+      assert.deepEqual(log, [['codex', 'codex', 'sess-0001', { endedAt: START + 3_000, reason }], 'idle'])
+    }
+  }
+  assert.equal(errors.mock.callCount(), 2)
 })
 
 test('every in-progress state and every agent with a transcript is covered the same way', async () => {

@@ -49,19 +49,14 @@ function withTimeout(promise, ms) {
 
 const isRunning = child => child.exitCode === null && child.signalCode === null
 
-export function startLauncher(args, { launcher = LAUNCHER, cwd } = {}) {
+// 啟動子程序並收集輸出；launcher 與打包版 app 共用同一套等待與結束程序樹的方式。
+export function startProcess(command, args, { cwd, env } = {}) {
   // POSIX 上自成行程群組，launcher、Electron 與其輔助程序才能一次結束；代價是終端機的 SIGINT 不會傳進來，呼叫端要用 guard()。
-  const child = spawn(process.execPath, [launcher, ...args], { cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' })
+  const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' })
   const exited = new Promise(done => child.once('exit', (code, signal) => done({ code, signal })))
   let log = ''
   for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { log += chunk })
-  let appPid = null
   let killed = false
-
-  const info = () => {
-    const line = log.split('\n').slice(0, -1).find(text => text.startsWith('{"root"'))
-    return line ? JSON.parse(line) : null
-  }
 
   async function waitFor(description, probe, { timeoutMs = 30_000, intervalMs = 100 } = {}) {
     const deadline = Date.now() + timeoutMs
@@ -79,26 +74,48 @@ export function startLauncher(args, { launcher = LAUNCHER, cwd } = {}) {
     child,
     exited,
     get log() { return log },
-    get appPid() { return appPid },
     logTail: lines => log.split('\n').slice(-lines).join('\n'),
     waitFor,
-    async ready(options) {
-      const started = await waitFor('launcher info', info, options)
-      appPid = started.pid
-      await waitFor('AGENT_PETS_E2E_READY', () => log.includes('AGENT_PETS_E2E_READY'), options)
-      if (log.includes('AGENT_PETS_E2E_ABORT')) throw new Error('isolation check aborted the app')
-      return started
-    },
-    kill() {
+    // fallbackPid 只給 Windows：子程序已異常結束時，改結束它留下的 app。
+    kill(fallbackPid = () => null) {
       if (killed || !child.pid) return
       killed = true
       if (process.platform !== 'win32') {
         try { process.kill(-child.pid, 'SIGKILL') } catch {}
         return
       }
-      // Windows 沒有行程群組：launcher 還在就整棵樹結束；它異常結束時才退回 app 自己的 pid。
-      const pid = isRunning(child) ? child.pid : child.exitCode === 0 ? null : appPid ?? info()?.pid
+      // Windows 沒有行程群組：子程序還在就整棵樹結束。
+      const pid = isRunning(child) ? child.pid : child.exitCode === 0 ? null : fallbackPid()
       if (pid) spawnSync('taskkill', ['/pid', String(pid), '/t', '/f'], { stdio: 'ignore' })
+    },
+  }
+}
+
+export function startLauncher(args, { launcher = LAUNCHER, cwd } = {}) {
+  const run = startProcess(process.execPath, [launcher, ...args], { cwd })
+  let appPid = null
+
+  const info = () => {
+    const line = run.log.split('\n').slice(0, -1).find(text => text.startsWith('{"root"'))
+    return line ? JSON.parse(line) : null
+  }
+
+  return {
+    child: run.child,
+    exited: run.exited,
+    get log() { return run.log },
+    get appPid() { return appPid },
+    logTail: run.logTail,
+    waitFor: run.waitFor,
+    async ready(options) {
+      const started = await run.waitFor('launcher info', info, options)
+      appPid = started.pid
+      await run.waitFor('AGENT_PETS_E2E_READY', () => run.log.includes('AGENT_PETS_E2E_READY'), options)
+      if (run.log.includes('AGENT_PETS_E2E_ABORT')) throw new Error('isolation check aborted the app')
+      return started
+    },
+    kill() {
+      run.kill(() => appPid ?? info()?.pid)
     },
   }
 }
@@ -122,6 +139,11 @@ export function createIsolatedApp(options) {
 }
 
 // 讓 cleanup 在訊號、看門狗與任何結束路徑都會執行；cleanup 必須同步且可重複呼叫。回傳值用來解除看門狗。
+/** 會改動機器本身（安裝程式、keychain、系統服務）的步驟，不能在開發者自己的電腦上跑。 */
+export function requireDisposableMachine(what) {
+  if (!process.env.CI) throw new Error(`${what}; run it only on a disposable CI machine`)
+}
+
 export function guard(cleanup, { watchdogMs, onWatchdog } = {}) {
   const exit = code => {
     try { cleanup() } catch (error) { console.error(`cleanup failed: ${error.message}`) }

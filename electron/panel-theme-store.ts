@@ -1,5 +1,5 @@
 import * as path from 'node:path'
-import { RecoverableJsonFile } from './storage/json-file.ts'
+import { RecoverableJsonFile, type ParsedJson } from './storage/json-file.ts'
 import {
   PANEL_THEME_FITS,
   PANEL_THEME_MODES,
@@ -57,6 +57,10 @@ export function isPanelThemeUserImageOptions(value: unknown, minimumDim: number)
     && (PANEL_THEME_USER_BLURS as readonly unknown[]).includes(value.blur)
 }
 
+function isPanelThemeMode(value: string): value is PanelThemeMode {
+  return (PANEL_THEME_MODES as readonly string[]).includes(value)
+}
+
 function parseStoredImage(value: unknown): PanelThemeStoredUserImage | null {
   if (!isRecord(value)) return null
   const { file, type, width, height, bytes, importedAt } = value
@@ -81,27 +85,29 @@ function parseStoredImage(value: unknown): PanelThemeStoredUserImage | null {
   }
 }
 
-export function parsePanelThemeStoreData(value: unknown): PanelThemeStoreData | null {
+export function parsePanelThemeStoreData(value: unknown): ParsedJson<PanelThemeStoreData> | null {
   if (!isRecord(value) || value.version !== 1 || !isRecord(value.slots) || !isRecord(value.userImages)) return null
   const data = emptyPanelThemeStoreData()
+  let complete = true
   for (const mode of PANEL_THEME_MODES) {
     const slot = value.slots[mode]
-    data.slots[mode] = isPanelThemeRef(slot) ? { pluginId: slot.pluginId, themeId: slot.themeId } : null
+    if (isPanelThemeRef(slot)) data.slots[mode] = { pluginId: slot.pluginId, themeId: slot.themeId }
+    else if (slot !== null && slot !== undefined) complete = false
   }
   let count = 0
   for (const [pluginId, themes] of Object.entries(value.userImages)) {
-    if (!isPanelThemeOwnerId(pluginId) || !isRecord(themes)) continue
+    if (!isPanelThemeOwnerId(pluginId) || !isRecord(themes)) { complete = false; continue }
     for (const [themeId, modes] of Object.entries(themes)) {
-      if (!THEME_ID.test(themeId) || !isRecord(modes)) continue
-      for (const mode of PANEL_THEME_MODES) {
-        const image = parseStoredImage(modes[mode])
-        if (!image || count >= PANEL_THEME_MAX_USER_IMAGES) continue
+      if (!THEME_ID.test(themeId) || !isRecord(modes)) { complete = false; continue }
+      for (const [mode, raw] of Object.entries(modes)) {
+        const image = parseStoredImage(raw)
+        if (!isPanelThemeMode(mode) || !image || count >= PANEL_THEME_MAX_USER_IMAGES) { complete = false; continue }
         putImage(data, { pluginId, themeId, mode, image })
         count += 1
       }
     }
   }
-  return data
+  return { value: data, complete }
 }
 
 function cloneData(data: PanelThemeStoreData): PanelThemeStoreData {
@@ -147,13 +153,14 @@ export interface PanelThemeStoreValidity {
 
 export class PanelThemeStore {
   private readonly file: RecoverableJsonFile<PanelThemeStoreData>
-  private stored: PanelThemeStoreData | null = null
 
   constructor(userDataDirectory: string) {
     if (!path.isAbsolute(userDataDirectory)) throw new TypeError('Panel theme store requires an absolute userData directory')
     this.file = new RecoverableJsonFile(path.join(userDataDirectory, PANEL_THEME_STORE_FILENAME), {
       maxBytes: PANEL_THEME_STORE_MAX_BYTES,
       parse: parsePanelThemeStoreData,
+      empty: emptyPanelThemeStoreData,
+      irregular: 'refuse',
       unsafeError: () => new PanelThemeStoreFileError(),
     })
   }
@@ -262,13 +269,10 @@ export class PanelThemeStore {
   }
 
   private load(): PanelThemeStoreData {
-    this.stored ??= this.file.read() ?? emptyPanelThemeStoreData()
-    return this.stored
+    return this.file.get()
   }
 
   private persist(value: PanelThemeStoreData): void {
-    if (Buffer.byteLength(JSON.stringify(value), 'utf8') > PANEL_THEME_STORE_MAX_BYTES) throw new RangeError('panel theme store is too large')
-    this.file.write(value)
-    this.stored = cloneData(value)
+    this.file.write(cloneData(value))
   }
 }

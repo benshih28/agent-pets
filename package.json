@@ -1,6 +1,6 @@
 {
   "name": "agent-pets",
-  "version": "1.15.1",
+  "version": "1.15.3",
   "description": "Desktop pet that shows the status of AI coding agents",
   "author": "Upfloor5",
   "license": "MIT",
@@ -45,7 +45,8 @@
     "fflate": "^0.8.4",
     "koffi": "3.2.1",
     "pinia": "^2.3.1",
-    "vue": "^3.5.47"
+    "vue": "^3.5.47",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

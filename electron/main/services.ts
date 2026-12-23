@@ -1,3 +1,13 @@
+import { broadcast } from '../ipc/emit.ts'
+import { IPC } from '#shared/ipc/contract.ts'
+import type { PluginDataRead } from '#shared/types/plugin-data.ts'
+import { readPluginQuota } from '../plugin-data/quota.ts'
+import { createPluginDataSignals } from '../plugin-data/signals.ts'
+import { createPluginSkillReader, scanSkills, skillRoots } from '../plugin-data/skills.ts'
+import { createTurnLedger } from '../plugin-data/turns.ts'
+import { createPluginUsageReader } from '../plugin-data/usage.ts'
+import { quotaService } from '../quota.ts'
+import { createQuotaReadings } from '../quota/readings.ts'
 import { join, resolve } from 'node:path'
 import { app, BrowserWindow, dialog, globalShortcut, nativeTheme, powerMonitor, safeStorage, screen, session, shell, WebContentsView } from 'electron'
 import tokensCss from '#shared/styles/tokens.css?raw'
@@ -9,7 +19,7 @@ import { initialPetWindowSize } from '#shared/utils/pet-window-size.ts'
 import { AchievementStore } from '../achievements.ts'
 import { createAgentAdapterOperations } from '../agent-adapter-operations.ts'
 import { createAgentAdapterRegistry } from '../agent-adapter.ts'
-import { currentAgentConfigDirs } from '../agent-config-dirs.ts'
+import { agentConfigEnvReady, currentAgentConfigDirs } from '../agent-config-dirs.ts'
 import { withAnswerableClaudeNotice } from '../claude-permission-notice.ts'
 import { DesktopNotificationService } from '../desktop-notifications.ts'
 import { DesktopPreferencesStore } from '../desktop-preferences.ts'
@@ -29,7 +39,7 @@ import { sanitizePetId } from '../pet-id.ts'
 import { pluginHostAssets } from '../plugin-host-assets.ts'
 import { PluginHostWindowController } from '../plugin-host-window.ts'
 import { handlePluginProtocolRequest } from '../plugin-protocol.ts'
-import { PLUGIN_ARCHIVE_SKIN_IMAGE_MAX_BYTES } from '../plugin-registry.ts'
+import { codeDirectoryOf, PLUGIN_ARCHIVE_SKIN_IMAGE_MAX_BYTES } from '../plugin-registry.ts'
 import { createProcessControl } from '../port-inventory-process-control.ts'
 import { createPortInventory } from '../port-inventory.ts'
 import { ProgressionStore } from '../progression.ts'
@@ -38,6 +48,7 @@ import { createProjectMcpService } from '../project-mcp-service.ts'
 import { installProjectMcp, planProjectMcp, removeProjectMcp } from '../project-mcp-setup.ts'
 import { ProjectRoutingStore } from '../project-routing.ts'
 import { readRegularFileWithin } from '../regular-file.ts'
+import { setupEnvironment } from '../setup-environment.ts'
 import { takeSessionJumpContext, withSessionJumpContext } from '../session-jump-context.ts'
 import { familyHasTranscript, locateTranscript, probeTranscript } from '../transcript-turn-end.ts'
 import { readWindowState, writeWindowState } from '../window-state.ts'
@@ -123,6 +134,7 @@ export function createMainServices(options: MainServicesOptions) {
       petCreated: () => visibility.onPetCreated(),
       petReady: () => { void plugins.sync() },
       petLoaded: () => placement.broadcastMode(),
+      petPageLost: () => permission.reportShown(null),
       petVisibilityChanged: () => {
         plugins.suite()?.feed.onVisibilityChanged()
         desktopShell.rebuildTray()
@@ -183,7 +195,11 @@ export function createMainServices(options: MainServicesOptions) {
       capabilities,
     ),
     capabilities: () => visibility.capabilities(),
-    setLocale,
+    setLocale: value => {
+      const before = locale.value
+      setLocale(value)
+      if (locale.value !== before) plugins.suite()?.announceLocale(locale.value)
+    },
     onUpdated: (previous, next) => applyPreferenceEffects({
       placement, visibility, permission, presentation, growth, broadcasts,
       feed: () => plugins.suite()?.feed ?? null,
@@ -324,13 +340,37 @@ export function createMainServices(options: MainServicesOptions) {
     broadcast: broadcasts.presentationIntent,
   })
 
+  const quota = createQuotaReadings({
+    fetch: quotaService.getUsage,
+    record: usage => history.store()?.recordQuotaSnapshot(usage) ?? false,
+    onRecorded: () => historyBroadcast.updated(),
+    broadcast: usage => broadcast(windows.all(), IPC.quota.onQuotaUsageUpdated, usage),
+    onFresh: () => pluginSignals.changed('quota'),
+    logError,
+  })
+  const pluginSignals = createPluginDataSignals(topic => plugins.suite()?.announceData(topic))
+  const turns = createTurnLedger({ now: Date.now, onChanged: () => pluginSignals.changed('turns') })
+  const usage = createPluginUsageReader({ history: () => history.store(), logError })
+  const skills = createPluginSkillReader({
+    scan: async () => {
+      await agentConfigEnvReady()
+      return scanSkills(skillRoots(setupEnvironment().homeDir(), currentAgentConfigDirs()))
+    },
+    logError,
+  })
+  const readPluginData: Record<PluginDataRead, (query: unknown) => unknown> = {
+    usage: usage.query,
+    quota: () => readPluginQuota({ latest: quotaService.latest, read: quota.read, now: Date.now }),
+    turns: turns.list,
+    skills: skills.list,
+  }
+
   const plugins = createPluginService({
     windows,
-    versionRoot: (pluginId, version) => paths().pluginVersionRoot(pluginId, version),
+    codeRoot: entry => codeDirectoryOf(paths().pluginRoot(entry.id), entry),
     dndEnabled: () => preferences.current().dndEnabled,
     createSuite: (contexts, live, sync, disableCrashed) => createPluginSuite({
       userDataDirectory: paths().root,
-      versionRoot: (pluginId, version) => paths().pluginVersionRoot(pluginId, version),
       uiPreloadPath: join(__dirname, 'plugin-ui-preload.js'),
       tokensCss,
       electron: { session, safeStorage, nativeTheme, shell, app },
@@ -345,6 +385,7 @@ export function createMainServices(options: MainServicesOptions) {
       translate: t,
       locale,
       log: logMain,
+      readData: (topic, query) => readPluginData[topic](query),
       ownPorts: () => Object.values(servers.ports),
       dndEnabled: () => preferences.current().dndEnabled,
       isFeedVisible: () => presence.isPetVisible() && placement.mode() === 'normal' && !visibility.isPetHiddenByFullscreen(),
@@ -403,7 +444,13 @@ export function createMainServices(options: MainServicesOptions) {
     projectRouting: projectRouting.store,
     pruneProgression: () => growth.progression()?.pruneStaleActivity(),
     databasePath: () => paths().history,
-    openStore: databasePath => new HistoryStore(databasePath),
+    openStore: databasePath => {
+      const onUsageChanged = () => pluginSignals.changed('usage')
+      const store = new HistoryStore(databasePath, { onUsageChanged })
+      // 開庫前讀不到用量；重試或復原成功後要讓插件重讀。
+      onUsageChanged()
+      return store
+    },
     createLocalUsageReader: readerOptions => new LocalUsageReader(readerOptions),
     homeDir: () => app.getPath('home'),
     configDirs: () => {
@@ -442,12 +489,14 @@ export function createMainServices(options: MainServicesOptions) {
       hasTranscript: familyHasTranscript,
       locate: locateTranscript,
       probe: probeTranscript,
+      onTurnEnd: turns.end,
     },
     normalize: normalizeEvent,
     consumers: [
       { name: 'Session jump', handle: event => sessionJump.record(event, takeSessionJumpContext(event)) },
       { name: 'Desktop notification', handle: desktopShell.handleEvent },
       { name: 'Growth', handle: growth.handleEvent },
+      { name: 'Plugin turns', handle: turns.record },
       // Same-turn events share one SQLite commit; the broadcast is coalesced too.
       { name: 'History', handle: event => history.store()?.queueEvent(event, event.routedPetId ?? growth.activePetId(), historyBroadcast.updated) },
     ],
@@ -549,6 +598,8 @@ export function createMainServices(options: MainServicesOptions) {
     windows,
     broadcasts,
     historyBroadcast,
+    quota,
+    pluginSignals,
     servers,
     preferences,
     placement,

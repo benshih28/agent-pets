@@ -26,6 +26,7 @@ export function usePluginInstalledList(deps: PluginInstalledListDeps) {
 
   function pluginStatusLabel(plugin: PluginPanelPlugin): string {
     if (plugin.status === 'disabled_crashed') return t('pluginStatusCrashed')
+    if (plugin.status === 'unreadable') return t('pluginStatusUnreadable')
     if (plugin.status === 'incompatible' || !plugin.manifest) return t('pluginStatusIncompatible')
     if (!plugin.preference.enabled || !enabledGlobally.value) return t('pluginStatusDisabled')
     return t('pluginStatusEnabled')

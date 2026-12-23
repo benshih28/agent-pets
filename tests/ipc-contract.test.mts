@@ -138,6 +138,7 @@ test('renderer API arguments become the published wire payloads', () => {
   const { api, outgoing } = rendererApi()
   const cases: Array<[() => unknown, unknown[] | null]> = [
     [() => api.getHistorySummary('p', 7), ['history-summary', 'p', 7]],
+    [() => api.reportShownPermission('r'), ['permission-shown', 'r']],
     [() => api.notifyDragEnd(true), ['pet-drag-end', { moved: true }]],
     [() => api.shimejiWalkStep(4), ['shimeji-walk-step', { deltaX: 4 }]],
     [() => api.shimejiWalkStep(Number.NaN), null],

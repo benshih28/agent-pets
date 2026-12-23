@@ -222,7 +222,7 @@ export class LocalUsageReader {
       if (stoppedOnBudget) result.filesDeferred += 1
       const unique = [...records.values()]
       result.recordsParsed += unique.length
-      result.recordsImported += await this.importRecords(unique, cutoff)
+      result.recordsImported += await this.importRecords(unique)
       this.rememberFile(cacheKey, { ...stat, ...parserState, readEnd: position })
     }
     result.bytesRead = scanBytes
@@ -231,8 +231,9 @@ export class LocalUsageReader {
     return result
   }
 
-  private async importRecords(records: ParsedUsage[], cutoff: number): Promise<number> {
-    const fresh = records.filter(record => record.occurredAt > cutoff)
+  private async importRecords(records: ParsedUsage[]): Promise<number> {
+    const since = this.history.localUsageSince(this.now())
+    const fresh = records.filter(record => record.occurredAt > since)
     // Resolve each distinct cwd once (including negative results); trackSeen gets the newest usage time.
     const latestByCwd = new Map<string, number>()
     for (const record of fresh) {
@@ -245,12 +246,13 @@ export class LocalUsageReader {
     }
     let imported = 0
     for (let offset = 0; offset < fresh.length; offset += this.importBatchRecords) {
-      const batch = fresh.slice(offset, offset + this.importBatchRecords).map(record => ({
-        ...record,
-        projectId: record.cwd ? projectByCwd.get(record.cwd) : undefined,
-      }))
+      // 批次之間會讓出事件迴圈，使用者可能剛清除歷史：界線必須和寫入在同一個同步區段重讀。
+      const boundary = this.history.localUsageSince(this.now())
+      const batch = fresh.slice(offset, offset + this.importBatchRecords)
+        .filter(record => record.occurredAt > boundary)
+        .map(record => ({ ...record, projectId: record.cwd ? projectByCwd.get(record.cwd) : undefined }))
       imported += this.history.recordTokenUsageBatch(batch)
-      if (this.onRecordsImported) {
+      if (this.onRecordsImported && batch.length > 0) {
         // A downstream ledger failure must never stop History from importing.
         try { this.onRecordsImported(batch) } catch (error) { console.error('Local usage consumer failed', error) }
       }

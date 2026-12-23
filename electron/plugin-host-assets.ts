@@ -14,6 +14,8 @@ let sequence = 0
 let scheduleMinIntervalSec = ${PLUGIN_RESOURCE_BOUNDS.scheduleMinIntervalSeconds.default}
 let scheduleEnabled = false
 let agentStatusEnabled = false
+const dataListeners = new Map()
+const localeListeners = new Set()
 const schedules = new Map()
 const settingsListeners = new Set()
 const statusListeners = new Set()
@@ -86,7 +88,32 @@ function clearSchedules() {
   for (const timer of schedules.values()) clearInterval(timer)
   schedules.clear()
 }
+// 只有宣告了權限的主題會在啟動時登記，所以查不到就是沒有權限。
+function onDataChange(topic) {
+  return (callback) => {
+    const listeners = dataListeners.get(topic)
+    if (!listeners) throw Object.assign(new Error('not_permitted'), { code: 'not_permitted' })
+    if (typeof callback !== 'function') throw Object.assign(new Error('invalid_request'), { code: 'invalid_request' })
+    listeners.add(callback)
+    return () => listeners.delete(callback)
+  }
+}
 const api = Object.freeze({
+  usage: Object.freeze({ list: (query) => rpc('usage.list', [query]), onChange: onDataChange('usage') }),
+  quota: Object.freeze({ get: () => rpc('quota.get', []), onChange: onDataChange('quota') }),
+  turns: Object.freeze({
+    list: (cursor) => rpc('turns.list', cursor === undefined ? [] : [cursor]),
+    onChange: onDataChange('turns'),
+  }),
+  skills: Object.freeze({ list: () => rpc('skills.list', []) }),
+  locale: Object.freeze({
+    get: () => rpc('locale.get', []),
+    onDidChange: (callback) => {
+      if (typeof callback !== 'function') throw Object.assign(new Error('invalid_request'), { code: 'invalid_request' })
+      localeListeners.add(callback)
+      return () => localeListeners.delete(callback)
+    },
+  }),
   feed: Object.freeze({ notify: (item) => rpc('feed.notify', [item]) }),
   badge: Object.freeze({ set: (badge) => rpc('badge.set', [badge]) }),
   pet: Object.freeze({
@@ -192,6 +219,7 @@ scope.onmessage = async ({ data }) => {
     setScheduleMinInterval(data.scheduleMinIntervalSec)
     scheduleEnabled = data.scheduleEnabled === true
     agentStatusEnabled = data.agentStatusEnabled === true
+    if (Array.isArray(data.dataTopics)) for (const topic of data.dataTopics) dataListeners.set(topic, new Set())
     try {
       if (scope.origin !== 'null' || !removeCrossPluginApis()) throw new TypeError('Plugin isolation could not be established')
       pluginModule = await import('agent-pets://plugin/' + pluginToken + '/' + entry)
@@ -214,6 +242,10 @@ scope.onmessage = async ({ data }) => {
     for (const listener of themeListeners) {
       callSafely('theme.onDidChange', listener, Object.freeze({ ...data.value, tokens: Object.freeze({ ...data.value.tokens }) }))
     }
+  } else if (data.type === 'data-changed') {
+    for (const listener of dataListeners.get(data.topic) ?? []) callSafely(data.topic + '.onChange', listener, undefined)
+  } else if (data.type === 'locale-changed' && typeof data.value === 'string') {
+    for (const listener of localeListeners) callSafely('locale.onDidChange', listener, data.value)
   } else if (data.type === 'ui-message') {
     for (const listener of uiListeners) callSafely('ui.onMessage', listener, data.value)
   } else if (data.type === 'ping' && Number.isSafeInteger(data.at)) {
@@ -237,6 +269,8 @@ scope.onmessage = async ({ data }) => {
     uiListeners.clear()
     commandListeners.clear()
     themeListeners.clear()
+    localeListeners.clear()
+    dataListeners.clear()
     try {
       if (typeof pluginModule?.default?.deactivate === 'function') await pluginModule.default.deactivate()
     } catch {}
@@ -300,6 +334,7 @@ window.addEventListener('message', (event) => {
             scheduleEnabled: data.scheduleEnabled,
             scheduleMinIntervalSec: data.scheduleMinIntervalSec,
             agentStatusEnabled: data.agentStatusEnabled,
+            dataTopics: data.dataTopics,
           })
           port.postMessage({ type: 'worker-started', pluginId })
         } catch {
@@ -333,6 +368,10 @@ window.addEventListener('message', (event) => {
         workers.get(data.pluginId)?.postMessage({ type: 'settings-changed', value: data.value })
       } else if (data.type === 'status-changed' && typeof data.pluginId === 'string' && Array.isArray(data.value)) {
         workers.get(data.pluginId)?.postMessage({ type: 'status-changed', value: data.value })
+      } else if (data.type === 'data-changed' && typeof data.pluginId === 'string') {
+        workers.get(data.pluginId)?.postMessage({ type: 'data-changed', topic: data.topic })
+      } else if (data.type === 'locale-changed' && typeof data.value === 'string') {
+        for (const worker of workers.values()) worker.postMessage({ type: 'locale-changed', value: data.value })
       } else if (data.type === 'theme-changed' && data.value && typeof data.value === 'object' && !Array.isArray(data.value)) {
         for (const worker of workers.values()) worker.postMessage({ type: 'theme-changed', value: data.value })
       }

@@ -7,9 +7,9 @@ These Web APIs are removed or unavailable in the Worker:
 - `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`: use `api.net.fetch` and declare HTTPS hosts in the manifest.
 - `indexedDB`, `caches`, `BroadcastChannel`: use `api.storage` for the plugin's own JSON data.
 - Nested `Worker` and `SharedWorker`: use `api.schedule.every` for background work.
-- Native Worker cross-thread `postMessage`: use the supplied `api.*` methods; plugins have no inter-plugin channel.
+- Native Worker cross-thread `postMessage`: use the supplied `api.*` methods; plugins have no message channel to each other.
 
-Network isolation is also enforced below the API level. The Worker's host page and every plugin panel page run in sessions whose proxy points at an address that cannot be reached, with loopback included (`<-loopback>`), and WebRTC is limited to proxied transport. So even channels that never pass through request filtering, such as WebRTC STUN/TURN or WebTransport, cannot leave the machine. Plugin files are served over the `agent-pets://` scheme and `api.net.fetch` runs in a separate host session, so neither is affected.
+Network isolation is also enforced below the API level. The Worker's host page and every plugin panel page run in sessions whose proxy points at an address that cannot be reached, with loopback included (`<-loopback>`), and WebRTC is limited to proxied transport. So even channels that never pass through request filtering, such as WebRTC STUN/TURN or WebTransport, cannot leave the machine. A proxy does not cover DNS lookups, which could carry data inside a host name (`dns-prefetch`, TURN servers, ICE candidates), so every plugin page also carries a connection allowlist that names only itself; Chromium's network process refuses the lookup. A page that uses WebRTC anyway may be closed. Plugin files are served over the `agent-pets://` scheme and `api.net.fetch` runs in a separate host session, so neither is affected.
 
 Every Worker is created from a `data:` URL, so each one has its own opaque origin: Web Locks, OPFS and other origin-scoped storage are unavailable and cannot be shared between plugins (the Worker refuses to start if its origin is not opaque). Plugin sessions route all traffic to a loopback port owned by the host that closes every connection.
 

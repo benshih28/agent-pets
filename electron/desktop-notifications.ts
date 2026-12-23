@@ -1,11 +1,12 @@
 import { evictOldest } from '#shared/utils/bounded-map.ts'
+import { isRecord } from '#shared/utils/value-guards.ts'
 import { Notification } from 'electron'
 import type { DesktopPreferences } from '#shared/types/desktop.ts'
 import type { AchievementUnlock } from '#shared/types/achievement.ts'
 import type { AgentStatusEvent } from './event-server.ts'
 import { t } from './i18n.ts'
 import { AttentionTracker, type AttentionRequestLike, type AttentionSummary } from './attention-tracker.ts'
-import { readJsonOrNull, writeJsonAtomic } from './storage/json-file.ts'
+import { RecoverableJsonFile } from './storage/json-file.ts'
 import {
   aggregateTerminalNotifications,
   classifyNotification,
@@ -44,6 +45,11 @@ export interface DesktopNotificationServiceOptions {
   batchWindowMs?: number
 }
 
+function isLogRecord(record: unknown): record is NotificationLogRecord {
+  return isRecord(record) && typeof record.at === 'number' && typeof record.kind === 'string'
+    && typeof record.outcome === 'string' && typeof record.count === 'number'
+}
+
 const MAX_LOG_RECORDS = 200
 const LOG_FLUSH_DELAY_MS = 2_000
 
@@ -57,11 +63,20 @@ export class DesktopNotificationService {
   private lastAttentionKey = ''
   private readonly shown = new Map<string, Notification>()
   private dndMissed = 0
-  private logRecords: NotificationLogRecord[] | null = null
+  private readonly logFile: RecoverableJsonFile<NotificationLogRecord[]>
+  private unsavedRecords: NotificationLogRecord[] = []
   private logTimer: ReturnType<typeof setTimeout> | null = null
 
   constructor(options: DesktopNotificationServiceOptions) {
     this.options = options
+    this.logFile = new RecoverableJsonFile(options.logFilePath, {
+      maxBytes: 64 * 1024,
+      // 診斷用的滾動紀錄，舊紀錄本來就會被擠掉，單筆看不懂不留備份。
+      parse: value => (Array.isArray(value) ? { value: value.filter(isLogRecord), complete: true } : null),
+      empty: () => [],
+      irregular: 'set-aside',
+      unsafeError: () => new Error('Notification log could not be read'),
+    })
     this.batchWindowMs = options.batchWindowMs ?? 10_000
   }
 
@@ -199,21 +214,7 @@ export class DesktopNotificationService {
   }
 
   private log(kind: NotificationKind, outcome: NotificationOutcome, count = 1): void {
-    if (!this.logRecords) {
-      const existing = readJsonOrNull(this.options.logFilePath)
-      this.logRecords = Array.isArray(existing)
-        ? existing.filter((record): record is NotificationLogRecord => (
-            Boolean(record)
-            && typeof record === 'object'
-            && typeof record.at === 'number'
-            && typeof record.kind === 'string'
-            && typeof record.outcome === 'string'
-            && typeof record.count === 'number'
-          ))
-        : []
-    }
-    this.logRecords.push({ at: Date.now(), kind, outcome, count })
-    if (this.logRecords.length > MAX_LOG_RECORDS) this.logRecords.splice(0, this.logRecords.length - MAX_LOG_RECORDS)
+    this.unsavedRecords = [...this.unsavedRecords, { at: Date.now(), kind, outcome, count }].slice(-MAX_LOG_RECORDS)
     if (!this.logTimer) {
       this.logTimer = setTimeout(() => this.flushLog(), LOG_FLUSH_DELAY_MS)
       this.logTimer.unref?.()
@@ -223,9 +224,10 @@ export class DesktopNotificationService {
   private flushLog(): void {
     if (this.logTimer) clearTimeout(this.logTimer)
     this.logTimer = null
-    if (!this.logRecords) return
+    if (this.unsavedRecords.length === 0) return
     try {
-      writeJsonAtomic(this.options.logFilePath, this.logRecords)
+      this.logFile.write([...this.logFile.get(), ...this.unsavedRecords].slice(-MAX_LOG_RECORDS))
+      this.unsavedRecords = []
     } catch {
       // Diagnostic only: a bad userData directory must never break event ingestion.
     }

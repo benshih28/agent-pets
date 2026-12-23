@@ -12,8 +12,16 @@ const CLAUDE_NOT_SIGNED_IN = 'Claude Code CLI is not signed in to a subscription
 const CLAUDE_RESET_TIME = /^(?:([A-Za-z]{3})[A-Za-z]*\.?\s+(\d{1,2})(?:,\s*(\d{4}))?(?:,\s*|\s+at\s+))?(\d{1,2})(?::(\d{2}))?\s*([ap]m)$/i
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
 const HOUR_MS = 60 * 60_000
+const SESSION_MINUTES = 5 * 60
+const WEEK_MINUTES = 7 * 24 * 60
 
-function mapClaudeWindow(id: string, label: string, raw: unknown): QuotaWindow | null {
+/** 長度寫在欄位名稱裡；沒寫的別名就不知道。 */
+function windowMinutesOf(key: string): number | undefined {
+  if (key.startsWith('five_hour')) return SESSION_MINUTES
+  return key.startsWith('seven_day') ? WEEK_MINUTES : undefined
+}
+
+function mapClaudeWindow(id: string, label: string, raw: unknown, windowMinutes: number | undefined): QuotaWindow | null {
   const window = asRecord(raw)
   const usage = clampedUsage(window?.utilization ?? window?.percent)
   if (!window || usage === null) return null
@@ -24,6 +32,7 @@ function mapClaudeWindow(id: string, label: string, raw: unknown): QuotaWindow |
     label,
     ...usage,
     ...(Number.isFinite(resetMillis) ? { resetsAt: new Date(resetMillis).toISOString() } : {}),
+    ...(windowMinutes ? { windowMinutes } : {}),
   }
 }
 
@@ -40,7 +49,7 @@ export function parseClaudeUsage(body: Record<string, unknown>): QuotaWindow[] {
   ]
   for (const [id, label, keys] of definitions) {
     for (const key of keys) {
-      const mapped = mapClaudeWindow(id, label, body[key])
+      const mapped = mapClaudeWindow(id, label, body[key], windowMinutesOf(key))
       if (mapped) {
         windows.push(mapped)
         break
@@ -60,7 +69,7 @@ export function parseClaudeUsage(body: Record<string, unknown>): QuotaWindow[] {
       if (!displayName || /(^|[-_ ])all[-_ ]models$/i.test(displayName)) continue
       const { label } = claudeScopeWindow(displayName)
       if (existingLabels.has(displayName.toLowerCase()) || existingLabels.has(label.toLowerCase())) continue
-      const mapped = mapClaudeWindow(`limit-${index}`, label, limit)
+      const mapped = mapClaudeWindow(`limit-${index}`, label, limit, WEEK_MINUTES)
       if (mapped) {
         windows.push(mapped)
         existingLabels.add(label.toLowerCase())
@@ -165,13 +174,15 @@ export function parseClaudeCliUsage(text: string, now = Date.now()): QuotaWindow
         ? { id: 'weekly', label: 'Weekly' }
         : claudeScopeWindow(scope)
     if (windows.some((window) => window.label === identity.label)) continue
+    const windowMinutes = isSession ? SESSION_MINUTES : WEEK_MINUTES
     const resetsAt = match[4]
-      ? parseClaudeResetTime(match[4], now, isSession ? 5 * HOUR_MS : 7 * DAY_MS)
+      ? parseClaudeResetTime(match[4], now, windowMinutes * 60_000)
       : undefined
     windows.push({
       ...identity,
       ...usage,
       ...(resetsAt ? { resetsAt } : {}),
+      windowMinutes,
     })
   }
   if (windows.length === 0 && lines.some((line) => CLAUDE_SIGN_IN_LAPSED.test(line))) {

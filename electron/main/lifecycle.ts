@@ -79,6 +79,7 @@ export function startupSteps(services: MainServices, hooks: StartupHooks): Named
 /** 結束第一段（before-quit）：先停掉會產生新工作的來源，再依相依順序關閉資料庫。 */
 export function stopSteps(services: MainServices): NamedStep[] {
   return [
+    { name: 'plugin-signals', run: services.pluginSignals.dispose },
     { name: 'plugins', run: services.plugins.dispose },
     { name: 'window-visibility', run: services.visibility.dispose },
     { name: 'window-presence', run: services.presence.dispose },

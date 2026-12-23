@@ -9,7 +9,7 @@
 - 巢狀 `Worker`、`SharedWorker`：背景任務用 `api.schedule.every`。
 - Worker 的原生跨執行緒 `postMessage`：只使用宿主提供的 `api.*`；插件間沒有訊息通道。
 
-網路隔離也在 API 之下的網路層強制。Worker 所在的宿主頁面與每個插件面板頁，都跑在 proxy 指向連不上的位址、連 loopback 也不例外（`<-loopback>`）的 session 裡，WebRTC 也只能經 proxy 傳輸。所以即使是不經過請求過濾的管道，例如 WebRTC STUN/TURN 或 WebTransport，也送不出本機。插件檔案走 `agent-pets://` 協定，`api.net.fetch` 由宿主在另一個 session 發出，兩者都不受影響。
+網路隔離也在 API 之下的網路層強制。Worker 所在的宿主頁面與每個插件面板頁，都跑在 proxy 指向連不上的位址、連 loopback 也不例外（`<-loopback>`）的 session 裡，WebRTC 也只能經 proxy 傳輸。所以即使是不經過請求過濾的管道，例如 WebRTC STUN/TURN 或 WebTransport，也送不出本機。proxy 管不到 DNS 查詢，而主機名本身就能夾帶資料（`dns-prefetch`、TURN 伺服器、ICE candidate），所以每個插件頁面還帶著只列出自己的連線白名單，由 Chromium 的網路程序直接拒絕查詢。頁面若仍使用 WebRTC，可能會被關閉。插件檔案走 `agent-pets://` 協定，`api.net.fetch` 由宿主在另一個 session 發出，兩者都不受影響。
 
 每個 Worker 都由 `data:` URL 建立，各自擁有 opaque origin：Web Locks、OPFS 等以 origin 為單位的儲存不可用，插件之間無法共用（origin 不是 opaque 時 Worker 拒絕啟動）。插件 session 的所有流量都導向宿主自己持有、會立刻關閉每條連線的 loopback 埠。
 

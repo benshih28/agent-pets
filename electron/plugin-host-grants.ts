@@ -1,3 +1,4 @@
+import { coversHost } from '#shared/utils/plugin-hosts.ts'
 import { normalizePlainText } from '#shared/utils/plain-text.ts'
 import { readClock } from './read-clock.ts'
 import { isValidPluginNetworkHost } from './plugin-manifest.ts'
@@ -10,7 +11,8 @@ export const PLUGIN_HOST_REQUEST_WINDOW_MS = 10 * 60 * 1_000
 export const PLUGIN_HOST_DENIAL_COOLDOWN_MS = 24 * 60 * 60 * 1_000
 
 export type PluginHostGrantDecision =
-  | { ok: true; host: string; alreadyGranted: boolean }
+  | { ok: true; host: string; alreadyGranted: true }
+  | { ok: true; host: string; alreadyGranted: false; finish(granted: boolean): void }
   | { ok: false; error: 'invalid_request' | 'rate_limited' | 'denied' }
 
 interface PluginHostGrantOptions {
@@ -31,7 +33,7 @@ export class PluginHostGrantController {
   private readonly now: () => number
   private readonly attempts = new KeyedLimiter(PLUGIN_HOST_REQUEST_WINDOW_MS, PLUGIN_HOST_REQUEST_LIMIT)
   private readonly deniedUntil = new Map<string, number>()
-  private readonly pending = new Set<string>()
+  private readonly pending = new Map<string, symbol>()
 
   constructor(options: PluginHostGrantOptions = {}) {
     this.now = options.now ?? Date.now
@@ -42,7 +44,7 @@ export class PluginHostGrantController {
     if (!isPluginId(pluginId) || !host || !sanitizePluginHostRequestReason(rawReason)) {
       return { ok: false, error: 'invalid_request' }
     }
-    if (grantedHosts.some(item => item.toLowerCase() === host)) return { ok: true, host, alreadyGranted: true }
+    if (grantedHosts.some(item => coversHost(item.toLowerCase(), host))) return { ok: true, host, alreadyGranted: true }
     const now = readClock(this.now)
     if (now === null) return { ok: false, error: 'invalid_request' }
     const key = `${pluginId}\u0000${host}`
@@ -51,12 +53,14 @@ export class PluginHostGrantController {
     this.deniedUntil.delete(key)
     if (this.pending.has(key)) return { ok: false, error: 'rate_limited' }
     if (!this.attempts.consume(pluginId, now)) return { ok: false, error: 'rate_limited' }
-    this.pending.add(key)
-    return { ok: true, host, alreadyGranted: false }
+    const request = Symbol(host)
+    this.pending.set(key, request)
+    return { ok: true, host, alreadyGranted: false, finish: granted => this.finish(key, request, granted) }
   }
 
-  finish(pluginId: string, host: string, granted: boolean): void {
-    const key = `${pluginId}\u0000${host}`
+  private finish(key: string, request: symbol, granted: boolean): void {
+    // 期間清除過的話，這個答覆屬於上一次安裝。
+    if (this.pending.get(key) !== request) return
     this.pending.delete(key)
     if (!granted) {
       const now = readClock(this.now)
@@ -69,7 +73,7 @@ export class PluginHostGrantController {
     for (const key of this.deniedUntil.keys()) {
       if (key.startsWith(`${pluginId}\u0000`)) this.deniedUntil.delete(key)
     }
-    for (const key of this.pending) {
+    for (const key of this.pending.keys()) {
       if (key.startsWith(`${pluginId}\u0000`)) this.pending.delete(key)
     }
   }

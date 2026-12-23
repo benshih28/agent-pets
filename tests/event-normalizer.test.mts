@@ -69,3 +69,11 @@ test('rejects malformed generic events before projection', () => {
     { ok: false, error: 'invalid sessionId' },
   )
 })
+
+test('only a literal true marks an event as coming from a subagent', () => {
+  for (const [subagent, expected] of [[true, true], ['true', undefined], [1, undefined], [undefined, undefined]] as const) {
+    const result = normalizeAgentStatusEvent({ source: 'claude', sessionId: 's', state: 'thinking', timestamp: 1, subagent })
+    assert.ok(result.ok)
+    assert.equal(result.event.subagent, expected)
+  }
+})

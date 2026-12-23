@@ -255,7 +255,7 @@ function resolver() {
 }
 
 function source(themes: PanelThemeSourcePlugin['themes'], available = true): PanelThemeSourcePlugin {
-  return { pluginId: 'theme-pack', version: '1.0.0', pluginName: { 'zh-TW': '主題包', 'en-US': 'Theme Pack' }, available, themes, ...(available ? {} : { unavailableReason: 'plugin_disabled' as const }) }
+  return { pluginId: 'theme-pack', revision: '1.0.0', pluginName: { 'zh-TW': '主題包', 'en-US': 'Theme Pack' }, available, themes, ...(available ? {} : { unavailableReason: 'plugin_disabled' as const }) }
 }
 
 test('catalog builder: slot status, unavailable reasons and user image dims', () => {

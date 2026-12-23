@@ -1,9 +1,9 @@
 import type { PluginPanelResult } from '#shared/types/plugin.ts'
 import { validatePluginPanelViewBounds, readPluginPanelRect } from '../plugin-panel-window.ts'
 import { isPluginPanelPluginId } from '../plugin-panel-validation.ts'
-import { pluginStorageDirectoryName } from '../plugin-storage-directory.ts'
-import { createPluginOperations, type PluginOperations } from './plugin-operations.ts'
-import { createPluginContexts, type PluginContexts, type PluginContextsDeps } from './plugin-contexts.ts'
+import { isReadableEntry } from '../plugin-registry.ts'
+import { createPluginOperations, installPlan, type PluginOperations } from './plugin-operations.ts'
+import { createPluginContexts, revisionOf, type PluginContexts, type PluginContextsDeps } from './plugin-contexts.ts'
 import { disposePluginSuite, type PluginSuite } from './plugin-suite.ts'
 import { liveWindow, type WindowPair } from './window-pair.ts'
 
@@ -11,7 +11,7 @@ const OUTSIDE = { x: -1, y: -1, width: 0, height: 0 }
 
 export interface PluginServiceDeps {
   windows: WindowPair
-  versionRoot: PluginContextsDeps['versionRoot']
+  codeRoot: PluginContextsDeps['codeRoot']
   dndEnabled(): boolean
   createSuite(
     contexts: PluginContexts,
@@ -42,7 +42,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
 
   const contexts = createPluginContexts({
     stores: live,
-    versionRoot: deps.versionRoot,
+    codeRoot: deps.codeRoot,
     dndEnabled: deps.dndEnabled,
     isDevelopment: pluginId => developerSourceFolders.has(pluginId),
     reportLimit: (pluginId, source) => current?.broker.recordSystemDiagnostic(pluginId, 'too_many_enabled', source),
@@ -68,7 +68,9 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     // 佈景同步會清掉已移除插件的圖片；讀不到清單時維持現狀。
     if (!registry) return
     current?.themes.sync({
-      registry,
+      registry: registry.map(item => ({
+        id: item.id, status: item.status, ...(isReadableEntry(item) ? { revision: revisionOf(item), root: deps.codeRoot(item) } : { revision: '', root: '' }),
+      })),
       contexts: contexts.all(),
       pluginsEnabled: contexts.preferences()?.pluginsEnabled === true,
     })
@@ -100,7 +102,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
         suite.registry.discardPlan(token)
         return
       }
-      if (!suite.registry.install(token).ok) {
+      if (!installPlan(contexts, suite, token).ok) {
         suite.registry.discardPlan(token)
         report('invalid_request')
         return
@@ -163,7 +165,6 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     return controller.open({
       pluginId,
       entry: panelView.entry,
-      storageDirectory: pluginStorageDirectoryName(context.manifest),
       revision: contexts.revision(pluginId) ?? '',
       openToken,
       bounds,

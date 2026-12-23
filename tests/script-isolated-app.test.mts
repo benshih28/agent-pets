@@ -32,11 +32,16 @@ function fixtureDir(t: test.TestContext): string {
   return dir
 }
 
+function answersSignal(pid: number): boolean {
+  try { process.kill(pid, 0); return true } catch { return false }
+}
+
 function isAlive(pid: number): boolean {
-  try { process.kill(pid, 0) } catch { return false }
+  if (!answersSignal(pid)) return false
   // 被收養後尚未回收的殭屍程序已經結束。
-  const stat = `/proc/${pid}/stat`
-  return !(existsSync(stat) && readFileSync(stat, 'utf8').split(') ')[1]?.startsWith('Z'))
+  try { return !readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1]?.startsWith('Z') }
+  // 沒有 /proc 的平台，或程序剛好在這時消失。
+  catch { return answersSignal(pid) }
 }
 
 async function assertGone(...pids: number[]): Promise<void> {
