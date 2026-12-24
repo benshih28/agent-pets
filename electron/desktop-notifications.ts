@@ -61,6 +61,7 @@ export class DesktopNotificationService {
   private batchTimer: ReturnType<typeof setTimeout> | null = null
   private readonly attention = new AttentionTracker()
   private lastAttentionKey = ''
+  private attentionTimer: ReturnType<typeof setTimeout> | null = null
   private readonly shown = new Map<string, Notification>()
   private dndMissed = 0
   private readonly logFile: RecoverableJsonFile<NotificationLogRecord[]>
@@ -82,7 +83,8 @@ export class DesktopNotificationService {
 
   handleEvent(event: AgentStatusEvent): void {
     // Attention is independent of whether a notification is shown: DND / cooldown / focus must not change the tray.
-    if (this.attention.observeEvent(event)) this.emitAttention()
+    this.attention.observeEvent(event)
+    this.emitAttention()
     const candidate = classifyNotification(event)
     if (!candidate) return
 
@@ -141,6 +143,9 @@ export class DesktopNotificationService {
 
   private emitAttention(): void {
     const summary = this.attention.summary()
+    if (this.attentionTimer) clearTimeout(this.attentionTimer)
+    const expiresIn = this.attention.nextExpiryIn()
+    this.attentionTimer = expiresIn === null ? null : setTimeout(() => this.emitAttention(), expiresIn)
     const key = `${summary.permission}/${summary.external}/${summary.input}`
     if (key === this.lastAttentionKey) return
     this.lastAttentionKey = key
@@ -150,6 +155,8 @@ export class DesktopNotificationService {
   destroy(): void {
     if (this.batchTimer) clearTimeout(this.batchTimer)
     this.batchTimer = null
+    if (this.attentionTimer) clearTimeout(this.attentionTimer)
+    this.attentionTimer = null
     this.terminalQueue.clear()
     for (const notification of this.shown.values()) {
       try { notification.close() } catch { /* already gone */ }

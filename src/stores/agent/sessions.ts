@@ -1,6 +1,7 @@
 import type { AgentSession, AgentSource, AgentState, AgentStatusEvent } from '#shared/types/agent.ts'
 import { AGENT_STATE_POLICY, isAgentState, isIntegrationTestEvent, isQuotaCapableSource } from '#shared/types/agent.ts'
 import { isHostAppId, type AgentHost } from '#shared/types/host-app.ts'
+import type { PermissionRequestView } from '#shared/types/permission.ts'
 import type { SessionJumpAction, SessionJumpResult } from '#shared/types/session-jump.ts'
 import { backend } from '#src/backend.ts'
 import { evictionCandidate } from '#src/utils/session-eviction.ts'
@@ -25,6 +26,11 @@ function sanitizeHost(value: unknown): AgentHost | undefined {
   return { kind: raw.kind, app: raw.app, switchable: raw.switchable === true }
 }
 
+type PendingPermission = Pick<PermissionRequestView, 'agentId' | 'sessionId' | 'receivedAt'>
+
+// broker 的 agentId 就是 AgentSource 字串，請求與它卡住的 session 用同一個 key。
+const permissionSessionKey = ({ agentId, sessionId }: Pick<PendingPermission, 'agentId' | 'sessionId'>): string => agentSessionKey({ source: agentId, sessionId })
+
 export interface SessionsDeps {
   sessionsByKey: Map<string, ViewSession>
   petMood: ReturnType<typeof usePetMood>
@@ -34,11 +40,12 @@ export interface SessionsDeps {
   emitCue: ReturnType<typeof useSoundCues>['emitCue']
   markQuotaStale: () => void
   /** 權限模組在 session 之後才建立，所以用函式延後解析。 */
-  hasPendingPermission: () => boolean
+  pendingPermissions: () => readonly PendingPermission[]
 }
 
 export function useSessions(deps: SessionsDeps) {
   const { sessionsByKey, petMood, showToast, unreadAlerts } = deps
+  // 沒有真實事件、只由這裡降到閒置的 session，原本是什麼狀態。
   const quietSettledFrom = new Map<string, AgentState>()
 
   // 忘掉一個 session 只有這一條路；session 物件上的欄位跟著物件消失。
@@ -137,9 +144,9 @@ export function useSessions(deps: SessionsDeps) {
   // 只改顯示：不發通知、不播音效、不動 lastSeenAt，下一個真實事件會直接蓋過。
   function sweepQuietSessions() {
     const now = Date.now()
-    const hasPendingPermission = deps.hasPendingPermission()
+    const pending = new Set(deps.pendingPermissions().map(permissionSessionKey))
     for (const session of [...sessionsByKey.values()]) {
-      const next = sessionLifecycleAction(session, now, { hasPendingPermission })
+      const next = sessionLifecycleAction(session, now, { hasPendingPermission: pending.has(session.key) })
       if (next === null) continue
       if (next === 'remove') {
         forgetSession(session.key)
@@ -185,6 +192,11 @@ export function useSessions(deps: SessionsDeps) {
       })
       restored += 1
     }
+    // 主程序存的是最後一個事件；現在該顯示什麼要重新算，不等下一次定時清掃。
+    if (restored > 0) {
+      showPendingPermissions(deps.pendingPermissions())
+      sweepQuietSessions()
+    }
     return restored
   }
 
@@ -193,13 +205,28 @@ export function useSessions(deps: SessionsDeps) {
       if (session.state === 'offline') forgetSession(session.key)
     }
   }
-  function settleWaitingPermission(agentId: string, sessionId: string): void {
-    // broker 的 agentId 就是 AgentSource 字串，請求與它卡住的 session 用同一個 key。
-    const key = agentSessionKey({ source: agentId, sessionId })
+
+  // 請求本身就是 session 在那一刻等著回答的證據；agent 不一定另外送事件，視窗重載時兩者先後也不一定。
+  function showPendingPermissions(requests: readonly PendingPermission[]): void {
+    for (const request of requests) {
+      const session = sessionsByKey.get(permissionSessionKey(request))
+      if (!session || request.receivedAt <= session.lastSeenAt) continue
+      if (session.state !== 'waiting-permission') session.stateChangedAt = request.receivedAt
+      session.state = 'waiting-permission'
+      session.lastSeenAt = request.receivedAt
+      unreadAlerts.cancelWaitingInputReminder(session.key)
+    }
+  }
+
+  /** `remaining` 是還沒回答的請求：同一個 session 還有別的，就仍在等待。 */
+  function settleWaitingPermission(settled: PendingPermission, remaining: readonly PendingPermission[]): void {
+    const key = permissionSessionKey(settled)
     const session = sessionsByKey.get(key)
     if (!session || session.state !== 'waiting-permission') return
+    if (remaining.some(request => permissionSessionKey(request) === key)) return
     // Codex/Claude may never send a follow-up hook event after the request resolves; without this
     // the pet stays on "Waiting Permission". Visual-only fallback: any real event overwrites it.
+    if (!quietSettledFrom.has(key)) quietSettledFrom.set(key, session.state)
     session.state = 'idle'
     session.permissionNotice = undefined
   }
@@ -227,6 +254,7 @@ export function useSessions(deps: SessionsDeps) {
     removeSession: forgetSession,
     clearOfflineSessions,
     settleWaitingPermission,
+    showPendingPermissions,
     sessionByKey,
     runSessionJump,
   }

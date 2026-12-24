@@ -366,3 +366,20 @@ test('integration test events unlock nothing and count no completion', (t) => {
     assert.ok(store.recordEvent(event('success', BASE_TIME, 'real'), 'wolf').length > 0)
   })
 })
+
+test('sessions finished before a reset stay out even when the store reopens with a slow clock', t => {
+  const path = join(tempDirectory(t, 'agent-pets-achievements-'), 'achievements.sqlite')
+  let now = BASE_TIME + 600_000
+  const open = () => new AchievementStore(path, { now: () => now, localDate, localHour })
+  let store = open()
+  store.resetGrowth(now)
+  store.close()
+  now = BASE_TIME - 300_000
+  store = open()
+  try {
+    store.reconcileCompletedSessions([{ petId: 'wolf', source: 'cursor', sessionId: 'old', adapterId: 'cursor', completedAt: BASE_TIME }])
+    assert.equal(store.getSnapshot('wolf').achievements.find(item => item.id === 'hello_world')?.unlocked, false)
+  } finally {
+    store.close()
+  }
+})

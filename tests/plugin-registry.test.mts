@@ -580,3 +580,65 @@ test('code of an installation that was never committed is swept, data kept by a 
   assert.equal(mine(), '{"mine":1}')
   assert.equal(fs.existsSync(path.join(plugins, 'never-committed')), false)
 })
+
+/** 在移除的每一次改名與刪除之前複製整個資料夾：這就是在那一刻被中斷會留下的樣子。 */
+function interruptedRemovals(t: TestContext, keepData: boolean): string[] {
+  const { userData, registry } = installed(t)
+  const copies: string[] = []
+  const { renameSync, rmSync } = nodeFs
+  const before = <Args extends unknown[]>(step: (...args: Args) => void) => (...args: Args) => {
+    const copy = tempDirectory(t, 'agent-pets-plugin-registry-')
+    fs.cpSync(userData, copy, { recursive: true })
+    copies.push(fs.realpathSync(copy))
+    step(...args)
+  }
+  Object.assign(nodeFs, { renameSync: before(renameSync), rmSync: before(rmSync) })
+  syncBuiltinESMExports()
+  try {
+    assert.equal(registry.remove(ID, keepData).ok, true)
+  } finally {
+    Object.assign(nodeFs, { renameSync, rmSync })
+    syncBuiltinESMExports()
+  }
+  return copies
+}
+
+const storedData = (userData: string) => path.join(userData, 'plugins', ID, 'data', 'storage.json')
+
+test('data a removal promised to keep survives an interruption at any step, whatever happened to the registry', (t) => {
+  for (const damage of ['intact', '{ broken', '{"plugins":{}}', null]) {
+    const copies = interruptedRemovals(t, true)
+    assert.ok(copies.length >= 2)
+    for (const userData of copies) {
+      const file = path.join(userData, 'plugins', 'registry.json')
+      if (damage === null) fs.rmSync(file)
+      else if (damage !== 'intact') fs.writeFileSync(file, damage)
+      const registry = new PluginRegistry(userData)
+      assert.equal(fs.readFileSync(storedData(userData), 'utf8'), '{"mine":1}', String(damage))
+      assert.equal(registry.install(plan(registry, makeArchive()).token, false, true).ok, true)
+      assert.equal(registry.remove(ID, true).ok, true)
+      new PluginRegistry(userData)
+      assert.equal(fs.readFileSync(storedData(userData), 'utf8'), '{"mine":1}', String(damage))
+      assert.deepEqual(fs.readdirSync(path.join(userData, 'plugins', ID)), ['data'])
+    }
+  }
+})
+
+test('a removal that keeps the data never moves it, so a file in use cannot strand it or block the plugin', async (t) => {
+  const { registry, plugins, mine } = installed(t)
+  await withFsFailure('renameSync', target => target.startsWith(path.join(plugins, ID)), () => {
+    withBusyRemovals(/^1\.0\.0/, () => assert.equal(registry.remove(ID, true).ok, true))
+    assert.equal(mine(), '{"mine":1}')
+    assert.equal(registry.install(plan(registry, makeArchive()).token).ok, true)
+  }, 'EBUSY')
+  assert.equal(mine(), '{"mine":1}')
+  assert.equal(registry.remove(ID, true).ok, true)
+  assert.deepEqual(fs.readdirSync(path.join(plugins, ID)), ['data'])
+})
+
+test('data a removal was told to delete does not come back once the registry no longer lists the plugin', (t) => {
+  const userData = interruptedRemovals(t, false).at(-1)!
+  fs.writeFileSync(path.join(userData, 'plugins', 'registry.json'), '{"plugins":{}}')
+  new PluginRegistry(userData)
+  assert.equal(fs.readdirSync(path.join(userData, 'plugins')).some(name => name.includes(ID)), false)
+})

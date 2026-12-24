@@ -998,3 +998,25 @@ test('a history clear in the middle of an import is never undone by later batche
   assert.equal(delivered.length, 1)
   assert.equal(store.getSummary().totals.tokenInput, 0)
 })
+
+test('cleared usage stays cleared while a clock that is a few hours slow catches up', async t => {
+  const fixture = setup(t)
+  const start = Date.UTC(2026, 7, 13, 1, 0, 0)
+  const hour = 3_600_000
+  let now = start
+  const store = new HistoryStore(fixture.database, { now: () => now })
+  t.after(() => store.close())
+  writeJsonl(path.join(fixture.home, '.claude', 'projects', 'p', 'session.jsonl'), [{
+    type: 'assistant', timestamp: new Date(start).toISOString(), sessionId: 's', message: { id: 'm', usage: { input_tokens: 10, output_tokens: 1 } },
+  }])
+  const scan = () => new LocalUsageReader({ homeDir: fixture.home, history: store, now: () => now }).scan()
+  await scan()
+  assert.equal(store.getSummary().totals.tokenInput, 10)
+  now = start + hour
+  store.clear()
+  for (const at of [start - hour, start + hour / 2, start + 2 * hour]) {
+    now = at
+    await scan()
+    assert.equal(store.getSummary().totals.tokenInput, 0)
+  }
+})
