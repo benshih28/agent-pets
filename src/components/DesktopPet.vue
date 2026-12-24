@@ -297,7 +297,7 @@ watch(() => store.levelUpEvent, (event) => {
             ref="petAnimRef"
             :state="store.currentState"
             :pet-id="store.activePetId"
-            :since="store.highestPrioritySession?.lastSeenAt"
+            :since="store.currentStateSince"
             :mood="store.moodVisualsEnabled ? store.mood : undefined"
             :autonomous-behavior="shimejiBehavior"
             :freeze="petAnimationFrozen"

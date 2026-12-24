@@ -61,7 +61,7 @@
   "onboarding.installSummary": "{ok} succeeded · {failed} failed",
   "onboarding.backupMade": "Your previous config was backed up to {path}.",
   "onboarding.restartOpenCode": "Restart OpenCode.",
-  "onboarding.restartCodex": "Restart Codex, then run any prompt; the pet will start showing its status.",
+  "onboarding.restartCodex": "Restart Codex. When it says “Hooks need review”, choose “Trust all and continue”; hooks you have not trusted do not run. Then run any prompt; the pet will start showing its status.",
   "onboarding.restartClaudeCode": "Restart Claude Code (both CLI and Desktop).",
   "onboarding.errorConfigUnparseable": "{path} is not valid JSON (comments and trailing commas are not supported), so Agent Pets did not change it. Fix it and try again.",
   "onboarding.errorConfigUnsafe": "{path} is not a regular file, so it was not changed.",

@@ -184,6 +184,7 @@ export const useAgentStore = defineStore('agent', () => {
     scaledW: views.scaledW,
     scaledH: views.scaledH,
     highestPrioritySession: views.highestPrioritySession,
+    currentStateSince: views.currentStateSince,
     currentState: views.currentState,
     activePetId: views.activePetId,
     activityText: views.activityText,

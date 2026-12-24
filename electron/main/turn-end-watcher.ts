@@ -19,7 +19,9 @@ export interface TurnEndWatcherDeps {
   hasTranscript(family: AgentFamilyKey): boolean
   locate(family: AgentFamilyKey, configDir: string, sessionId: string): Promise<string | null>
   probe(family: AgentFamilyKey, filePath: string, previous?: TranscriptFingerprint): Promise<TranscriptProbe | null>
-  /** 在 dispatch 之前呼叫；補送的事件只有 idle，結束原因與時間只在這裡。 */
+  /** agent 程序已經不在的 session；不知道的不會列出。 */
+  endedSessions(family: AgentFamilyKey, configDir: string): Promise<ReadonlySet<string>>
+  /** 在 dispatch 之前呼叫；補送的事件只有狀態，結束原因與時間只在這裡。 */
   onTurnEnd?(session: SessionSnapshotEntry, end: TranscriptTurnEnd): void
   dispatch(event: AgentStatusEvent): void
 }
@@ -67,25 +69,36 @@ export function createTurnEndWatcher(deps: TurnEndWatcherDeps): TurnEndWatcher {
       const live = new Set(sessions.map(agentSessionKey))
       for (const key of tracked.keys()) if (!live.has(key)) tracked.delete(key)
 
+      const endedByFamily = new Map<AgentFamilyKey, Promise<ReadonlySet<string>>>()
+      const processEnded = async (family: AgentFamilyKey, sessionId: string): Promise<boolean> => {
+        const ended = endedByFamily.get(family) ?? deps.endedSessions(family, deps.configDir(family)).catch(() => new Set<string>())
+        endedByFamily.set(family, ended)
+        return (await ended).has(sessionId)
+      }
+
       for (const entry of sessions) {
-        if (AGENT_STATE_POLICY[entry.state].historyOutcome !== 'open') continue
         const quietFor = now - entry.lastSeenAt
         if (quietFor < TURN_END_QUIET_MS || quietFor > AGENT_STATE_POLICY.idle.quiet.afterMs) continue
         const family = familyOfSource(entry.source)
-        if (!family || !deps.hasTranscript(family)) continue
+        if (!family) continue
         let turnEnd: TranscriptTurnEnd | null = null
-        try { turnEnd = await turnEndFor(entry, family, now) } catch { turnEnd = null }
-        if (!turnEnd) continue
+        if (AGENT_STATE_POLICY[entry.state].historyOutcome === 'open' && deps.hasTranscript(family)) {
+          try { turnEnd = await turnEndFor(entry, family, now) } catch { turnEnd = null }
+        }
+        const state = await processEnded(family, entry.sessionId) ? 'offline' : turnEnd ? 'idle' : null
+        if (!state) continue
         // 讀檔期間可能已經有新的 hook 事件進來；以新事件為準。
         const current = deps.session(entry.source, entry.sessionId)
         if (!current || current.lastSeenAt !== entry.lastSeenAt || current.state !== entry.state) continue
-        try { deps.onTurnEnd?.(current, turnEnd) } catch (error) { console.error('Turn end handling failed', error) }
+        if (turnEnd) {
+          try { deps.onTurnEnd?.(current, turnEnd) } catch (error) { console.error('Turn end handling failed', error) }
+        }
         deps.dispatch({
           // 少了 adapterId，歷史會把這個事件記到備用 adapter 底下的另一筆 session。
           ...(entry.adapterId ? { adapterId: entry.adapterId } : {}),
           source: entry.source,
           sessionId: entry.sessionId,
-          state: 'idle',
+          state,
           timestamp: deps.now(),
           originalEvent: TURN_END_EVENT,
           ...(entry.project ? { project: entry.project } : {}),

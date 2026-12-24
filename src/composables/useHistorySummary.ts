@@ -115,9 +115,8 @@ export function useHistorySummary(active: () => boolean) {
     }
   }
 
-  watch(active, active => {
-    if (active && (!historySummary.value || shownKey !== queryKey())) void refreshHistory()
-  })
+  // 不在這個分頁時不接收更新，所以每次回來都重讀；載入中仍顯示原本的數字。
+  watch(active, active => { if (active) void refreshHistory() }, { immediate: true })
   watch(() => store.projectPets, projects => {
     if (historyProjectFilter.value && !projects.some(project => project.projectId === historyProjectFilter.value)) {
       historyProjectFilter.value = ''

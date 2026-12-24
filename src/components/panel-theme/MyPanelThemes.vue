@@ -120,7 +120,7 @@ onMounted(() => {
       </PanelThemeCard>
       <!-- 磁碟上的記錄沒通過目前的檢查（例如規則變嚴）：不能套用，但可編輯或刪除。 -->
       <article v-else class="my-theme-invalid" :data-testid="`my-theme-invalid-${row.record.id}`">
-        <strong class="my-theme-invalid-name">{{ row.record.name }}</strong>
+        <strong class="my-theme-invalid-name" :title="row.record.name">{{ row.record.name }}</strong>
         <span class="my-themes-note">{{ t('design.themeEditor.error.invalid') }}</span>
         <div class="my-themes-toolbar">
           <Button size="sm" variant="secondary" :disabled="busy" @click="openPanelThemeEditor(row.record.id)">{{ t('design.themeEditor.edit') }}</Button>

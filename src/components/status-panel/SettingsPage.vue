@@ -40,7 +40,7 @@ const sectionComponents: Record<SettingsSectionId, ReturnType<typeof defineAsync
 const query = ref('')
 const searchField = ref<InstanceType<typeof TextField> | null>(null)
 const searching = computed(() => query.value.trim().length > 0)
-const results = computed(() => searchSettings(query.value, key => t(key)).map(hit => ({
+const results = computed(() => searchSettings(query.value, t).map(hit => ({
   ...hit,
   groupLabel: t(SETTINGS_GROUP_BY_ID.get(groupOfSection(hit.entry.section))!.labelKey),
 })))

@@ -1,6 +1,7 @@
 import { DAY_MS } from '#shared/utils/time.ts'
 import { LOCAL_USAGE_ADAPTER_IDS, LOCAL_USAGE_SOURCES, type AgentStatusEvent, isIntegrationTestEvent } from '#shared/types/agent.ts'
 import { DEFAULT_PET_ID } from '#shared/utils/pet-id.ts'
+import { sessionScopes } from '#shared/utils/session-key.ts'
 import type { ProgressionSnapshot } from '#shared/types/progression.ts'
 import {
   ACHIEVEMENT_DEFINITIONS,
@@ -48,7 +49,8 @@ export interface Calendar {
 }
 
 export interface CompletionFact {
-  sessionKey: string
+  /** 可能的鍵，見 sessionScopes。 */
+  sessionKeys: readonly string[]
   petId: string
   localDate: string
   adapterId: string
@@ -115,22 +117,24 @@ function safeQuality(value: unknown): TokenFact['quality'] | null {
   return value === 'exact' || value === 'estimated' ? value : null
 }
 
+const UNBOUND_PROJECT = 'unbound'
+
 function safeProjectKey(value: unknown): string {
-  return isProjectId(value) ? value : 'unbound'
+  return isProjectId(value) ? value : UNBOUND_PROJECT
 }
 
 function isNightOwlHour(hour: number): boolean {
   return hour >= 0 && hour < 5
 }
 
-function completedSessionKey(source: string, sessionId: string, projectId: string, petId: string): string {
-  return hexDigest([
+function completedSessionKeys(source: string, sessionId: string, projectId: string, petId: string): string[] {
+  return sessionScopes(sessionId, projectId, UNBOUND_PROJECT).map(scope => hexDigest([
     'session-v1',
     petId,
     source,
     sessionId.slice(0, MAX_EVENT_ID_LENGTH),
-    projectId,
-  ].join(':'), KEY_LENGTH)
+    scope,
+  ].join(':'), KEY_LENGTH))
 }
 
 function eventTokenKey(event: AgentStatusEvent, petId: string): string {
@@ -166,7 +170,7 @@ export function planEvent(
   return {
     completion: succeeded
       ? {
-          sessionKey: completedSessionKey(event.source, event.sessionId, safeProjectKey(event.projectId), petId),
+          sessionKeys: completedSessionKeys(event.source, event.sessionId, safeProjectKey(event.projectId), petId),
           petId,
           localDate: calendar.localDate(occurredAt),
           adapterId,
@@ -202,7 +206,7 @@ export function planReconciled(
   if (!sessionId || completedAt < resetAt) return null
   return {
     completion: {
-      sessionKey: completedSessionKey(source, sessionId, safeProjectKey(fact.projectId), petId),
+      sessionKeys: completedSessionKeys(source, sessionId, safeProjectKey(fact.projectId), petId),
       petId,
       localDate: calendar.localDate(completedAt),
       adapterId: safeAdapterId(fact.adapterId),

@@ -38,7 +38,7 @@ async function setup(t: TestContext) {
       }),
     },
     hookMarker: { listening: () => { marker.push('listening') }, clear: () => { marker.push('clear') } },
-    transcripts: { configDir: () => '', hasTranscript: () => false, locate: async () => null, probe: async () => null },
+    transcripts: { configDir: () => '', hasTranscript: () => false, endedSessions: async () => new Set<string>(), locate: async () => null, probe: async () => null },
     normalize: value => ({ ok: true, event: value as AgentStatusEvent }),
     consumers: [
       { name: 'broken', handle: () => { throw new Error('boom') } },

@@ -28,6 +28,7 @@ const toast = useToast()
 
 const hasPanelView = computed(() => props.tab.sections.panelView)
 const pluginTitle = computed(() => props.tab.plugin.manifest?.contributes.panelView?.title[locale.value] || props.tab.label)
+const pluginSubtitle = computed(() => `${props.tab.label} · ${t('pluginVersion', { version: props.tab.plugin.currentVersion })}`)
 const commands = computed(() => props.tab.plugin.manifest?.contributes.commands ?? [])
 const recentFeed = computed(() => [...props.feed].sort((a, b) => b.item.createdAt - a.item.createdAt).slice(0, 8))
 
@@ -74,8 +75,8 @@ async function runCommand(commandId: string, title: string): Promise<void> {
         <img v-if="tab.iconUrl" class="plugin-tab-icon" :src="tab.iconUrl" alt="">
         <span v-else class="plugin-tab-icon" aria-hidden="true"><Icon name="plugin" :size="16" /></span>
         <div class="plugin-tab-title">
-          <strong>{{ pluginTitle }}</strong>
-          <span>{{ tab.label }} · {{ t('pluginVersion', { version: tab.plugin.currentVersion }) }}</span>
+          <strong :title="pluginTitle">{{ pluginTitle }}</strong>
+          <span :title="pluginSubtitle">{{ pluginSubtitle }}</span>
         </div>
         <Button v-if="tab.sections.panelThemes" variant="ghost" size="sm" @click="emit('openThemes', tab.pluginId)">{{ t('plugins.sectionPanelThemes') }}</Button>
         <Button variant="ghost" icon-only :aria-label="t('plugins.reloadPanel')" :title="t('plugins.reloadPanel')" @click="openView">
@@ -102,7 +103,7 @@ async function runCommand(commandId: string, title: string): Promise<void> {
         <img v-if="tab.iconUrl" class="plugin-tab-icon" :src="tab.iconUrl" alt="">
         <span v-else class="plugin-tab-icon" aria-hidden="true"><Icon name="plugin" :size="16" /></span>
         <div class="plugin-tab-title">
-          <strong>{{ tab.label }}</strong>
+          <strong :title="tab.label">{{ tab.label }}</strong>
           <span>{{ t('pluginVersion', { version: tab.plugin.currentVersion }) }}</span>
         </div>
         <Button v-if="tab.sections.settings" variant="ghost" size="sm" @click="emit('openSettings', tab.pluginId)">{{ t('plugins.dashTabSettings') }}</Button>

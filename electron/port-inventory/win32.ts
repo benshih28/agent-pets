@@ -36,7 +36,7 @@ async function captureWin32(context: CaptureContext): Promise<CaptureResult> {
   const table = powershell === null ? null : parseWindowsProcesses(powershell)
   const processes = new Map<number, ProcessInfo>()
   for (const [pid, entry] of table?.processes ?? []) {
-    processes.set(pid, { owned: table?.self != null && entry.logonId === table.self, name: entry.name, startedAt: entry.startedAt, path: entry.path })
+    processes.set(pid, { owned: table?.self != null && entry.logonId === table.self, name: entry.name, startedAt: entry.startedAt, path: entry.path, title: null })
   }
   const sockets = strictParse(parseWindowsNetstat, netstat).map((socket): CapturedSocket => ({ ...socket, ownedHint: null }))
   return { sockets, processes }

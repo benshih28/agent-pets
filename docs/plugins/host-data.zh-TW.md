@@ -61,7 +61,7 @@ const byHour = await api.usage.list({ grain: 'hour', from: Date.now() - 24 * 3_6
 
 ## `turns.list(cursor?)`
 
-一個回合是一次提示與之後的工作，結束時才會多一列：
+一個回合是一次提示與之後的工作；agent 還在工作時補送的提示併入進行中的回合。結束時才會多一列：
 
 ```js
 { seq: 12, agent: 'claude', outcome: 'success', startedAt: 1798008186400, endedAt: 1798008190000 }
@@ -119,7 +119,8 @@ Agent 不會回報所有事情，所以回合是可靠的參考，不是精確�
 設了 `CLAUDE_CONFIG_DIR`、`CODEX_HOME`、`XDG_CONFIG_HOME` 或 `GEMINI_CLI_HOME` 時，`directory` 會改以變數表示，例如 `$CODEX_HOME/skills`。工具自己用來增加或隱藏技能資料夾的設定（例如 `OPENCODE_CONFIG_DIR`）不會讀取。
 
 - 連結和它的目標是同一個技能，會有多筆 `locations`；複製出來的兩份是兩個技能。`name` 可能重複，不要當識別碼。
-- `agents` 是依位置與格式會列出這個技能的工具，以及它在該工具裡的名稱：Claude Code 用資料夾名稱，其他工具用檔案裡寫的名稱。它不代表工具已安裝或技能已啟用，也可能是空的，例如沒有寫說明時。之後可能增加其他工具，請忽略不認得的值。
+- `agents` 是依位置與格式會列出這個技能的工具，以及它在該工具裡的名稱：Claude Code 用資料夾名稱，其他工具用檔案裡寫的名稱（Codex 沒有寫名稱時改用資料夾名稱）。它不代表工具已安裝或技能已啟用，也可能是空的，例如沒有寫說明時。之後可能增加其他工具，請忽略不認得的值。
+- 磁碟不分大小寫時（macOS 與 Windows 的預設），名為 `skill.md` 的檔案也算，但 Codex 只認 `SKILL.md`，所以 `agents` 不會有 `codex`。1.15.4 起才會列出。
 - `unread` 是讀不到的技能，或開頭的寫法讓各工具讀法不一致的技能；`path` 是空字串時代表整個目錄。
 - `truncated: true` 表示碰到掃描上限，清單不完整。
 - 不含專案裡的技能、工具自己的插件提供的技能、工具內建的技能與從帳號同步的技能，也不含 `SKILL.md` 開頭欄位以後的內容。

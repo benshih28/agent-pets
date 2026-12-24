@@ -201,16 +201,16 @@ onBeforeUnmount(() => resizeObserver?.disconnect())
 </template>
 
 <style scoped>
+/* 放不下就換行；只有附捲動按鈕的那種才捲動，否則看不出後面還有選項。 */
 .segmented {
   display: flex;
   min-width: 0;
   max-width: 100%;
+  flex-wrap: wrap;
   gap: var(--space-1);
   padding: var(--space-1);
-  overflow-x: auto;
   border-radius: var(--radius-pill);
   background: var(--surface-sunken);
-  scrollbar-width: none;
 }
 
 .segmented.fill {
@@ -218,14 +218,14 @@ onBeforeUnmount(() => resizeObserver?.disconnect())
   width: 100%;
 }
 
-.segmented::-webkit-scrollbar {
+.segmented-scroll > .segmented::-webkit-scrollbar {
   display: none;
 }
 
 .segment {
   position: relative;
   display: inline-flex;
-  min-width: 0;
+  min-width: max-content;
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
@@ -253,6 +253,11 @@ onBeforeUnmount(() => resizeObserver?.disconnect())
 .size-sm .segment {
   padding: 5px var(--space-3);
   font-size: var(--font-body-sm, var(--font-xs));
+}
+
+/* 平分寬度時留白本來就由剩餘空間決定。 */
+.fill .segment {
+  padding-inline: var(--space-1);
 }
 
 .segment:hover:not(.active) {
@@ -285,6 +290,7 @@ onBeforeUnmount(() => resizeObserver?.disconnect())
 }
 
 .segment.truncate {
+  min-width: 0;
   max-width: 14ch;
 }
 
@@ -304,7 +310,10 @@ onBeforeUnmount(() => resizeObserver?.disconnect())
 
 .segmented-scroll > .segmented {
   flex: 1 1 auto;
+  flex-wrap: nowrap;
+  overflow-x: auto;
   scroll-behavior: auto;
+  scrollbar-width: none;
   overscroll-behavior-x: contain;
 }
 

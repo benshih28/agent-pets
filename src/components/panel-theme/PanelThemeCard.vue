@@ -31,7 +31,7 @@ function previewLabel(mode: PanelThemeMode): string {
   <article class="theme" :data-testid="`panel-theme-${testId}`">
     <header class="theme-header">
       <div class="theme-title-group">
-        <strong class="theme-title">{{ title }}</strong>
+        <strong class="theme-title" :title="title">{{ title }}</strong>
         <span v-if="entry.description" class="theme-description">{{ entry.description[locale] }}</span>
       </div>
       <ul class="theme-badges">

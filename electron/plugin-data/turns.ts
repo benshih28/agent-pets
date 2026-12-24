@@ -51,6 +51,8 @@ const RULE_BY_STATE: ReadonlyMap<AgentState, TurnRule> = new Map<AgentState, Tur
 ])
 
 const NEW_PROMPT: TurnRule = { close: 'interrupted', open: 'always' }
+// 執行中補送的提示併入同一回合。
+const JOINED_PROMPT: TurnRule = {}
 // 自動壓縮會在回合中觸發 SessionStart；閒置時也可能壓縮。兩者都不開始也不結束回合。
 const RULE_BY_EVENT: ReadonlyMap<string, TurnRule> = new Map<string, TurnRule>([
   ['UserPromptSubmit/thinking', NEW_PROMPT],
@@ -70,7 +72,7 @@ const SUBAGENT_RULE: TurnRule = {}
 interface SessionTurns {
   agent: PluginTurn['agent']
   /** 進行中的回合；startSeen 為 false 時 openedAt 只是第一次看到它的時間。 */
-  turn: { openedAt: number, startSeen: boolean, workedAt: number } | null
+  turn: { openedAt: number, startSeen: boolean, workedAt: number, id: string | undefined } | null
   /** 看得到這個 session 的提示：一個提示一回合，其他事件都不能多開或多記一列。 */
   prompted: boolean
   lastAt: number
@@ -139,7 +141,7 @@ export function createTurnLedger({ now, onChanged }: TurnLedgerDeps): TurnLedger
     session.atRest = true
   }
 
-  function apply(session: SessionTurns, rule: TurnRule, at: number, receivedAt: number): void {
+  function apply(session: SessionTurns, rule: TurnRule, at: number, receivedAt: number, turnId: string | undefined): void {
     // 取絕對值：時鐘被往回調時，GRACE 不會跟著變長。
     const inGrace = Math.abs(receivedAt - session.graceFrom) <= TURN_GRACE_MS
     if (rule.close) {
@@ -152,8 +154,8 @@ export function createTurnLedger({ now, onChanged }: TurnLedgerDeps): TurnLedger
     if (!rule.open) return
     if (rule.open === 'always') session.prompted = true
     if (session.turn) return
-    if (rule.open === 'always') session.turn = { openedAt: at, startSeen: true, workedAt: at }
-    else if (!inGrace && !session.prompted) session.turn = { openedAt: at, startSeen: session.atRest, workedAt: at }
+    if (rule.open === 'always') session.turn = { openedAt: at, startSeen: true, workedAt: at, id: turnId }
+    else if (!inGrace && !session.prompted) session.turn = { openedAt: at, startSeen: session.atRest, workedAt: at, id: turnId }
     session.atRest = false
   }
 
@@ -164,13 +166,15 @@ export function createTurnLedger({ now, onChanged }: TurnLedgerDeps): TurnLedger
   return {
     record(event) {
       if (isIntegrationTestEvent(event) || event.sessionId === 'unknown') return
-      const rule = event.subagent ? SUBAGENT_RULE : RULE_BY_EVENT.get(`${event.originalEvent}/${event.state}`) ?? RULE_BY_STATE.get(event.state)
-      if (!rule) return
+      const known = event.subagent ? SUBAGENT_RULE : RULE_BY_EVENT.get(`${event.originalEvent}/${event.state}`) ?? RULE_BY_STATE.get(event.state)
+      if (!known) return
       const previousSeq = latestSeq
       const session = sessionFor(event)
+      const joinsTurn = event.turnId !== undefined && session.turn?.id === event.turnId
+      const rule = known === NEW_PROMPT && joinsTurn ? JOINED_PROMPT : known
       // 時鐘往回調時不倒退，同一個 session 的回合才不會重疊。
       const at = Math.max(session.lastAt, event.timestamp)
-      apply(session, rule, at, event.timestamp)
+      apply(session, rule, at, event.timestamp, event.turnId)
       session.lastAt = at
       if (session.turn && isWorking(event.state)) session.turn.workedAt = at
       evict()

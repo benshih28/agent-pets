@@ -24,12 +24,17 @@ interface Harness {
   reads: string[]
   dispatched: AgentStatusEvent[]
   onProbe?: () => void
+  ended: Map<AgentFamilyKey, string[]>
+  processReads: string[]
+  onProcessRead?: () => void
+  turnEnds: Array<[string, TranscriptTurnEnd]>
   watcher: ReturnType<typeof createTurnEndWatcher>
 }
 
 function harness(): Harness {
   const h: Harness = {
     now: START, sessions: [], files: new Map(), located: [], reads: [], dispatched: [],
+    ended: new Map(), processReads: [], turnEnds: [],
     watcher: null as unknown as Harness['watcher'],
   }
   h.watcher = createTurnEndWatcher({
@@ -55,6 +60,12 @@ function harness(): Harness {
       h.onProbe?.()
       return { fingerprint, turnEnd: file.turnEnd }
     },
+    endedSessions: async (family, configDir) => {
+      h.processReads.push(configDir)
+      h.onProcessRead?.()
+      return new Set(h.ended.get(family))
+    },
+    onTurnEnd: (entry, end) => { h.turnEnds.push([entry.sessionId, end]) },
     dispatch: event => { h.dispatched.push(event) },
   })
   return h
@@ -96,6 +107,7 @@ test('the turn end callback gets the reason and the recorded time before the idl
         hasTranscript: () => true,
         locate: async () => '/config/session.jsonl',
         probe: async () => ({ fingerprint: { size: 1, mtimeMs: 1 }, turnEnd: { endedAt: START + 3_000, reason } }),
+        endedSessions: async () => new Set(),
         onTurnEnd: ({ adapterId, source, sessionId }, end) => {
           log.push([adapterId, source, sessionId, end])
           if (throws) throw new Error('boom')
@@ -227,6 +239,7 @@ test('a missing transcript is looked for again later, and a failing read is cont
       return '/config/ok.jsonl'
     },
     probe: async () => ({ fingerprint: { size: 1, mtimeMs: 1 }, turnEnd: interruptedAt(START + 1) }),
+    endedSessions: async () => new Set(),
     dispatch: event => { h.dispatched.push(event) },
   })
   h.dispatched.length = 0
@@ -262,6 +275,7 @@ test('the settled event lands in the same history session as the hook events', a
     hasTranscript: () => true,
     locate: async () => '/config/session.jsonl',
     probe: async () => ({ fingerprint: { size: 1, mtimeMs: 1 }, turnEnd: interruptedAt(START + 1) }),
+    endedSessions: async () => new Set(),
     dispatch: event => { dispatched.push(event) },
   })
 
@@ -316,4 +330,50 @@ test('SessionSnapshotStore.get returns one isolated copy and uses the same expir
   now += 1
   assert.equal(snapshot.get('claude-desktop', 'sess-0001'), undefined)
   assert.equal(snapshot.list().length, 0)
+})
+
+test('a session whose agent process is gone goes offline from any state, a few seconds after its last event', async () => {
+  for (const state of ['thinking', 'tool-running', 'waiting-permission', 'waiting-input', 'idle', 'success', 'error'] as const) {
+    const h = harness()
+    h.sessions = [session('claude', 'killed', state, START, { adapterId: 'claude-code', projectId: 'p1' }), session('claude', 'running', state, START)]
+    h.ended.set('claude', ['killed'])
+    h.now = START + TURN_END_QUIET_MS - 1
+    assert.equal(await h.watcher.check(), 0, state)
+    h.now += 1
+    assert.equal(await h.watcher.check(), 1, state)
+    assert.deepEqual(h.dispatched, [{
+      adapterId: 'claude-code', source: 'claude', sessionId: 'killed', state: 'offline', timestamp: h.now, originalEvent: TURN_END_EVENT, projectId: 'p1',
+    }], state)
+  }
+})
+
+test('the registered processes are read once per family and check', async () => {
+  const h = harness()
+  h.sessions = [session('claude', 'a', 'thinking', START), session('claude-desktop', 'b', 'thinking', START), session('opencode-cli', 'c', 'thinking', START)]
+  h.now = START + TURN_END_QUIET_MS
+  await h.watcher.check()
+  assert.deepEqual(h.processReads, ['/config/claude', '/config/opencode'])
+  h.sessions = [session('claude', 'a', 'thinking', h.now)]
+  await h.watcher.check()
+  assert.equal(h.processReads.length, 2, 'a session that just reported is not checked')
+})
+
+test('a turn that ended before its process did keeps its recorded end', async () => {
+  const h = harness()
+  h.sessions = [session('claude', 'sess-0001', 'tool-running', START)]
+  h.ended.set('claude', ['sess-0001'])
+  h.files.set('/config/claude/sess-0001.jsonl', { version: 1, turnEnd: interruptedAt(START + 3) })
+  h.now = START + TURN_END_QUIET_MS
+  assert.equal(await h.watcher.check(), 1)
+  assert.deepEqual(h.turnEnds, [['sess-0001', interruptedAt(START + 3)]])
+  assert.equal(h.dispatched[0]?.state, 'offline')
+})
+
+test('a hook event that arrives while the processes are being read wins', async () => {
+  const h = harness()
+  h.sessions = [session('claude', 'sess-0001', 'thinking', START)]
+  h.ended.set('claude', ['sess-0001'])
+  h.now = START + TURN_END_QUIET_MS
+  h.onProcessRead = () => { h.sessions = [session('claude', 'sess-0001', 'thinking', h.now)] }
+  assert.equal(await h.watcher.check(), 0)
 })

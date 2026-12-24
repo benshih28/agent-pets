@@ -106,29 +106,31 @@ const detail = computed(() => {
       ></template></span>
     </div>
     <p class="history-detail" aria-live="polite">{{ detail }}</p>
-    <table class="sr-only">
-      <caption>{{ t('growth.chartSummary') }}</caption>
-      <thead>
-        <tr>
-          <th scope="col">{{ t('growth.tableDate') }}</th>
-          <th scope="col">{{ t('growth.legendInput') }}</th>
-          <th scope="col">{{ t('growth.legendOutput') }}</th>
-          <th scope="col">{{ t('growth.tableCompleted') }}</th>
-          <th scope="col">{{ t('growth.tableFailed') }}</th>
-          <th scope="col">{{ t('growth.tableActive') }}</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="day in days" :key="day.localDate">
-          <th scope="row">{{ day.localDate }}</th>
-          <td>{{ day.tokenInput }}</td>
-          <td>{{ day.tokenOutput }}</td>
-          <td>{{ day.sessionsCompleted }}</td>
-          <td>{{ day.sessionsFailed }}</td>
-          <td>{{ duration(day.activeMs) }}</td>
-        </tr>
-      </tbody>
-    </table>
+    <div class="sr-only">
+      <table>
+        <caption>{{ t('growth.chartSummary') }}</caption>
+        <thead>
+          <tr>
+            <th scope="col">{{ t('growth.tableDate') }}</th>
+            <th scope="col">{{ t('growth.legendInput') }}</th>
+            <th scope="col">{{ t('growth.legendOutput') }}</th>
+            <th scope="col">{{ t('growth.tableCompleted') }}</th>
+            <th scope="col">{{ t('growth.tableFailed') }}</th>
+            <th scope="col">{{ t('growth.tableActive') }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="day in days" :key="day.localDate">
+            <th scope="row">{{ day.localDate }}</th>
+            <td>{{ day.tokenInput }}</td>
+            <td>{{ day.tokenOutput }}</td>
+            <td>{{ day.sessionsCompleted }}</td>
+            <td>{{ day.sessionsFailed }}</td>
+            <td>{{ duration(day.activeMs) }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
   </div>
 </template>
 

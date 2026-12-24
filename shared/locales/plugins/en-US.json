@@ -46,6 +46,7 @@
   "plugins.targetPetHelp": "Only affects this plugin's notification bubbles and pet reactions. Defaults to the primary pet.",
   "plugins.technicalDetails": "Technical details",
   "plugins.retry": "Retry",
+  "plugins.errorNamed": "{name}: {error}",
   "plugins.commandSentNamed": "Sent \"{command}\" to {name}.",
   "plugins.commandRunning": "Running…",
   "plugins.installSucceededGlobalOff": "Installed {name}. Plugins are off globally, so it will not run until you turn them on.",

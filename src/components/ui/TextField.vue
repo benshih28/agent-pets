@@ -27,7 +27,13 @@ const errorId = `text-field-${useId()}-error`
 
 defineExpose({ focus: () => input.value?.focus(), select: () => input.value?.select() })
 
+// 組字中的 Enter 與 Esc 屬於輸入法；macOS 仍會照原本的 key 送進來。
+function onEnter(event: KeyboardEvent): void {
+  if (!event.isComposing) emit('enter')
+}
+
 function onEscape(event: KeyboardEvent): void {
+  if (event.isComposing) return
   if (props.consumeEscape) event.preventDefault()
   emit('escape')
 }
@@ -53,7 +59,7 @@ function clear(): void {
         :aria-label="ariaLabel || label"
         :aria-invalid="error ? true : undefined"
         :aria-describedby="error ? errorId : undefined"
-        @keydown.enter="emit('enter')"
+        @keydown.enter="onEnter"
         @keydown.escape="onEscape"
         @blur="emit('blur')"
       />

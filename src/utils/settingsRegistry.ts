@@ -1,4 +1,5 @@
 import type { TranslationKey } from '#shared/i18n.ts'
+import { PERMISSION_DEFAULT_TTL_SECONDS } from '#shared/types/permission.ts'
 
 export type SettingsGroupId = 'general' | 'pets' | 'desktop' | 'integrations' | 'plugins'
 export type SettingsSectionId =
@@ -42,6 +43,7 @@ export interface SettingsEntry {
   section: SettingsSectionId
   labelKey: TranslationKey
   helpKey?: TranslationKey
+  helpParams?: Readonly<Record<string, string | number>>
   /** Synonyms in both locales; not user-visible copy. */
   keywords: readonly string[]
 }
@@ -71,7 +73,7 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
   { id: 'fullscreenAutoHide', section: 'desktop', labelKey: 'fullscreenAutoHide', helpKey: 'fullscreenAutoHideHelp', keywords: ['fullscreen', '全螢幕', '簡報'] },
   { id: 'completionMarkers', section: 'desktop', labelKey: 'completionMarkers', helpKey: 'completionMarkersHelp', keywords: ['completion', 'badge', 'unread', 'check', 'done', '完成標記', '完成', '標記', '徽章', '未讀', '勾'] },
   { id: 'rightClickHide', section: 'desktop', labelKey: 'rightClickHide', helpKey: 'rightClickHideHelp', keywords: ['right click', 'context', '右鍵', '隱藏'] },
-  { id: 'permissionBubble', section: 'desktop', labelKey: 'permissionBubble', helpKey: 'permissionBubbleHelp', keywords: ['permission', '權限', '批准', '氣泡'] },
+  { id: 'permissionBubble', section: 'desktop', labelKey: 'permissionBubble', helpKey: 'permissionBubbleHelp', helpParams: { seconds: PERMISSION_DEFAULT_TTL_SECONDS }, keywords: ['permission', '權限', '批准', '氣泡'] },
   { id: 'claudePermissionRespond', section: 'desktop', labelKey: 'permission.claudeRespond', helpKey: 'permission.claudeRespondHelp', keywords: ['claude', 'permission', 'approve', 'terminal', '權限', '核准', '終端機', '回覆'] },
   { id: 'presentationMcp', section: 'desktop', labelKey: 'presentationMcp', helpKey: 'presentationMcpHelp', keywords: ['mcp', '簡報', 'presentation'] },
   { id: 'launchAtStartup', section: 'desktop', labelKey: 'launchAtStartup', keywords: ['startup', 'login', 'autostart', '開機', '登入', '自動啟動'] },
@@ -95,7 +97,7 @@ export interface SettingsSearchHit {
 
 export function searchSettings(
   query: string,
-  translate: (key: TranslationKey) => string,
+  translate: (key: TranslationKey, params?: SettingsEntry['helpParams']) => string,
   entries: readonly SettingsEntry[] = SETTINGS_ENTRIES,
 ): SettingsSearchHit[] {
   const terms = normalize(query).split(/\s+/).filter(Boolean)
@@ -103,7 +105,7 @@ export function searchSettings(
   const hits: SettingsSearchHit[] = []
   for (const entry of entries) {
     const label = translate(entry.labelKey)
-    const help = entry.helpKey ? translate(entry.helpKey) : ''
+    const help = entry.helpKey ? translate(entry.helpKey, entry.helpParams) : ''
     const haystack = normalize([label, help, ...entry.keywords].join('\n'))
     if (terms.every(term => haystack.includes(term))) hits.push({ entry, label, help })
   }

@@ -4,14 +4,15 @@ import {
   type ProgressionAward,
   type ProgressionLedgerEntry,
 } from '#shared/types/progression.ts'
+import { storedKey } from '#shared/utils/session-key.ts'
 import { asInteger, changedCount, type SchemaStep, type SqliteStore } from '../storage/sqlite.ts'
 import {
   activeTimeAwards,
-  activitySessionKey,
+  activitySessionKeys,
   advanceActivity,
   advanceStreak,
   completionAwards,
-  completionSessionKey,
+  completionSessionKeys,
   type AwardFact,
   type SessionActivity,
   type StreakState,
@@ -200,7 +201,7 @@ export class ProgressionTables {
   }
 
   private applyActivity(petId: string, event: AgentStatusEvent, occurredAt: number, awards: ProgressionAward[]): void {
-    const sessionKey = activitySessionKey(event, petId)
+    const sessionKey = storedKey(activitySessionKeys(event, petId), key => this.readActivity(key) !== null)
     const activity = advanceActivity(this.readActivity(sessionKey), event.state, occurredAt)
     this.writeActivity(sessionKey, activity)
     let awardedPoints = activity.awardedPoints
@@ -216,7 +217,9 @@ export class ProgressionTables {
 
   private applyCompletion(petId: string, event: AgentStatusEvent, occurredAt: number, awards: ProgressionAward[]): void {
     const date = this.localDate(occurredAt)
-    for (const fact of completionAwards(completionSessionKey(event), date, event.source)) {
+    const known = this.database.prepare('SELECT 1 FROM xp_ledger WHERE idempotency_key = ?')
+    const sessionKey = storedKey(completionSessionKeys(event), key => known.get(`${petId}:completed:${key}`) !== undefined)
+    for (const fact of completionAwards(sessionKey, date, event.source)) {
       this.award(petId, fact, occurredAt, awards)
     }
     const streak = advanceStreak(this.readProgress(petId), date, event.source)

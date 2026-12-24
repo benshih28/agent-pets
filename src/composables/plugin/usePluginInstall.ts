@@ -70,13 +70,13 @@ export function usePluginInstall(deps: PluginInstallDeps) {
       | { ok: false; error: string; cancelled?: boolean; diagnostic?: string }
       | undefined
     >,
-    options: { clearPlan: boolean; withDiagnostic?: boolean },
+    options: { clearPlan: boolean; withDiagnostic?: boolean; subject?: string },
   ): Promise<void> {
     const scope = 'install'
     if (isBusy(scope)) return
     if (options.clearPlan) pendingPlan.value = null
     await runPluginAction(scope, pick, plan => { pendingPlan.value = plan }, (code, result) => {
-      if (!result?.cancelled) setError(code, undefined, options.withDiagnostic ? result?.diagnostic : undefined)
+      if (!result?.cancelled) setError(code, undefined, options.withDiagnostic ? result?.diagnostic : undefined, options.subject)
     })
   }
 
@@ -91,7 +91,7 @@ export function usePluginInstall(deps: PluginInstallDeps) {
   async function installCatalogPlugin(item: PluginCatalogPanelItem): Promise<void> {
     await planFrom(
       async () => backend()?.installPluginFromCatalog(item.plugin.id, item.latestVersion.version),
-      { clearPlan: false },
+      { clearPlan: false, subject: item.plugin.name[locale.value] },
     )
   }
 

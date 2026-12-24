@@ -56,6 +56,7 @@ interface Group {
   owned: boolean
   ipv4: boolean
   path: string | null
+  title: string | null
 }
 
 function assemble(result: CaptureResult, t0: number): { entries: PortInventoryEntry[]; truncated: boolean } {
@@ -82,11 +83,12 @@ function assemble(result: CaptureResult, t0: number): { entries: PortInventoryEn
       owned,
       ipv4: family === 'ipv4',
       path: owned ? sanitizeExecutablePath(info?.path) : null,
+      title: owned ? info?.title ?? null : null,
     })
   }
   const sorted = Array.from(groups.values()).sort((a, b) => a.port - b.port || (a.pid ?? Infinity) - (b.pid ?? Infinity))
   const entries = sorted.slice(0, MAX_ENTRIES).map((group): PortInventoryEntry => {
-    const known = group.name === null ? { via: null, knownService: null } : localPortProcessInfo(group.name, group.port)
+    const known = group.name === null ? { via: null, knownService: null } : localPortProcessInfo(group.name, group.port, group.title)
     return {
       port: group.port,
       bind: group.bind,

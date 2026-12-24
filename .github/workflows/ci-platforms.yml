@@ -22,6 +22,8 @@ on:
       - 'electron/hook-*.ts'
       - 'integrations/**'
       - 'electron/plugin-local-ports*.ts'
+      - 'electron/plugin-registry.ts'
+      - 'electron/storage/**'
       - 'electron/plugin-storage-directory.ts'
       - 'electron/plugin-session-egress.ts'
       - 'electron/plugin-isolation.ts'
@@ -35,6 +37,8 @@ on:
       - 'tests/port-inventory*.test.mts'
       - 'tests/plugin-local-ports*.test.mts'
       - 'tests/plugin-storage-directory.test.mts'
+      - 'tests/plugin-skills.test.mts'
+      - 'tests/windows-file-lock.test.mts'
       - 'tests/plugin-session-egress.test.mts'
       - 'tests/plugin-panel-view.test.mts'
       - 'tests/plugin-host-assets.test.mts'
@@ -81,7 +85,7 @@ jobs:
       # 對話框掛載與權限泡泡版面：字型與捲軸寬度因平台而異
       - run: node scripts/e2e-ui-layout.mjs
 
-  # 以下 job 只在排程與手動觸發時跑（要打包、sudo、docker、WSL），不拖慢 pull request。
+  # 以下 job 只在排程與手動觸發時跑（要打包、sudo、docker、WSL、下載四個 CLI），不拖慢 pull request。
   packaged:
     name: packaged (${{ matrix.os }})
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -132,6 +136,12 @@ jobs:
         run: |
           pnpm exec electron-builder --win nsis --${{ matrix.arch }} --publish never
           node scripts/ci-packaged-smoke.mjs --nsis release/AgentPets-Setup-*.exe
+      - name: Launch the portable app
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        shell: bash
+        run: |
+          pnpm exec electron-builder --win portable --${{ matrix.arch }} --publish never
+          node scripts/ci-packaged-smoke.mjs --portable release/AgentPets-[0-9]*.exe
       - name: Launch the app copied out of the dmg
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: |
@@ -204,3 +214,37 @@ jobs:
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       - run: node scripts/ci-port-scenarios.mjs
+
+  skills:
+    name: skills (${{ matrix.os }})
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # Apple 晶片的機器常排不到，讀取規則又與架構無關，所以用 Intel。
+        os: [ubuntu-24.04, macos-15-intel, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          check-latest: true
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      # 四個工具裝在專案外，不是專案依賴；刻意用最新版，讀取規則改變時這裡會先失敗。
+      - name: Install the four tools outside the project
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/clis" && cd "$RUNNER_TEMP/clis"
+          echo '{"private":true}' > package.json
+          printf 'nodeLinker: hoisted\nallowBuilds:\n  "@anthropic-ai/claude-code": true\n  opencode-ai: true\n  "@github/keytar": false\n  node-pty: false\n' > pnpm-workspace.yaml
+          pnpm add @anthropic-ai/claude-code @openai/codex @google/gemini-cli opencode-ai
+      - shell: bash
+        run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/ci-skill-readers.mjs --cli "$RUNNER_TEMP/clis"
