@@ -10,7 +10,8 @@ import {
   normalizeSessionQuery,
 } from '../electron/history/session-query.ts'
 import { sanitizeProjectLabel, sanitizeToolName } from '../electron/history/values.ts'
-import type { AgentStatusEvent } from '#shared/types/agent.ts'
+import { AGENT_STATES, isLiveState, type AgentStatusEvent } from '#shared/types/agent.ts'
+import { sessionLifecycleAction } from '#shared/utils/session-lifecycle.ts'
 import { tempDirectory } from './support/temp-dir.mts'
 
 type RawDb = {
@@ -437,4 +438,26 @@ test('retention removes exactly the expired set even when last-seen times tie', 
   assert.ok(!indexes.includes('idx_history_sessions_last_seen'))
   assert.ok(!indexes.includes('idx_history_sessions_pet_final_seen'))
   assert.match(plan(db, 'SELECT MIN(pet_id) AS pet FROM sessions WHERE pet_id > ?', ['a']), /COVERING INDEX idx_history_sessions_pet_seen/)
+})
+
+test('an open session counts as active exactly until the pet takes it for offline', (t) => {
+  let now = NOW
+  const { store } = open(t, () => now)
+  const unfinished = AGENT_STATES.filter(state => isLiveState(state) || state === 'idle')
+  for (const state of unfinished) store.recordEvent(event({ sessionId: state, project: state, state, timestamp: NOW }))
+  for (const minutes of [0, 4, 5, 6, 14, 15, 16, 44]) {
+    for (const extra of [0, 1]) {
+      now = NOW + minutes * 60_000 + extra
+      const held = unfinished.filter(state => {
+        const settled = sessionLifecycleAction({ state, lastSeenAt: NOW }, now, { hasPendingPermission: false })
+        return settled !== 'offline' && settled !== 'remove'
+      })
+      const names = (outcome: string) => store.listSessions('aang-airbender', { outcome }).items.map(item => item.projectLabel).sort()
+      assert.deepEqual(names('active'), [...held].sort(), `${minutes} min + ${extra} ms`)
+      assert.deepEqual(names('incomplete'), unfinished.filter(state => !held.includes(state)).sort())
+      for (const item of store.listSessions('aang-airbender', {}).items) {
+        assert.equal(item.outcome, held.some(state => state === item.projectLabel) ? 'active' : 'incomplete')
+      }
+    }
+  }
 })

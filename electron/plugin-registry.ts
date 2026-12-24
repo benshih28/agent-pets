@@ -165,6 +165,7 @@ const LEGACY_LEFTOVER = /^\.(?:backup|staging)-/
 type PluginInstallation = Pick<PluginRegistryEntry, 'currentVersion' | 'installedAt'>
 
 const isCodeDirectory = (name: string): boolean => isSemverCore(name.replace(/-\d+$/, ''))
+const isProgramDirectory = (name: string): boolean => isCodeDirectory(name) || LEGACY_LEFTOVER.test(name)
 
 const ownDirectory = ({ currentVersion, installedAt }: PluginInstallation): string => `${currentVersion}-${installedAt}`
 
@@ -630,16 +631,15 @@ export class PluginRegistry {
         return { ok: true, value: { removed: true, keptData: keepData } }
       }
       assertSafeExistingDirectory(pluginDirectory)
-      const existingDataNames = PLUGIN_STORAGE_DIRECTORY_NAMES.filter(name => fs.existsSync(path.join(pluginDirectory, name)))
-      for (const name of existingDataNames) {
+      for (const name of PLUGIN_STORAGE_DIRECTORY_NAMES) {
+        if (!fs.existsSync(path.join(pluginDirectory, name))) continue
         const stat = fs.lstatSync(path.join(pluginDirectory, name))
         if (!stat.isDirectory() || stat.isSymbolicLink()) throw unsafePath('unsafe plugin data directory')
       }
-      renameSyncWithRetry(pluginDirectory, removalDirectory)
-      movedPluginDirectory = true
-      if (keepData) {
-        ensureDirectory(pluginDirectory)
-        for (const name of existingDataNames) renameSyncWithRetry(path.join(removalDirectory, name), path.join(pluginDirectory, name))
+      // 要保留的資料從頭到尾不搬動，中斷在哪裡都還在原位；要刪的才整個移走，免得提交後沒刪完被當成保留的資料。
+      if (!keepData) {
+        renameSyncWithRetry(pluginDirectory, removalDirectory)
+        movedPluginDirectory = true
       }
       writeRegistryEntry(this.registryPath, registry, pluginId, null)
     } catch (error) {
@@ -648,7 +648,8 @@ export class PluginRegistry {
       }
       return { ok: false, error: isUnsafePathError(error) ? 'filesystem_unsafe' : 'install_failed' }
     }
-    discardDirectory(removalDirectory)
+    if (keepData) this.attempt(() => this.discardCode(pluginDirectory))
+    else discardDirectory(removalDirectory)
     return { ok: true, value: { removed: true, keptData: keepData } }
   }
 
@@ -743,14 +744,14 @@ export class PluginRegistry {
       return
     }
     for (const name of names) {
-      if (name !== current && (isCodeDirectory(name) || LEGACY_LEFTOVER.test(name))) discardDirectory(path.join(pluginDirectory, name))
+      if (name !== current && isProgramDirectory(name)) discardDirectory(path.join(pluginDirectory, name))
     }
   }
 
   private discardCode(pluginDirectory: string): void {
     if (!isRealDirectory(pluginDirectory)) return
     for (const name of fs.readdirSync(pluginDirectory)) {
-      if (isCodeDirectory(name)) discardDirectory(path.join(pluginDirectory, name))
+      if (isProgramDirectory(name)) discardDirectory(path.join(pluginDirectory, name))
     }
     if (fs.readdirSync(pluginDirectory).length === 0) fs.rmdirSync(pluginDirectory)
   }

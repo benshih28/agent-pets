@@ -64,7 +64,7 @@ test('quiet sessions are swept each minute, each second while a success is showi
   work.stop()
 })
 
-test('quota is polled only for quota sessions in the pet window, and nothing runs while hidden', async () => {
+test('quota is polled only for quota sessions in the pet window, and not while hidden', async () => {
   const work = await setup()
   mock.timers.tick(work.store.quotaRefreshMs)
   assert.equal(work.calls.quota, 0)
@@ -73,9 +73,9 @@ test('quota is polled only for quota sessions in the pet window, and nothing run
   mock.timers.tick(work.store.quotaRefreshMs)
   assert.equal(work.calls.quota, 2)
   work.setHidden(true)
-  const before = { ...work.calls }
   mock.timers.tick(work.store.quotaRefreshMs * 3)
-  assert.deepEqual(work.calls, before)
+  assert.equal(work.calls.quota, 2)
+  const before = { ...work.calls }
   work.setHidden(false)
   assert.deepEqual(work.calls, { sweep: before.sweep + 1, quota: before.quota + 1 })
   work.stop()
@@ -89,5 +89,14 @@ test('the panel window never polls quota', async () => {
   await work.send('thinking')
   mock.timers.tick(work.store.quotaRefreshMs)
   assert.equal(work.calls.quota, 0)
+  work.stop()
+})
+
+test('a hidden window still settles sessions, because plugins and MCP read the state it works out', async () => {
+  const work = await setup()
+  await work.send('success')
+  work.setHidden(true)
+  mock.timers.tick(5_000)
+  assert.equal(work.store.currentState, 'idle')
   work.stop()
 })
