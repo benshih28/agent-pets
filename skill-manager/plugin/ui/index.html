@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Skill Manager</title>
+  <link rel="stylesheet" href="agent-pets://plugin/_shared/tokens.css">
+  <link rel="stylesheet" href="./panel.css">
+</head>
+<body>
+  <main>
+    <div class="modes" id="modes" role="group">
+      <button id="host-mode" type="button" aria-pressed="true"></button>
+      <button id="manual-mode" type="button" aria-pressed="false"></button>
+    </div>
+    <div class="toolbar">
+      <label class="search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.8"/><path d="m15 15 6 6"/></svg>
+        <input id="search" type="search" autocomplete="off" maxlength="150">
+      </label>
+      <select id="source"></select>
+      <button id="visibility-toggle" type="button" popovertarget="visibility">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16M4 16h16"/><circle cx="9" cy="8" r="2.5"/><circle cx="15" cy="16" r="2.5"/></svg>
+        <span id="visibility-label"></span>
+        <span id="visibility-count"></span>
+      </button>
+      <div id="visibility" popover>
+        <fieldset id="visibility-options" aria-labelledby="visibility-label" aria-describedby="visibility-note" disabled></fieldset>
+        <p id="visibility-note"></p>
+        <p id="visibility-status" role="status"></p>
+      </div>
+    </div>
+    <section id="catalog">
+      <header>
+        <h1 id="count" aria-live="polite"></h1>
+        <button id="refresh" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg>
+          <span></span>
+        </button>
+        <button id="import" type="button" aria-expanded="false" aria-controls="import-form" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6q0-2 2-2h5l2 3h7q2 0 2 2v9q0 2-2 2H5q-2 0-2-2zM9 13h6m-3-3v6"/></svg>
+          <span></span>
+        </button>
+      </header>
+      <div id="import-form" hidden>
+        <label for="destination"></label>
+        <select id="destination"></select>
+        <code id="hint"></code>
+        <p id="formats"></p>
+        <input id="folder" type="file" webkitdirectory multiple hidden>
+        <input id="document" type="file" accept=".md" hidden>
+        <div class="actions">
+          <button id="cancel" type="button"></button>
+          <button id="choose-file" type="button"></button>
+          <button id="choose" type="button"></button>
+        </div>
+      </div>
+      <p id="host-status" role="status"></p>
+      <p id="truncated" role="status" hidden></p>
+      <details id="unread" hidden>
+        <summary></summary>
+        <ol></ol>
+        <p></p>
+      </details>
+      <p id="status" role="status"></p>
+      <div id="list"></div>
+      <p id="empty"></p>
+      <button id="more" type="button" hidden></button>
+    </section>
+    <p id="help"></p>
+  </main>
+  <template id="group">
+    <section class="skill-group">
+      <h2 class="group-heading"><span class="group-name"></span> <span class="group-count"></span></h2>
+      <ul class="skill-rows"></ul>
+    </section>
+  </template>
+  <template id="row">
+    <li>
+      <div class="row">
+        <button class="summary" type="button" aria-expanded="false">
+          <span class="name"></span>
+          <span class="description"></span>
+          <span class="location"><span class="location-path"></span><span class="location-more" hidden></span></span>
+          <span class="source" hidden></span>
+        </button>
+        <div class="actions">
+          <button type="button" class="expand" aria-expanded="false" tabindex="-1">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="detail" hidden>
+        <p></p><code></code>
+        <ol class="places" hidden></ol>
+        <div class="actions">
+          <button class="view" type="button" aria-expanded="false"></button>
+          <button class="forget" type="button"></button>
+        </div>
+        <textarea hidden readonly spellcheck="false" rows="9" aria-label="SKILL.md"></textarea>
+      </div>
+    </li>
+  </template>
+  <script type="module" src="./panel.js"></script>
+</body>
+</html>

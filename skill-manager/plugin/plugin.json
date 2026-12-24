@@ -1,0 +1,15 @@
+{
+  "id": "skill-manager",
+  "name": { "zh-TW": "AI 技能管理", "en-US": "AI Skill Manager" },
+  "version": "0.2.0",
+  "apiVersion": "1",
+  "author": "Agent Pets contributors",
+  "entry": "main.js",
+  "permissions": { "storage": true, "skills": true },
+  "contributes": {
+    "panelView": {
+      "entry": "ui/index.html",
+      "title": { "zh-TW": "個人技能", "en-US": "Personal skills" }
+    }
+  }
+}
