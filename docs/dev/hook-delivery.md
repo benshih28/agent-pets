@@ -168,3 +168,11 @@ app 啟動後要先建好寵物視窗、插件、權限等服務，最後才綁�
 - 權限請求送出時 hook 被卡住 1.1 秒：修正前退回終端機，修正後照常輸出 deny，而且回覆內容逐字相同。
 
 `tests/hook-startup-marker.test.mts` 檢查標記的檔名、權限、pid 核對、延遲移除與 symlink，以及擁有權：新鮮且擁有者還活著的標記不被第二個程序覆寫或清掉、過期或擁有者已結束的標記會被取代、`claim()` 接手後舊實例的 `clear()` 不會刪掉新標記。`tests/agent-hook-delivery.test.mts` 的耗時判斷都相對於「空 node 程序的啟動時間」，機器忙時不會誤判。
+
+## Codex 的 hook 信任與 `Failed`
+
+以真的 Codex CLI 0.180.0 加本機假模型確認：
+
+- 安裝後第一次開 Codex 會停在「Hooks need review」。選「Trust all and continue」後，`config.toml` 的 `[hooks.state."<hooks.json 路徑>:<事件>:<群組>:<序號>"]` 會記下每個 hook 的雜湊。選「Continue without trusting」就不會執行。`codex exec` 遇到未信任的 hook 會直接略過，不顯示任何訊息。hook 指令改變（例如 node 路徑）後要重新信任。
+- App 沒開、事件埠沒回應、缺 token、提示很長時，hook 都以 0 結束，Codex 顯示 `Completed`。每輪都出現 `Failed` 代表指令本身跑不起來：設定裡的 node 路徑或 `agent-hook.mjs` 已不存在。設定頁的健康檢查會指出是哪一項，重新安裝後要再信任一次。
+- TUI 的 hook 由共用的 app-server daemon 執行，不是 TUI 本身；關掉 TUI 不會立刻送 `SessionEnd`。

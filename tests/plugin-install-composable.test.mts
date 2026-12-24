@@ -17,7 +17,7 @@ function plan(pluginId: string, patch: Partial<Record<string, unknown>> = {}): P
     permissions: {}, contributes: {}, addedPermissions: [], requiresReconsent: false, ...patch,
   } as PluginInstallPlan
 }
-const item = (id: string) => ({ plugin: { id }, latestVersion: { version: '2.0.0' }, updateAvailable: true }) as unknown as PluginCatalogPanelItem
+const item = (id: string) => ({ plugin: { id, name: { 'zh-TW': `插件 ${id}`, 'en-US': `Plugin ${id}` } }, latestVersion: { version: '2.0.0' }, updateAvailable: true }) as unknown as PluginCatalogPanelItem
 const ok = <T,>(value: T) => ({ ok: true as const, value })
 const plugin = { id: 'alpha' } as PluginPanelPlugin
 
@@ -56,7 +56,7 @@ test('picking an archive replaces the shown plan, and cancelling is not an error
   assert.equal(h.install.pendingPlan.value, null)
   assert.deepEqual(h.errors, [])
   await h.install.selectArchive()
-  assert.deepEqual(h.errors, [['invalid_archive', undefined, undefined]])
+  assert.deepEqual(h.errors, [['invalid_archive', undefined, undefined, undefined]])
   h.unmount()
 })
 
@@ -65,7 +65,7 @@ test('only the developer folder passes the diagnostic on', async () => {
   const h = setup({ selectPluginArchive: failed, selectPluginFolder: failed })
   await h.install.selectArchive()
   await h.install.selectDeveloperFolder()
-  assert.deepEqual(h.errors, [['invalid_manifest', undefined, undefined], ['invalid_manifest', undefined, 'name missing']])
+  assert.deepEqual(h.errors, [['invalid_manifest', undefined, undefined, undefined], ['invalid_manifest', undefined, 'name missing', undefined]])
   h.unmount()
 })
 
@@ -143,6 +143,7 @@ test('update all moves on after a failed download and after a completed install'
   await flush()
   assert.deepEqual(h.catalogCalls(), ['one', 'two'])
   assert.equal(h.errors.length, 1)
+  assert.match(String(h.errors[0]?.[3]), /one$/, 'the message names the plugin that failed')
   assert.equal(h.install.pendingPluginName.value, 'two')
   await h.install.confirmInstall()
   await flush()

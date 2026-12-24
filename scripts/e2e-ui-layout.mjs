@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // 只有真實版面與 DOM 才看得出來的回歸：對話框關閉後切換頁面，以及權限泡泡在空間不足時仍看得到指令。
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { zipSync } from 'fflate'
 import { connectTarget, evaluateIn } from './lib/cdp.mjs'
 import { createIsolatedApp, freePort, guard, sleep } from './lib/isolated-app.mjs'
 
@@ -27,7 +28,7 @@ function check(name, ok, detail = '') {
   console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ` - ${detail}` : ''}`)
 }
 
-const KEY_CODES = { Escape: ['Escape', 27], y: ['KeyY', 89] }
+const KEY_CODES = { Enter: ['Enter', 13], Escape: ['Escape', 27], y: ['KeyY', 89] }
 
 async function pressKey(page, key) {
   const [code, windowsVirtualKeyCode] = KEY_CODES[key]
@@ -37,7 +38,6 @@ async function pressKey(page, key) {
 /** 沒顯示的視窗不跑動畫，關閉中的對話框會一直留在 DOM。 */
 async function showPanel() {
   await evaluateIn(inspectPort, () => true, `(() => { process.mainModule.require('electron').BrowserWindow.getAllWindows().find(window => window.webContents.getURL().endsWith('index.html#panel')).showInactive(); return true })()`)
-  // 首次啟動會自己開面板並移動焦點，等它發生過再開始。
   await waitFor('panel visible', () => evaluateIn(debugPort, isPanel, `document.visibilityState === 'visible' && document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('agent').panelOpenCount > 0`))
 }
 
@@ -73,6 +73,53 @@ async function checkThemeEditor() {
   }
   const errors = await panel.evaluate('window.vueErrors')
   check('the panel reports no Vue error', errors.length === 0, errors[0]?.slice(0, 200))
+  panel.close()
+}
+
+/** 選單依實際空間選方向：觸發按鈕靠左、靠近底部時，每一項仍要完整看得到、點得到。 */
+async function checkThemeMenu() {
+  const panel = await connectTarget(debugPort, isPanel)
+  const press = selector => waitFor(selector, () => panel.evaluate(`(() => { const button = document.querySelector(${JSON.stringify(selector)}); if (!button || button.disabled) return false; button.click(); return true })()`))
+  await panel.evaluate(`document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('agent').openSettings()`)
+  await press('#settings-tab-general')
+  await press('[data-testid="my-theme-new"]')
+  await waitFor('editor', () => panel.evaluate(`(() => { const input = document.querySelector('[data-editor-name] input'); if (!input) return false; input.value = 'menu'; input.dispatchEvent(new Event('input', { bubbles: true })); return true })()`))
+  await press('[data-testid="editor-save"]')
+  const trigger = '[data-testid^="my-theme-menu-"]'
+  await waitFor('saved theme', () => panel.evaluate(`Boolean(document.querySelector('${trigger}'))`))
+  await panel.evaluate(`document.querySelector('.scrim .head button')?.click()`)
+  await waitFor('nothing on top', () => panel.evaluate(`!document.querySelector('.scrim, .setup-overlay')`))
+  for (const block of ['start', 'end']) {
+    const seen = await panel.evaluate(`(async () => {
+      const node = document.querySelector('${trigger}'), button = node.closest('button') ?? node.querySelector('button')
+      button.scrollIntoView({ block: '${block}' })
+      button.click()
+      await new Promise(done => setTimeout(done, 100))
+      const items = [...document.querySelectorAll('[role="menu"] [role="menuitem"]')].map(item => {
+        const box = item.getBoundingClientRect()
+        return [box.left + 2, box.right - 2].every(x => item.contains(document.elementFromPoint(x, box.top + box.height / 2)))
+      })
+      button.click()
+      return items
+    })()`)
+    check(`every item of a theme's menu is visible with its button at the ${block}`, seen.length === 4 && seen.every(Boolean), JSON.stringify(seen))
+  }
+  const store = `document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('agent')`
+  const button = `(document.querySelector('${trigger}').closest('button') ?? document.querySelector('${trigger} button'))`
+  await panel.evaluate(`${button}.click()`)
+  await waitFor('menu', () => panel.evaluate(`document.activeElement?.matches('[role="menuitem"]')`))
+  await panel.evaluate(`${store}.openSetupWizard()`)
+  await waitFor('wizard', () => panel.evaluate(`Boolean(document.querySelector('.setup-overlay')?.contains(document.activeElement))`))
+  check('a dialog that opens over an open menu closes the menu', await panel.evaluate(`!document.querySelector('[role="menu"]')`))
+  await pressKey(panel, 'Escape')
+  await waitFor('nothing on top', () => panel.evaluate(`!document.querySelector('.setup-overlay')`))
+  await panel.evaluate(`document.querySelector('[role="menu"]') || ${button}.click()`)
+  await waitFor('delete', () => panel.evaluate(`(() => { const items = document.querySelectorAll('[role="menuitem"]'); items[3]?.click(); return items.length === 4 })()`))
+  await press('.scrim [data-confirm]')
+  await waitFor('theme deleted', () => panel.evaluate(`!document.querySelector('${trigger}')`))
+  check('the focus stays on the page after the button that opened the dialog is gone', await waitFor('focus', () => panel.evaluate(`Boolean(document.activeElement?.closest('[data-testid="my-panel-themes"]'))`)).then(() => true, () => false), await panel.evaluate(`document.activeElement?.outerHTML.slice(0, 160)`))
+  await panel.evaluate(`document.querySelector('.panel-header button').click()`)
+  await waitFor('sessions', () => panel.evaluate(`Boolean(document.querySelector('.dashboard-nav'))`))
   panel.close()
 }
 
@@ -125,7 +172,7 @@ async function checkDialogStack() {
   await gone('.scrim')
 
   await panel.evaluate(`${store}.openSettings()`)
-  for (const [overlay, close] of [['.setup-overlay', '.setup-overlay .wizard-header button'], ['.mcp-overlay', '.mcp-overlay .wizard-actions button']]) {
+  for (const [overlay, close, resizes] of [['.setup-overlay', '.setup-overlay .wizard-header button', false], ['.mcp-overlay', '.mcp-overlay .wizard-actions button', false], ['.setup-overlay', '.setup-overlay .wizard-header button', true]]) {
     await press('#settings-tab-integrations')
     const opener = await waitFor('opener', () => panel.evaluate(`(() => {
       const openers = [...document.querySelectorAll('#settings-panel button.block')]
@@ -141,22 +188,28 @@ async function checkDialogStack() {
       check('the MCP panel keeps its buttons in a small window', await onlyUsable(overlay))
       await panel.send('Emulation.clearDeviceMetricsOverride')
     }
-    // 視窗在精靈關閉時會縮回原寬度，固定大小才點得到同一處。
-    await panel.send('Emulation.setDeviceMetricsOverride', { width: 460, height: 720, deviceScaleFactor: 0, mobile: false })
+    // 視窗在精靈關閉時會縮回原寬度，固定大小才點得到同一處；resizes 則讓它縮小，第二下按在同一個螢幕位置。
+    if (!resizes) await panel.send('Emulation.setDeviceMetricsOverride', { width: 460, height: 720, deviceScaleFactor: 0, mobile: false })
     await onlyUsable(overlay)
     // 連點兩下：第一下關掉對話框，第二下不能按到底下的東西；「減少動態效果」時對話框立刻消失，也一樣。
     await panel.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: overlay === '.mcp-overlay' ? 'reduce' : 'no-preference' }] })
-    const { x, y } = await panel.evaluate(`(() => {
+    const { x, y, width, left, top } = await panel.evaluate(`(() => {
       window.clicked = []
       document.querySelector('#app').addEventListener('click', window.noteClick ??= event => window.clicked.push(event.target.closest('.setup-overlay, .mcp-overlay')?.className ?? event.target.outerHTML.slice(0, 120)), true)
       const box = document.querySelector(${JSON.stringify(close)}).getBoundingClientRect()
-      return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2, width: innerWidth, left: screenX, top: screenY }
     })()`)
-    for (const clickCount of [1, 2]) {
-      for (const type of ['mousePressed', 'mouseReleased']) await panel.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount })
+    const pressedAt = Date.now() / 1000
+    const clickAt = async (at, clickCount, timestamp) => {
+      for (const type of ['mousePressed', 'mouseReleased']) await panel.send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount, timestamp })
     }
+    await clickAt({ x, y }, 1, pressedAt)
+    if (resizes) await waitFor('smaller window', () => panel.evaluate(`innerWidth < ${width}`))
+    const moved = resizes ? await panel.evaluate(`({ x: ${left} - screenX, y: ${top} - screenY })`) : { x: 0, y: 0 }
+    // 視窗大小變了，瀏覽器會把第二下重新算成第 1 下。
+    await clickAt({ x: x + moved.x, y: y + moved.y }, resizes ? 1 : 2, pressedAt + 0.15)
     const clicked = await panel.evaluate('window.clicked')
-    check(`a double click that closes ${overlay} presses nothing below`, clicked.length === 1 && clicked[0].startsWith(overlay.slice(1)), JSON.stringify(clicked))
+    check(`a double click that closes ${overlay}${resizes ? ' and shrinks the window' : ''} presses nothing below`, clicked.length === 1 && clicked[0].startsWith(overlay.slice(1)), JSON.stringify(clicked))
     await gone(overlay)
     await panel.send('Emulation.clearDeviceMetricsOverride')
     await panel.send('Emulation.setEmulatedMedia', { features: [] })
@@ -178,6 +231,125 @@ async function checkDialogStack() {
   check('nothing stays inert and the focus is not lost', await panel.evaluate(`!document.querySelector('[inert]') && document.activeElement !== document.body`))
   const errors = await panel.evaluate('window.vueErrors')
   check('stacked dialogs report no Vue error', errors.length === 0, errors[0]?.slice(0, 200))
+  await panel.evaluate(`${store}.backToSessions()`)
+  panel.close()
+}
+
+/** 組字中的 Enter 和 Esc 屬於輸入法；刪掉寵物之後，觸發的按鈕已經不在，焦點仍留在清單裡。 */
+async function checkImportedPet() {
+  const panel = await connectTarget(debugPort, isPanel)
+  const zip = join(app.root, 'pet.zip')
+  writeFileSync(zip, zipSync({
+    'pet.json': Buffer.from(JSON.stringify({ id: 'layout-pet', displayName: 'Layout pet' })),
+    'spritesheet.webp': readFileSync(resolve(import.meta.dirname, '../public/pets/ikun/spritesheet.webp')),
+  }, { level: 0 }))
+  await evaluateIn(inspectPort, () => true, `globalThis.__agentPetsE2E.dialogQueue.push(${JSON.stringify(zip)}); true`)
+  await panel.send('Emulation.setFocusEmulationEnabled', { enabled: true })
+  const press = selector => waitFor(selector, () => panel.evaluate(`(() => { const button = [...document.querySelectorAll(${JSON.stringify(selector)})].at(-1); if (!button || button.disabled) return false; button.focus(); button.click(); return true })()`))
+  await panel.evaluate(`document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('agent').openSettings()`)
+  await press('#settings-tab-pets')
+  await press('.import-row button')
+  await waitFor('preview', () => panel.evaluate(`Boolean(document.querySelector('.import-preview'))`))
+  await press('.scrim footer button')
+  const row = '.pet-row:has(#pet-radio-layout-pet)'
+  await press(`${row} .pet-actions button:first-child`)
+  const renaming = () => panel.evaluate(`Boolean(document.querySelector('.pet-rename-field input'))`)
+  await waitFor('rename field', renaming)
+  await panel.evaluate(`document.querySelector('.pet-rename-field input').focus()`)
+  for (const key of ['Enter', 'Escape']) {
+    await panel.send('Input.imeSetComposition', { text: 'ㄓㄨ', selectionStart: 2, selectionEnd: 2 })
+    await pressKey(panel, key)
+    await sleep(100)
+    check(`${key} while composing text keeps the rename field open`, await renaming())
+    if (!await renaming()) await press(`${row} .pet-actions button:first-child`)
+    await panel.evaluate(`document.querySelector('.pet-rename-field input').focus()`)
+  }
+  await panel.send('Input.imeSetComposition', { text: '', selectionStart: 0, selectionEnd: 0 })
+  await pressKey(panel, 'Escape')
+  await waitFor('rename field closed', async () => !await renaming())
+  await press(`${row} .pet-actions button:last-child`)
+  await press('.scrim [data-confirm]')
+  await waitFor('pet removed', () => panel.evaluate(`!document.querySelector('#pet-radio-layout-pet')`))
+  check('the focus stays in the list after a pet is removed', await waitFor('focus', () => panel.evaluate(`Boolean(document.activeElement?.closest('.pet-list'))`)).then(() => true, () => false))
+  await panel.evaluate(`document.querySelector('.panel-header button').click()`)
+  panel.close()
+}
+
+/** 截斷的文字要有完整內容可看，頁面不能橫向捲動，每顆按鈕捲到眼前後都點得到。可展開的列和附捲動按鈕的分頁列有自己的方式看全文。 */
+const LAYOUT_PROBLEMS = `(() => {
+  const problems = [], describe = node => (node.className || node.tagName) + ': ' + (node.getAttribute('aria-label') || node.textContent).trim().slice(0, 40)
+  const nodes = [...document.querySelectorAll('.status-panel, .status-panel *')].filter(node => node.checkVisibility() && !node.closest('[inert], svg, [aria-hidden="true"], .sr-only'))
+  for (const node of nodes) {
+    const { overflowX, overflowY } = getComputedStyle(node), text = node.textContent.trim()
+    if (node.matches('.status-panel') && node.scrollHeight > node.clientHeight + 1) problems.push('cut off below ' + describe(node))
+    if (overflowX === 'visible' || node.scrollWidth <= node.clientWidth + 1 || !text || node.matches('input, select, .segmented-scroll > *')) continue
+    if (overflowX !== 'hidden') problems.push('scrolls sideways ' + describe(node))
+    else if (!node.closest('[aria-expanded]') && !node.closest('[title]')?.title) problems.push('truncated ' + describe(node))
+  }
+  for (const button of nodes.filter(node => node.matches('button, select') && !node.disabled)) {
+    button.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    const box = button.getBoundingClientRect(), x = box.x + box.width / 2, y = box.y + box.height / 2
+    if (!button.contains(document.elementFromPoint(x, y))) problems.push('cannot be clicked ' + describe(button))
+  }
+  return [...new Set(problems)]
+})()`
+
+/** 沒有名稱的控制項，或名稱已經包含說明、會被念兩次的控制項。 */
+async function unclearControls(page) {
+  const { nodes } = await page.send('Accessibility.getFullAXTree')
+  const roles = new Set(['button', 'checkbox', 'combobox', 'dialog', 'alertdialog', 'menuitem', 'radio', 'spinbutton', 'switch', 'tab', 'textbox', 'searchbox'])
+  return nodes.filter(node => !node.ignored && roles.has(node.role?.value)).map(node => [node.role.value, node.name?.value.trim() ?? '', node.description?.value ?? ''])
+    .filter(([role, name, help]) => !name || (['switch', 'checkbox'].includes(role) && help && name.includes(help))).map(item => item.join(' '))
+}
+
+async function checkSmallestPanel() {
+  const panel = await connectTarget(debugPort, isPanel)
+  const store = `document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('agent')`
+  // 分頁第一次打開才掛載，那時就已經是使用中；離開期間的新紀錄，回來時也要看得到。
+  const openHistory = () => panel.evaluate(`document.querySelector('#tab-history').click()`)
+  const historyShows = selector => waitFor(selector, () => panel.evaluate(`Boolean(document.querySelector('#panel-history .history-overview ${selector}'))`)).then(() => true, () => false)
+  await openHistory()
+  check('the history loads the first time its tab is opened', await historyShows('*'))
+  await panel.evaluate(`document.querySelector('#tab-sessions').click()`)
+  const eventToken = readFileSync(join(app.root, 'home', DEPLOY_DIR_NAME, DEPLOY_FILES.eventToken), 'utf8').trim()
+  for (const [session, state] of [[0, 'thinking'], [0, 'success'], [1, 'thinking'], [2, 'offline'], [3, 'offline']]) {
+    const response = await fetch(`http://${LOCAL_WIRE_HOST}:${HOOK_PORT_BASE}${LOCAL_WIRE_PATHS.events}`, {
+      method: 'POST', headers: { 'content-type': 'application/json', [LOCAL_WIRE_HEADERS.eventToken]: eventToken },
+      body: JSON.stringify({ source: 'claude', sessionId: `layout-${session}`, project: `/tmp/a-project-with-a-really-long-directory-name-${session}`, state, originalEvent: state === 'success' ? 'Stop' : 'UserPromptSubmit', timestamp: Date.now() }),
+    })
+    if (!response.ok) throw new Error(`event refused: ${response.status} ${await response.text()}`)
+  }
+  await panel.evaluate(`window.electronAPI.setDesktopPreferences({ locale: 'en-US', claudePermissionRespondEnabled: true })`)
+  await waitFor('English', () => panel.evaluate(`document.documentElement.lang === 'en'`))
+  await panel.evaluate(`window.electronAPI.setPluginGlobalPreferences({ pluginsEnabled: true })`)
+  await panel.evaluate(`${store}.setProjectPetsEnabled(true)`)
+  await panel.send('Emulation.setDeviceMetricsOverride', { width: 360, height: 420, deviceScaleFactor: 0, mobile: false })
+  const page = async (name, ready) => {
+    await waitFor(name, () => panel.evaluate(`Boolean(document.querySelector(${JSON.stringify(ready)}))`))
+    await sleep(250)
+    const problems = [...await panel.evaluate(LAYOUT_PROBLEMS), ...await unclearControls(panel)]
+    // 字寬隨平台與字型不同：字距加大後也不能多出看不見的橫向捲動。
+    await panel.evaluate(`(() => { const wider = new CSSStyleSheet(); wider.replaceSync('* { letter-spacing: 0.08em !important }'); document.adoptedStyleSheets = [wider] })()`)
+    problems.push(...(await panel.evaluate(LAYOUT_PROBLEMS)).filter(problem => problem.startsWith('scrolls')).map(problem => `with wider text ${problem}`))
+    await panel.evaluate(`document.adoptedStyleSheets = []`)
+    check(`the smallest panel shows all of ${name}`, problems.length === 0, problems.slice(0, 6).join(' | '))
+  }
+  await page('the sessions', '.offline-session-item')
+  await panel.evaluate(`document.querySelector('.offline-session-item button').focus(); document.activeElement.click()`)
+  check('removing a session moves the focus to the next one', await waitFor('focus', () => panel.evaluate(`document.querySelectorAll('.offline-session-item').length === 1 && Boolean(document.activeElement?.closest('.offline-session-item'))`)).then(() => true, () => false))
+  const done = await ask({ source: 'claude', permission: 'mcp__github__create_pull_request_review_comment', detail: `${COMMAND} && `.repeat(9) })
+  await page('a permission request', '.inline-permission-card')
+  await done()
+  await waitFor('no request', () => panel.evaluate(`!document.querySelector('.inline-permission-card')`))
+  await openHistory()
+  check('the history shows what was recorded while its tab was closed', await historyShows('details'))
+  await page('the history', '#panel-history details')
+  await panel.evaluate(`${store}.openSettings()`)
+  for (const [group, ready] of [['general', '[data-testid="my-theme-new"]'], ['pets', '.project-pet-row'], ['desktop', '.permission-audit-list'], ['integrations', '.app-controls'], ['plugins', '#plugin-tab-installed']]) {
+    await waitFor(group, () => panel.evaluate(`(() => { const tab = document.querySelector('#settings-tab-${group}'); tab?.click(); return Boolean(tab) })()`))
+    await page(`the ${group} settings`, ready)
+  }
+  await panel.send('Emulation.clearDeviceMetricsOverride')
   await panel.evaluate(`${store}.backToSessions()`)
   panel.close()
 }
@@ -394,11 +566,16 @@ let failed = false
 try {
   await run.ready({ timeoutMs: 60_000 })
   await waitFor('pet window', () => evaluateIn(debugPort, isPet, 'typeof window.electronAPI?.openPanel === "function"'))
+  // 首次啟動會自己開面板、回到第一頁並移動焦點；等它發生過再開始，才不會落在測試中途。
+  await waitFor('the first-run panel', () => evaluateIn(inspectPort, () => true, `process.mainModule.require('electron').BrowserWindow.getAllWindows().some(window => window.webContents.getURL().endsWith('index.html#panel') && window.isVisible())`))
   await evaluateIn(debugPort, isPet, 'window.electronAPI.openPanel(); true')
   await waitFor('panel', () => evaluateIn(debugPort, isPanel, `Boolean(document.querySelector('.dashboard-nav'))`))
   await showPanel()
   await checkThemeEditor()
+  await checkThemeMenu()
   await checkDialogStack()
+  await checkImportedPet()
+  await checkSmallestPanel()
   await checkPermissionBubble()
 } catch (error) {
   failed = true

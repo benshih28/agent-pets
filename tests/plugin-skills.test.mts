@@ -75,6 +75,29 @@ test('each tool sees the folders, depth, hidden names and skill names it really 
   assert.ok(!JSON.stringify(result).includes('body') && !JSON.stringify(result).includes(f.home))
 })
 
+test('a file named skill.md counts exactly where the disk opens it as SKILL.md, and never for Codex', async (t) => {
+  const f = fixture(t)
+  const write = (name: string, file: string, content: string) => fs.writeFileSync(path.join(f.folder(name), file), content)
+  write('.agents/skills/lower', 'skill.md', header('lower'))
+  write('.claude/skills/lower', 'Skill.md', header('lower-claude'))
+  write('.agents/skills/both', 'skill.md', header('other'))
+  write('.agents/skills/both', 'SKILL.md', header('both'))
+  write('.agents/skills/group/skill.md/inner', 'SKILL.md', header('inner'))
+  const opensAnyCase = fs.existsSync(path.join(f.at('.agents/skills/lower'), 'SKILL.md'))
+  const result = await f.scan()
+  const { '~/.agents/skills|both': both, ...rest } = agentsAt(result)
+  // 不分大小寫的磁碟上，第二次寫入的是同一個檔案，檔名仍是 skill.md。
+  assert.equal(both, opensAnyCase ? 'gemini:both opencode:both' : 'codex:both gemini:both opencode:both')
+  assert.deepEqual(rest, {
+    '~/.agents/skills|group/skill.md/inner': 'codex:inner opencode:inner',
+    ...opensAnyCase ? {
+      '~/.agents/skills|lower': 'gemini:lower opencode:lower',
+      '~/.claude/skills|lower': 'claude:lower opencode:lower-claude',
+    } : {},
+  })
+  assert.deepEqual(result.unread, [])
+})
+
 test('nothing installed is an empty list, not an error', async (t) => {
   assert.deepEqual(await fixture(t).scan(), { skills: [], unread: [], truncated: false })
 })

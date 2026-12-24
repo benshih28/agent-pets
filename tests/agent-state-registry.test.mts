@@ -71,10 +71,11 @@ test('desktop notifications per state are unchanged', () => {
   })
 })
 
-test('history final-state classification per state is unchanged', () => {
+test('history final-state classification per state', () => {
   const previous = [null, 'success', 'error', 'cancelled', 'open'] as const
   const expected: Record<string, string[]> = {
-    offline: ['cancelled', 'cancelled', 'cancelled', 'cancelled', 'cancelled'],
+    // 已經有結局的一輪不會因為關閉 agent 而變成取消。
+    offline: ['cancelled', 'success', 'error', 'cancelled', 'cancelled'],
     idle: ['open', 'success', 'error', 'cancelled', 'open'],
     thinking: ['open', 'open', 'open', 'open', 'open'],
     'tool-running': ['open', 'open', 'open', 'open', 'open'],

@@ -33,6 +33,18 @@ test('every registry label and help key exists in both locale catalogs', () => {
   }
 })
 
+test('search results never show an unfilled placeholder', () => {
+  for (const locale of ['zh-TW', 'en-US'] as const) {
+    const messages = catalog(locale)
+    const translate = (key: TranslationKey, params: Readonly<Record<string, string | number>> = {}) =>
+      messages[key].replace(/\{(\w+)\}/g, (raw, name) => String(params[name] ?? raw))
+    for (const entry of SETTINGS_ENTRIES) {
+      const [hit] = searchSettings(entry.keywords[0], translate, [entry])
+      assert.doesNotMatch(`${hit.label} ${hit.help}`, /\{\w+\}/, `${locale}: ${entry.id}`)
+    }
+  }
+})
+
 test('each section belongs to exactly one group and every entry points at a grouped section', () => {
   const sections = SETTINGS_GROUPS.flatMap(group => group.sections)
   assert.equal(new Set(sections).size, sections.length)

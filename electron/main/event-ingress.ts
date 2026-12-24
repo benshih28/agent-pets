@@ -17,7 +17,7 @@ export interface EventIngressDeps {
   windows: WindowPair
   servers: Pick<LocalServers, 'ports' | 'register' | 'verbose'>
   hookMarker: Pick<HookStartupMarker, 'listening' | 'clear'>
-  transcripts: Pick<TurnEndWatcherDeps, 'configDir' | 'hasTranscript' | 'locate' | 'probe' | 'onTurnEnd'>
+  transcripts: Pick<TurnEndWatcherDeps, 'configDir' | 'hasTranscript' | 'locate' | 'probe' | 'endedSessions' | 'onTurnEnd'>
   normalize: EventIngressNormalizer
   /** 每個事件依序送給各服務；一個失敗不影響其他。 */
   consumers: ReadonlyArray<{ name: string; handle(event: AgentStatusEvent): void }>
@@ -78,7 +78,7 @@ export function createEventIngress(deps: EventIngressDeps): EventIngress {
     }
   }
 
-  // agent 沒送結束事件時（中斷、拒絕工具），由對話紀錄檔補上；走同一條事件流程。
+  // agent 沒送結束事件時（中斷、拒絕工具、程序被結束），由它留在本機的紀錄補上；走同一條事件流程。
   function startWatcher(dispatch: TurnEndWatcherDeps['dispatch']): void {
     watcher = createTurnEndWatcher({
       ...deps.transcripts,

@@ -11,7 +11,7 @@ import {
   SOURCE_LABELS,
   STATE_PRIORITY,
 } from '#shared/types/agent.ts'
-import { compareAttention, mostUrgentSession, summarizeFamilies } from '#src/utils/session-attention.ts'
+import { compareAttention, mostUrgentSession, stateSince, summarizeFamilies } from '#src/utils/session-attention.ts'
 import { petWindowHeight, petWindowWidth } from '#shared/utils/pet-window-size.ts'
 
 // 排序最後一層：localeCompare 順序在載入時算成名次，每次比較只做整數相減。
@@ -71,7 +71,7 @@ export function useSessionViews(deps: SessionViewsDeps) {
       variants,
       state: top.state,
       project: top.project,
-      since: top.lastSeenAt,
+      since: stateSince(top),
       petId: resolveRoutedPet(top.routedPetId, () => getPetForFamily(family.key)),
       sessionKey: top.key,
     }
@@ -86,6 +86,8 @@ export function useSessionViews(deps: SessionViewsDeps) {
   })
 
   const highestPrioritySession = computed<AgentSession | null>(() => mostUrgentSession(sessionsByKey.values()))
+
+  const currentStateSince = computed(() => highestPrioritySession.value ? stateSince(highestPrioritySession.value) : undefined)
 
   const currentState = computed<AgentState>(() => {
     return highestPrioritySession.value?.state ?? 'offline'
@@ -169,6 +171,7 @@ export function useSessionViews(deps: SessionViewsDeps) {
     scaledW,
     scaledH,
     highestPrioritySession,
+    currentStateSince,
     currentState,
     activePetId,
     activityText,

@@ -182,11 +182,9 @@ function onMenu(id: MenuId): void {
 }
 
 .card-meta {
-  overflow: hidden;
   color: var(--text-muted);
   font-size: var(--font-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .card-capabilities {

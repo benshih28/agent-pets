@@ -77,3 +77,11 @@ test('only a literal true marks an event as coming from a subagent', () => {
     assert.equal(result.event.subagent, expected)
   }
 })
+
+test('the turn id is kept only when it is an opaque id', () => {
+  for (const [turnId, expected] of [['01a2a3a4-8048-7f43', '01a2a3a4-8048-7f43'], ['', undefined], ['a b', undefined], ['x'.repeat(129), undefined], [7, undefined]] as const) {
+    const result = normalizeAgentStatusEvent({ source: 'codex', sessionId: 's', state: 'thinking', timestamp: 1, turnId })
+    assert.ok(result.ok)
+    assert.equal(result.event.turnId, expected)
+  }
+})

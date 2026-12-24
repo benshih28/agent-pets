@@ -298,11 +298,9 @@ watch(plugin, async (value, previous) => {
 
 .identity-name {
   margin: 0;
-  overflow: hidden;
   color: var(--text-primary);
   font-size: var(--font-md);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .identity-name:focus-visible {

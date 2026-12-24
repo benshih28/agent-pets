@@ -50,6 +50,8 @@ export interface LocalPortProcessRule {
   via?: LocalPortVia
   knownService?: string
   ports?: readonly number[]
+  /** 執行檔也有其他用途時，只有標題（argv[0]）以此結尾才適用。 */
+  titleSuffix?: string
   /** 為 true 時 terminate 一律拒絕（process_protected）。 */
   protected?: true
 }
@@ -65,6 +67,8 @@ export const LOCAL_PORT_PROCESS_REGISTRY: Readonly<Record<string, LocalPortProce
   'docker desktop': { via: 'container', protected: true },
   orbstack: { via: 'container', protected: true },
   limactl: { via: 'container', protected: true },
+  // Lima（colima 的底層）用常駐的 ssh 轉發，結束它會中斷所有容器；標題由 OpenSSH 寫成控制 socket 的路徑，檔名由 Lima 固定。
+  ssh: { via: 'container', titleSuffix: '/ssh.sock [mux]' },
   // rootless 的 Docker 與 Podman：轉發程序屬於使用者自己，結束它會中斷其他容器的連線。
   rootlesskit: { via: 'container', protected: true },
   rootlessport: { via: 'container', protected: true },
@@ -102,9 +106,9 @@ const REGISTRY_LOOKUP: ReadonlyMap<string, LocalPortProcessRule> = new Map(
   Object.entries(LOCAL_PORT_PROCESS_REGISTRY).map(([name, rule]) => [registryKey(name), rule]),
 )
 
-export function localPortProcessInfo(name: string, port: number): { via: LocalPortVia | null; knownService: string | null } {
+export function localPortProcessInfo(name: string, port: number, title: string | null = null): { via: LocalPortVia | null; knownService: string | null } {
   const rule = REGISTRY_LOOKUP.get(registryKey(name))
-  if (!rule) return { via: null, knownService: null }
+  if (!rule || (rule.titleSuffix !== undefined && !title?.endsWith(rule.titleSuffix))) return { via: null, knownService: null }
   const serviceApplies = rule.ports === undefined || rule.ports.includes(port)
   return { via: rule.via ?? null, knownService: serviceApplies ? rule.knownService ?? null : null }
 }

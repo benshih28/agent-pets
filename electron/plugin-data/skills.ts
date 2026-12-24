@@ -1,5 +1,5 @@
 import * as fs from 'node:fs/promises'
-import { constants } from 'node:fs'
+import { constants, type Dirent } from 'node:fs'
 import * as path from 'node:path'
 import { isMap, parseDocument, visit } from 'yaml'
 import type { PluginSkill, PluginSkillAgent, PluginSkillPlace, PluginSkillResult } from '#shared/types/plugin-data.ts'
@@ -26,6 +26,8 @@ interface SkillFile extends SkillHeader {
   /** 連結指到的資料夾名；不是連結時和 folder 相同。 */
   realFolder: string
   isLink: boolean
+  /** 檔名就是 SKILL.md；不是時（skill.md），磁碟不分大小寫才會走到這裡。 */
+  isExactName: boolean
 }
 
 interface SkillReader {
@@ -35,14 +37,17 @@ interface SkillReader {
   nameOf(file: SkillFile): string | null | undefined
 }
 
-/** 以真的工具逐項量過（Claude Code 2.1.357、Codex 0.180.0、Gemini CLI 0.74.1、OpenCode 1.19.6），和各家文件有出入。 */
+/**
+ * 以真的工具逐項量過（Claude Code 2.1.357、Codex 0.180.0、Gemini CLI 0.74.1、OpenCode 1.19.6），和各家文件有出入。
+ * `scripts/ci-skill-readers.mjs` 每週在三個平台和最新版對照。
+ */
 const SKILL_READERS: Readonly<Record<PluginSkillAgent, SkillReader>> = {
   claude: { depth: { min: 1, max: 1 }, nameOf: file => file.description && file.folder },
   codex: {
     depth: { min: 0, max: 6 },
-    nameOf({ name, realFolder, description, isLink }) {
+    nameOf({ name, realFolder, description, isLink, isExactName }) {
       const listed = name ?? realFolder
-      return description && !isLink && [...listed].length <= 64 ? listed : null
+      return description && !isLink && isExactName && [...listed].length <= 64 ? listed : null
     },
   },
   gemini: { depth: { min: 0, max: 1 }, nameOf: ({ name, description }) => description && name?.replace(/[:\\/<>*?"|]/g, '-') },
@@ -211,10 +216,12 @@ function listedBy(run: RootScan, segments: readonly string[], file: SkillFile): 
   })
 }
 
-async function addSkill(run: RootScan, { segments, trail }: Folder, isLink: boolean): Promise<void> {
+async function addSkill(run: RootScan, { segments, trail }: Folder, entry: Dirent): Promise<void> {
   const { skills } = run.scan
   try {
+    // 一律用標準檔名開啟：skill.md 算不算，由磁碟決定，和工具一樣。
     const logical = path.join(trail.at(-1)!, SKILL_FILE)
+    const isLink = entry.isSymbolicLink()
     const file = isLink ? await fs.realpath(logical) : logical
     let found = skills.get(file)
     if (found === undefined) {
@@ -233,7 +240,7 @@ async function addSkill(run: RootScan, { segments, trail }: Folder, isLink: bool
     if (!found) return reportUnread(run, segments)
     const place = takePlace(run, segments)
     const realFolder = path.basename(trail.at(-1)!)
-    if (place) found.skill.locations.push({ ...place, agents: listedBy(run, segments, { ...found.header, folder: segments.at(-1) ?? realFolder, realFolder, isLink }) })
+    if (place) found.skill.locations.push({ ...place, agents: listedBy(run, segments, { ...found.header, folder: segments.at(-1) ?? realFolder, realFolder, isLink, isExactName: entry.name === SKILL_FILE }) })
   } catch (error) {
     if (!isMissing(error)) reportUnread(run, segments)
   }
@@ -269,15 +276,18 @@ async function scanFolder(run: RootScan, folder: Folder): Promise<void> {
   const goesDeeper = folder.segments.length < Math.max(...run.readers.map(({ reader }) => reader.depth.max))
   const seesHidden = run.readers.some(reader => reader.seesHidden)
   const links: string[] = []
+  let skillFile: Dirent | undefined
   let entries = 0
   for await (const entry of await fs.opendir(real)) {
     if (++entries > SKILL_SCAN_LIMITS.entriesPerDirectory || run.expired()) { run.scan.truncated = true; break }
-    if (entry.name === SKILL_FILE && !entry.isDirectory()) await addSkill(run, folder, entry.isSymbolicLink())
-    else if (goesDeeper && (seesHidden || !entry.name.startsWith('.'))) {
+    // 分大小寫的磁碟可以兩種檔名並存，標準的優先。
+    if (!entry.isDirectory() && entry.name.toLowerCase() === SKILL_FILE.toLowerCase() && skillFile?.name !== SKILL_FILE) skillFile = entry
+    if (goesDeeper && (seesHidden || !entry.name.startsWith('.'))) {
       if (entry.isDirectory()) run.queue.push({ segments: [...folder.segments, entry.name], trail: [...folder.trail, path.join(real, entry.name)] })
-      else if (entry.isSymbolicLink()) links.push(entry.name)
+      else if (entry.isSymbolicLink() && entry.name !== SKILL_FILE) links.push(entry.name)
     }
   }
+  if (skillFile) await addSkill(run, folder, skillFile)
   for (const name of links) {
     if (run.expired()) { run.scan.truncated = true; return }
     await followLink(run, folder, name)

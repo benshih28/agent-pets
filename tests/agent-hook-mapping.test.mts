@@ -149,3 +149,11 @@ test('codex still reports ordinary projects, including look-alike folder names',
     'thinking',
   )
 })
+
+test('events carry the id the agent gives the turn', async t => {
+  const event = (source: string, extra: HookPayload) => sentEvent(t, source, { hook_event_name: 'UserPromptSubmit', ...extra })
+  assert.equal((await event('codex', { turn_id: 'turn-1' }))?.turnId, 'turn-1')
+  assert.equal((await event('claude', { prompt_id: 'prompt-1' }))?.turnId, 'prompt-1')
+  assert.equal((await event('claude', {}))?.turnId, undefined)
+  assert.equal((await event('codex', { turn_id: 'not an id' }))?.turnId, undefined)
+})

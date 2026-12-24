@@ -9,6 +9,7 @@ import SessionElapsed from '#src/components/status-panel/SessionElapsed.vue'
 import Button from '#src/components/ui/Button.vue'
 import { AGENT_STATE_PRESENTATION } from '#src/utils/agent-state-presentation.ts'
 import { formatTimeFull } from '#src/utils/intl-format.ts'
+import { stateSince } from '#src/utils/session-attention.ts'
 
 const props = defineProps<{ session: AgentSession; projectLabel: string; detail: string; live: boolean }>()
 
@@ -74,7 +75,7 @@ async function jump(action: SessionJumpAction): Promise<void> {
           :style="{ '--status-color': AGENT_STATE_PRESENTATION[session.state].color }"
           :title="AGENT_STATE_PRESENTATION[session.state].label"
         >{{ AGENT_STATE_PRESENTATION[session.state].shortLabel }}</span>
-        <SessionElapsed v-if="live" :since="session.lastSeenAt" />
+        <SessionElapsed v-if="live" :since="stateSince(session)" />
         <span v-else class="session-time">{{ lastSeen }}</span>
       </span>
     </button>

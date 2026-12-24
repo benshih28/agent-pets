@@ -179,7 +179,7 @@ function formatTime(timestamp: number): string {
               <div class="session-row">
                 <span class="session-status-dot" :class="{ live: isRunningState(status.state) }" aria-hidden="true" />
                 <div class="session-info">
-                  <span class="session-title-line">{{ t('pluginEventSourceFromPlugin', { name: status.pluginName[locale] }) }}</span>
+                  <span class="session-title-line" :title="t('pluginEventSourceFromPlugin', { name: status.pluginName[locale] })">{{ t('pluginEventSourceFromPlugin', { name: status.pluginName[locale] }) }}</span>
                   <span class="session-detail">{{ status.displayName[locale] }}</span>
                 </div>
                 <div class="session-state-column">

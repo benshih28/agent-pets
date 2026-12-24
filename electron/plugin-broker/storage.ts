@@ -142,17 +142,22 @@ export class PluginStorageStore {
     const filePath = path.join(this.pluginsDirectory, pluginId, directory, 'storage.json')
     let values: Record<string, unknown> = Object.create(null) as Record<string, unknown>
     let available = true
+    // 只記住讀到的內容；讀不到（例如檔案一時被鎖住）不代表壞掉，下次再讀。
+    let known = true
     try {
       this.assertStorageDirectories(pluginId, false, directory)
       const read = readRegularJson(filePath, PLUGIN_RESOURCE_BOUNDS.storageBytesPerPlugin.max)
       if (read.status === 'ok' && isRecord(read.value)) {
         values = Object.assign(Object.create(null) as Record<string, unknown>, read.value)
-      } else if (read.status !== 'missing') available = false
+      } else if (read.status !== 'missing') {
+        available = false
+        known = read.status !== 'unsafe'
+      }
     } catch (error) {
-      if (!isErrorCode(error, 'ENOENT')) available = false
+      if (!isErrorCode(error, 'ENOENT')) available = known = false
     }
     const state: PluginStorageState = { values, available, directory, dirty: false, size: null }
-    this.states.set(pluginId, state)
+    if (known) this.states.set(pluginId, state)
     if (!available) this.diagnose(pluginId, 'disabled', 'storage.read')
     return state
   }

@@ -12,6 +12,7 @@ Object.assign(globalThis, {
   HTMLElement: class {},
   Document: class {},
   ShadowRoot: class {},
+  MutationObserver: class { observe() {} },
   getComputedStyle: () => ({}),
   cancelAnimationFrame: clearTimeout,
   addEventListener() {},

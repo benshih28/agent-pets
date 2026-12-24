@@ -126,7 +126,7 @@
   transform-origin: center;
 }
 
-.status-panel :deep(.panel-inline-permission) {
+.status-panel :deep(.panel-inline-permission), .status-panel :deep(.permission-outcome-notice) {
   margin: 0 var(--organic-space-4) var(--organic-space-3);
 }
 
@@ -156,6 +156,24 @@
 .status-panel :deep(.inline-permission-notice small) {
   font-size: var(--font-body-sm);
   line-height: 1.45;
+}
+
+/* 橫幅與權限卡把分頁擠到最小高度後改由這裡捲動；平常分頁自己捲。 */
+.status-panel :deep(.dashboard) {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.status-panel :deep(.dashboard > *) {
+  flex-shrink: 0;
+}
+
+/* 插件的原生視圖不受 DOM 裁切，跟著捲動會蓋住標頭，所以不撐高它。 */
+.status-panel :deep(.dashboard > [role='tabpanel']:not(:has(.plugin-tab-frame))) {
+  min-height: 200px;
 }
 
 .status-panel :deep(.dashboard-nav) {
@@ -353,6 +371,11 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.status-panel :deep(.session-item.expanded .session-title-line), .status-panel :deep(.session-item.expanded .session-detail) {
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .status-panel :deep(.session-title-line) {
@@ -619,13 +642,6 @@
   font-size: var(--font-body-sm);
 }
 
-.status-panel :deep(.usage-footer > span) {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .status-panel :deep(.history-view) {
   container: history-view / inline-size;
 }
@@ -763,7 +779,8 @@
 
 .status-panel :deep(.history-actions) {
   display: flex;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
   gap: var(--organic-space-2);
 }
 
@@ -982,7 +999,7 @@
   gap: var(--space-0-5);
 }
 
-.status-panel :deep(.field-label), .status-panel :deep(.field-help) {
+.status-panel :deep(.field-copy > .field-label) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1000,7 +1017,7 @@
 }
 
 .status-panel :deep(.field-control) {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   min-width: 128px;
 }
 
@@ -1145,7 +1162,8 @@
 
 .status-panel :deep(.project-pet-controls) {
   display: flex;
-  flex: 0 0 auto;
+  min-width: 0;
+  flex: 0 1 auto;
   align-items: center;
   gap: var(--organic-space-1);
 }

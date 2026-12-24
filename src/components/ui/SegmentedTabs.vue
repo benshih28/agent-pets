@@ -44,6 +44,7 @@ const { onKeydown } = useRovingTabs({
 <style scoped>
 .segmented {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-1);
   padding: var(--space-1);
   border-radius: var(--radius-pill);
@@ -52,13 +53,13 @@ const { onKeydown } = useRovingTabs({
 
 .segment {
   display: inline-flex;
-  min-width: 0;
+  min-width: max-content;
   min-height: 32px;
   flex: 1 1 0;
   align-items: center;
   justify-content: center;
   gap: var(--space-1);
-  padding: 0 var(--space-2);
+  padding: 0 var(--space-1);
   border: 0;
   border-radius: var(--radius-pill);
   background: transparent;
@@ -87,8 +88,6 @@ const { onKeydown } = useRovingTabs({
 }
 
 .segment-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 

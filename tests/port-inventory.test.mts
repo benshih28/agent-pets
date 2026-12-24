@@ -110,6 +110,43 @@ test('darwin names come from ps comm because lsof truncates the command', async 
   assert.deepEqual(snapshot.entries.map(entry => [entry.port, entry.processName, entry.via]), [[6443, 'com.docker.backend', 'container']])
 })
 
+test('darwin names are the executable the kernel ran, not the title a process gives itself', async () => {
+  const titles: ReadonlyArray<readonly [kernel: string, argv0: string, name: string, path: string | null]> = [
+    ['node', 'next-server (v15)', 'node', null],
+    ['node', 'x: /a/limactl', 'node', null],
+    ['limactl', '/Users/me/my-server', 'limactl', null],
+    ['node', './node', 'node', null],
+    ['node', '/opt/homebrew/bin/node', 'node', '/opt/homebrew/bin/node'],
+    ['com.docker.backe', '/Applications/Docker.app/Contents/MacOS/com.docker.backend', 'com.docker.backend', '/Applications/Docker.app/Contents/MacOS/com.docker.backend'],
+    ['Docker\\x20Desktop', '/Applications/Docker.app/Contents/MacOS/Docker Desktop', 'Docker Desktop', '/Applications/Docker.app/Contents/MacOS/Docker Desktop'],
+    ['\\xe6\\xb8\\xac\\xe8\\xa9', 'title', '測', null],
+  ]
+  const snapshot = await darwinInventory({
+    '/usr/sbin/lsof': { stdout: titles.flatMap(([kernel], index) => [`p${600 + index}`, `c${kernel}`, 'tIPv4', `n*:${7000 + index}`]).join('\n') },
+    '/bin/ps': { stdout: titles.map(([, argv0], index) => `  ${600 + index}   501 Thu Dec 11 13:56:56 2026 ${argv0}`).join('\n') },
+  }).list()
+  assert.deepEqual(snapshot.entries.map(entry => [entry.processName, entry.executablePath]), titles.map(([, , name, path]) => [name, path]))
+})
+
+test('the ssh connection Lima keeps open is a container forwarder on macOS and Linux, any other ssh is not', async () => {
+  const titles = ['ssh: /Users/me/.colima/_lima/colima/ssh.sock [mux]', 'ssh: /Users/me/.ssh/cm-host [mux]', 'ssh']
+  const expected = [['ssh', 'container'], ['ssh', null], ['ssh', null]]
+  const darwin = await darwinInventory({
+    '/usr/sbin/lsof': { stdout: titles.flatMap((_title, index) => [`p${600 + index}`, 'cssh', 'tIPv4', `n*:${7000 + index}`]).join('\n') },
+    '/bin/ps': { stdout: titles.map((title, index) => `  ${600 + index}   501 Thu Dec 11 13:56:56 2026 ${title}`).join('\n') },
+  }).list()
+  assert.deepEqual(darwin.entries.map(entry => [entry.processName, entry.via]), expected)
+  const linux = await linuxInventory({
+    net: {
+      '/proc/net/tcp': [PROC_HEADER, ...titles.map((_title, index) => procRow(index, `00000000:${(7000 + index).toString(16).toUpperCase()}`, '0A', 1000, 111 + index))].join('\n'),
+      ...Object.fromEntries(titles.map((title, index) => [`/proc/${600 + index}/cmdline`, `${title}\0\0\0`])),
+    },
+    fds: Object.fromEntries(titles.map((_title, index) => [600 + index, { 3: `socket:[${111 + index}]` }])),
+    exe: Object.fromEntries(titles.map((_title, index) => [600 + index, '/usr/bin/ssh'])),
+  }).list()
+  assert.deepEqual(linux.entries.map(entry => [entry.processName, entry.via]), expected)
+})
+
 test('darwin passes exact paths, args and a fixed environment', async () => {
   const calls: Call[] = []
   await darwinInventory({}, calls).list()

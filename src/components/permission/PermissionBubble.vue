@@ -137,7 +137,7 @@ onBeforeUnmount(() => store.reportShownPermission(null))
     <PermissionQueueOverview v-if="queueShown" :now="now" />
     <template v-else>
       <p class="permission-request-heading">
-        <strong id="permission-request-title">{{ request.action }}</strong>
+        <strong id="permission-request-title" :title="request.action">{{ request.action }}</strong>
         <PermissionRiskBadge :risk="request.risk" :network="request.network" />
       </p>
       <div class="permission-request-body">
