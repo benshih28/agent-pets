@@ -60,7 +60,7 @@ function toggle(id: string): void {
           <span class="dot" :class="{ on: !record.read }" aria-hidden="true" />
           <div class="copy">
             <div class="head">
-              <span class="source">{{ notificationSource(record) }}</span>
+              <span class="source" :title="notificationSource(record)">{{ notificationSource(record) }}</span>
               <RelativeTime class="time" :at="record.item.createdAt" :options="FEED_RELATIVE_TIME" />
               <span v-if="!record.read" class="sr-only">{{ t('plugins.unread') }}</span>
             </div>

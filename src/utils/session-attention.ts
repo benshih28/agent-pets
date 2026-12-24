@@ -1,6 +1,11 @@
 import type { AgentFamilyKey, AgentSession, AgentSource } from '#shared/types/agent.ts'
 import { AGENT_STATE_POLICY, isAttentionState, SOURCE_FAMILIES, STATE_PRIORITY } from '#shared/types/agent.ts'
 
+/** 目前這個狀態從什麼時候開始；等了多久要從這裡算，不是從最後一次心跳。 */
+export function stateSince(session: AgentSession): number {
+  return session.stateChangedAt ?? session.lastSeenAt
+}
+
 // Working sessions tie-break on stable firstSeenAt then key: lastSeenAt changes every heartbeat,
 // so two busy sessions would otherwise swap places on each event.
 export function compareAttention(a: AgentSession, b: AgentSession): number {
@@ -68,7 +73,7 @@ function comparePetFocus(a: AgentSession, b: AgentSession): number {
   const tierB = AGENT_STATE_POLICY[b.state].petFocus
   if (tierA !== tierB) return PET_FOCUS_RANK[tierB] - PET_FOCUS_RANK[tierA]
   if (tierA === 'recent') {
-    const changedDelta = (b.stateChangedAt ?? b.lastSeenAt) - (a.stateChangedAt ?? a.lastSeenAt)
+    const changedDelta = stateSince(b) - stateSince(a)
     if (changedDelta !== 0) return changedDelta
   }
   return compareAttention(a, b)

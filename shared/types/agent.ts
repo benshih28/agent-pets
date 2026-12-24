@@ -39,6 +39,8 @@ export interface AgentStatusEvent {
   timestamp: number
   eventId?: string
   sourceEventId?: string
+  /** agent 給這一回合的識別碼；同一個值就是同一回合，執行中補送的提示也沿用它。 */
+  turnId?: string
   toolName?: string
   tokenUsage?: AgentTokenUsage
   permissionNotice?: PermissionNotice
@@ -279,7 +281,7 @@ export const LOCAL_USAGE_SOURCES: ReadonlySet<string> = new Set(LOCAL_USAGE_FAMI
 
 /** 設定精靈與診斷送出的測試事件；不可以進統計、通知或跳轉目標。 */
 export const INTEGRATION_TEST_EVENT = 'AgentPetsIntegrationTest'
-/** 監看器從紀錄檔發現回合已結束時補送的事件。 */
+/** 監看器從 agent 留在本機的紀錄發現回合或程序已結束時補送的事件。 */
 export const TURN_END_EVENT = 'AgentPetsTurnEnded'
 
 export function isIntegrationTestEvent(event: { readonly originalEvent?: unknown }): boolean {

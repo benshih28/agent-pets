@@ -1,5 +1,5 @@
 <script setup lang="ts" generic="Id extends string = string">
-import { nextTick, onUnmounted, ref, useId } from 'vue'
+import { nextTick, ref, useId } from 'vue'
 import Button from '#src/components/ui/Button.vue'
 import Icon from '#src/components/ui/Icon.vue'
 
@@ -36,20 +36,16 @@ const emit = defineEmits<{ select: [id: Id] }>()
 
 const open = ref(false)
 const root = ref<HTMLElement | null>(null)
+const menu = ref<HTMLElement | null>(null)
 const menuId = `action-menu-${useId()}`
 
 function menuButtons(): HTMLButtonElement[] {
   return Array.from(root.value?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)') ?? [])
 }
 
-function onDocumentPointerDown(event: Event): void {
-  if (root.value && !root.value.contains(event.target as Node)) close()
-}
-
 function close(restoreFocus = false): void {
   if (!open.value) return
   open.value = false
-  document.removeEventListener('pointerdown', onDocumentPointerDown, true)
   if (restoreFocus) root.value?.querySelector<HTMLElement>('[aria-haspopup]')?.focus()
 }
 
@@ -59,9 +55,14 @@ async function toggle(): Promise<void> {
     return
   }
   open.value = true
-  document.addEventListener('pointerdown', onDocumentPointerDown, true)
   await nextTick()
+  menu.value?.showPopover()
   menuButtons()[0]?.focus()
+}
+
+// 選單只在焦點還在裡面時開著：點別處、按 Tab、跳出對話框、面板被隱藏，都會讓焦點離開。
+function onFocusout(event: FocusEvent): void {
+  if (!root.value?.contains(event.relatedTarget as Node | null)) close()
 }
 
 function onKeydown(event: KeyboardEvent): void {
@@ -87,8 +88,6 @@ function onKeydown(event: KeyboardEvent): void {
   } else if (event.key === 'Home' || event.key === 'End') {
     event.preventDefault()
     buttons[event.key === 'Home' ? 0 : buttons.length - 1]?.focus()
-  } else if (event.key === 'Tab') {
-    close()
   }
 }
 
@@ -96,12 +95,10 @@ function pick(id: Id): void {
   close(true)
   emit('select', id)
 }
-
-onUnmounted(() => document.removeEventListener('pointerdown', onDocumentPointerDown, true))
 </script>
 
 <template>
-  <div ref="root" class="action-menu" @keydown="onKeydown">
+  <div ref="root" class="action-menu" @keydown="onKeydown" @focusout="onFocusout">
     <Button
       :variant="variant"
       :size="size"
@@ -115,12 +112,13 @@ onUnmounted(() => document.removeEventListener('pointerdown', onDocumentPointerD
     >
       <slot />
     </Button>
-    <div v-if="open" :id="menuId" class="menu" :class="`align-${align}`" role="menu" :aria-label="ariaLabel">
+    <div v-if="open" :id="menuId" ref="menu" popover="manual" class="menu" :class="`align-${align}`" role="menu" :aria-label="ariaLabel">
       <button
         v-for="item in items"
         :key="item.id"
         type="button"
         :role="item.role ?? 'menuitem'"
+        tabindex="-1"
         :aria-checked="item.role && item.role !== 'menuitem' ? !!item.checked : undefined"
         class="menu-item"
         :class="{ danger: item.danger }"
@@ -138,17 +136,21 @@ onUnmounted(() => document.removeEventListener('pointerdown', onDocumentPointerD
 
 <style scoped>
 .action-menu {
-  position: relative;
   display: inline-flex;
+  anchor-name: --action-menu;
+  anchor-scope: --action-menu;
 }
 
 .menu {
-  position: absolute;
-  top: calc(100% + var(--space-1));
-  z-index: var(--z-popover);
+  /* 在最上層由瀏覽器依實際空間選方向：不會被捲動區裁切，也不會超出視窗。 */
+  position: fixed;
+  inset: auto;
+  position-anchor: --action-menu;
+  position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline;
   display: flex;
   min-width: 180px;
   flex-direction: column;
+  margin: var(--space-1) 0;
   padding: var(--space-1);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
@@ -157,11 +159,11 @@ onUnmounted(() => document.removeEventListener('pointerdown', onDocumentPointerD
 }
 
 .align-end {
-  right: 0;
+  position-area: bottom span-left;
 }
 
 .align-start {
-  left: 0;
+  position-area: bottom span-right;
 }
 
 .menu-item {

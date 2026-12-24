@@ -37,6 +37,8 @@ const SESSION_COLUMNS = `
   last_tool, tool_runs, permission_waits, permission_wait_ms, state_since, timeline_count
 `
 
+type SessionEvent = NormalizedEvent & { sessionPk: string }
+
 export interface RecorderDependencies {
   database: SqliteStore
   searchIndex: SessionSearchIndex
@@ -93,12 +95,10 @@ export class HistoryRecorder {
   /** 回傳 false 代表重複、過時或不該記錄的事件，資料庫沒有任何改動。 */
   recordEvent(event: AgentStatusEvent, petId: string, receivedAt: number): boolean {
     const { database, now, localDate } = this.deps
-    const input = normalizeEvent(event, petId, receivedAt, now, localDate)
-    if (!input) return false
+    const normalized = normalizeEvent(event, petId, receivedAt, now, localDate)
+    if (!normalized) return false
     return database.transaction(() => {
-      const previous = readSession(database.prepare(`
-        SELECT ${SESSION_COLUMNS} FROM sessions WHERE session_pk = ?
-      `).get(input.sessionPk))
+      const { input, previous } = this.resolveSession(normalized)
       const successAlreadyRecorded = input.state === 'success' && Boolean(database.prepare(`
         SELECT event_id FROM events
         WHERE agent_id = ? AND session_id = ? AND project_id = ? AND pet_id = ? AND state = 'success'
@@ -115,7 +115,22 @@ export class HistoryRecorder {
     })
   }
 
-  private insertEvent(input: NormalizedEvent, reduction: EventReduction): boolean {
+  // 工作階段屬於它開始時的專案：後來換了資料夾，事件與統計仍記在同一筆、同一個專案。
+  private resolveSession(normalized: NormalizedEvent): { input: SessionEvent; previous: SessionState | null } {
+    const select = this.deps.database.prepare(`SELECT ${SESSION_COLUMNS} FROM sessions WHERE session_pk = ?`)
+    for (const sessionPk of normalized.sessionPks) {
+      const previous = readSession(select.get(sessionPk))
+      if (!previous) continue
+      const moved = previous.projectId !== normalized.projectId
+      return {
+        input: { ...normalized, sessionPk, projectId: previous.projectId, project: moved ? undefined : normalized.project },
+        previous,
+      }
+    }
+    return { input: { ...normalized, sessionPk: normalized.sessionPks[0]! }, previous: null }
+  }
+
+  private insertEvent(input: SessionEvent, reduction: EventReduction): boolean {
     const { database } = this.deps
     if (input.isHeartbeat) {
       if (reduction.activeDeltaMs > 0) {
@@ -173,7 +188,7 @@ export class HistoryRecorder {
     )) > 0
   }
 
-  private writeSession(input: NormalizedEvent, { session: next }: EventReduction, previous: SessionState | null): void {
+  private writeSession(input: SessionEvent, { session: next }: EventReduction, previous: SessionState | null): void {
     const { database, searchIndex } = this.deps
     const { sessionPk, adapterId, agentId, occurredAt, state } = input
     if (!previous) {
@@ -190,7 +205,7 @@ export class HistoryRecorder {
         sessionPk,
         adapterId,
         agentId,
-        input.sessionIdHash,
+        sessionPk.slice(sessionPk.lastIndexOf(':') + 1),
         input.projectId,
         input.petId,
         occurredAt,
@@ -250,7 +265,7 @@ export class HistoryRecorder {
     }
   }
 
-  private appendTimeline({ sessionPk, occurredAt, state, toolName }: NormalizedEvent, seq: number): void {
+  private appendTimeline({ sessionPk, occurredAt, state, toolName }: SessionEvent, seq: number): void {
     const { database } = this.deps
     database.prepare(`
       INSERT OR REPLACE INTO session_timeline(session_pk, seq, occurred_at, state, tool_name)

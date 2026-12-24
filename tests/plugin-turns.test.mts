@@ -480,3 +480,23 @@ test('OpenCode: each prompt is its own turn, stopping interrupts, and one killed
   h.send(28_810, 'idle', 'session.status')
   assert.deepEqual(h.turns().slice(4), [['interrupted', 70, 75], ['success', 28_800, 28_810]])
 })
+
+// 識別碼取自真的 Codex 0.180.0 與 Claude Code 2.1.357：執行中補送的提示沿用同一個 turn_id／prompt_id。
+test('a prompt sent into a running turn joins it, and only a new turn id starts another turn', () => {
+  for (const agent of [CODEX, CLAUDE]) {
+    const h = harness(agent)
+    h.send(0, 'thinking', 'UserPromptSubmit', { turnId: 't1' })
+    h.send(1, 'tool-running', 'PreToolUse', { turnId: 't1' })
+    h.send(3, 'thinking', 'UserPromptSubmit', { turnId: 't1' })
+    h.send(6, 'success', 'Stop', { turnId: 't1' })
+    h.send(20, 'thinking', 'UserPromptSubmit', { turnId: 't2' })
+    h.send(25, 'thinking', 'UserPromptSubmit', { turnId: 't3' })
+    h.send(30, 'success', 'Stop', { turnId: 't3' })
+    assert.deepEqual(h.turns(), [['success', 0, 6], ['interrupted', 20, 20], ['success', 25, 30]], agent.source)
+  }
+  const joinedLate = harness(CODEX)
+  joinedLate.send(1, 'tool-running', 'PreToolUse', { turnId: 't1' })
+  joinedLate.send(3, 'thinking', 'UserPromptSubmit', { turnId: 't1' })
+  joinedLate.send(6, 'success', 'Stop', { turnId: 't1' })
+  assert.deepEqual(joinedLate.turns(), [['success', null, 6]], 'the app was started in the middle of the turn')
+})

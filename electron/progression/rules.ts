@@ -6,6 +6,7 @@ import {
   XP_RULES,
 } from '#shared/types/progression.ts'
 import { previousLocalDate } from '#shared/utils/local-date.ts'
+import { sessionScopes } from '#shared/utils/session-key.ts'
 
 // history 的 session 活躍時長也用這個值截斷間隔，兩邊算出的時間才對得上。
 export const MAX_ACTIVE_GAP_MS = 5 * 60 * 1000
@@ -32,14 +33,14 @@ export interface AwardFact {
   metadata?: Record<string, unknown>
 }
 
-export function activitySessionKey(event: AgentStatusEvent, petId: string): string {
-  const routeKey = event.projectId || petId
-  return `${event.source}:${event.sessionId}:${routeKey}:${petId}`.slice(0, MAX_SESSION_KEY_LENGTH)
+export function activitySessionKeys(event: AgentStatusEvent, petId: string): string[] {
+  return sessionScopes(event.sessionId, event.projectId || petId, petId)
+    .map(scope => `${event.source}:${event.sessionId}:${scope}:${petId}`.slice(0, MAX_SESSION_KEY_LENGTH))
 }
 
-// The project route keeps identical session IDs from two workspaces from suppressing each other's XP.
-export function completionSessionKey(event: AgentStatusEvent): string {
-  return `${event.source}:${event.sessionId}:${event.projectId ?? 'unbound'}`.slice(0, MAX_SESSION_KEY_LENGTH)
+export function completionSessionKeys(event: AgentStatusEvent): string[] {
+  return sessionScopes(event.sessionId, event.projectId ?? 'unbound', 'unbound')
+    .map(scope => `${event.source}:${event.sessionId}:${scope}`.slice(0, MAX_SESSION_KEY_LENGTH))
 }
 
 export function advanceActivity(previous: SessionActivity | null, state: unknown, occurredAt: number): SessionActivity {

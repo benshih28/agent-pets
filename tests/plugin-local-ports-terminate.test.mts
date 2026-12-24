@@ -218,6 +218,18 @@ test('the protected registry is case-insensitive, ignores .exe and matches prefi
   assert.deepEqual(localPortProcessInfo('Docker Desktop.exe', 80), { via: 'container', knownService: null })
 })
 
+test('the ssh that forwards Lima ports cannot be ended, a tunnel the user opened can', async () => {
+  for (const [title, expected] of [
+    ['ssh: /Users/me/.colima/_lima/colima/ssh.sock [mux]', { ok: false, error: 'process_protected' }],
+    ['ssh: /Users/me/.ssh/cm-host [mux]', { ok: true, value: { result: 'terminated' } }],
+    ['ssh', { ok: true, value: { result: 'terminated' } }],
+  ] as const) {
+    const harness = setup({ entries: [entry({ processName: 'ssh', ...localPortProcessInfo('ssh', 5173, title) })] })
+    assert.deepEqual(await terminate(harness, await idOf(harness, 5173)), expected, title)
+    assert.equal(harness.signals.length, expected.ok ? 1 : 0, title)
+  }
+})
+
 test('a stale claim after pid reuse (different startedAt) is entry_stale and never signals', async () => {
   const harness = setup()
   const id = await idOf(harness, 5173)

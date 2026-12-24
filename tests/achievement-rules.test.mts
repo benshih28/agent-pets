@@ -18,7 +18,8 @@ test('live and reconciled facts of the same session share one dedupe key', () =>
     { petId: 'wolf', source: 'claude', sessionId: 's', adapterId: 'claude', completedAt: 1 },
     0, () => 0, calendar,
   )
-  assert.equal(reconciled?.completion.sessionKey, live?.sessionKey)
+  assert.ok(live)
+  assert.deepEqual(reconciled?.completion.sessionKeys, live.sessionKeys)
   assert.equal(planReconciled(
     { petId: 'wolf', source: 'claude', sessionId: 's', adapterId: 'claude', completedAt: 1 },
     2, () => 0, calendar,

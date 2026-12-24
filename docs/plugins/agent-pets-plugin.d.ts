@@ -571,6 +571,7 @@ export interface AgentPetsPluginApi {
   storage: {
     /**
      * Read one JSON-compatible value from this plugin's private storage. Requires permissions.storage.
+     * `disabled` can be temporary: the storage file could not be read just now. Try again later.
      * Rejects: invalid_request, too_large, disabled, not_permitted. Example: `const result = await api.storage.get('etag')`
      */
     get(key: string): Promise<{ found: boolean; value: unknown }>

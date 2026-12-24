@@ -11,13 +11,15 @@ const props = withDefaults(defineProps<{
 })
 
 const model = defineModel<boolean>({ required: true })
-const helpId = `toggle-${useId()}-help`
+const uid = useId()
+const labelId = `toggle-${uid}-label`
+const helpId = `toggle-${uid}-help`
 </script>
 
 <template>
   <label class="toggle-row" :class="{ disabled }">
     <span class="copy">
-      <span class="label">{{ label }}</span>
+      <span :id="labelId" class="label">{{ label }}</span>
       <span v-if="help" :id="helpId" class="help">{{ help }}</span>
     </span>
     <span class="switch">
@@ -26,6 +28,7 @@ const helpId = `toggle-${useId()}-help`
         type="checkbox"
         role="switch"
         :aria-label="ariaLabel"
+        :aria-labelledby="ariaLabel ? undefined : labelId"
         :disabled="disabled"
         :aria-describedby="props.help ? helpId : undefined"
       />

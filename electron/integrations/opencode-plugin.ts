@@ -126,7 +126,7 @@ function setState(sessionId, state, toolName, originalEvent, projectPath) {
 
 function promptOf(sessionId) {
   const key = sessionId || 'unknown';
-  const prompt = sessionPrompts.get(key) || { waiting: false, running: false };
+  const prompt = sessionPrompts.get(key) || { waiting: false, running: false, finished: false };
   sessionPrompts.delete(key);
   sessionPrompts.set(key, prompt);
   if (sessionPrompts.size > MAX_SESSION_STATES) sessionPrompts.delete(sessionPrompts.keys().next().value);
@@ -141,13 +141,25 @@ function setBusy(sessionId, originalEvent, projectPath) {
   prompt.waiting = false;
   if (!starts) return setState(sessionId, 'thinking', undefined, originalEvent, projectPath);
   prompt.running = true;
+  prompt.finished = false;
   sessionStates.delete(sessionId || 'unknown');
   setState(sessionId, 'thinking', undefined, 'chat.message', projectPath);
 }
 
+// Idle does not say how the turn ended. OpenCode itself ends a turn on a completed reply that asks for no more tools.
+function noteReply(info) {
+  if (!info || info.role !== 'assistant') return;
+  promptOf(info.sessionID).finished = Boolean(info.time && info.time.completed) && !info.error && !info.summary
+    && info.finish !== 'tool-calls' && info.finish !== 'unknown';
+}
+
+// A stopped session drops its queued prompts; only a prompt sent just as a turn finishes still runs.
 function setStopped(sessionId, state, originalEvent, projectPath) {
-  promptOf(sessionId).running = false;
-  setState(sessionId, state, undefined, originalEvent, projectPath);
+  const prompt = promptOf(sessionId);
+  const interrupted = prompt.running && !prompt.finished;
+  if (interrupted || !prompt.running) prompt.waiting = false;
+  prompt.running = false;
+  setState(sessionId, state, undefined, interrupted && state === 'idle' ? 'session.aborted' : originalEvent, projectPath);
 }
 
 function permissionPost(pathname, value) {
@@ -313,6 +325,9 @@ const DesktopPetPlugin = async ({ client, project, directory }) => {
       case 'session.created':
       case 'session.updated':
         rememberChildSession(event.properties.info);
+        break;
+      case 'message.updated':
+        noteReply(event.properties.info);
         break;
       case 'permission.updated':
       case 'permission.asked':

@@ -12,7 +12,9 @@ const props = withDefaults(defineProps<{
 
 const model = defineModel<boolean>({ required: true })
 
-const helpId = `checkbox-${useId()}-help`
+const uid = useId()
+const labelId = `checkbox-${uid}-label`
+const helpId = `checkbox-${uid}-help`
 const describedBy = computed(() => (props.help ? helpId : undefined))
 </script>
 
@@ -23,12 +25,13 @@ const describedBy = computed(() => (props.help ? helpId : undefined))
         v-model="model"
         type="checkbox"
         :disabled="disabled"
+        :aria-labelledby="labelId"
         :aria-describedby="describedBy"
       />
       <span class="box"><Icon name="check" :size="12" /></span>
     </span>
     <span class="copy">
-      <span class="label">{{ label }}</span>
+      <span :id="labelId" class="label">{{ label }}</span>
       <span v-if="help" :id="helpId" class="help">{{ help }}</span>
     </span>
   </label>

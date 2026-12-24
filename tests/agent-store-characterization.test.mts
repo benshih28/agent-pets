@@ -126,7 +126,7 @@ const EXPECTED_STATE = [
   'achievementUnlock', 'achievements', 'achievementsEnabled', 'activePetId', 'activeSessions', 'activityBubbleActive',
   'activityBubbleEnabled', 'activityText', 'ambientActive', 'ambientEnabled', 'bubbleActive', 'bubbleEnabled',
   'captureExclusionEnabled', 'claudePermissionRespondEnabled', 'claudePermissionWaitSeconds',
-  'completionMarkersEnabled', 'currentState', 'defaultPetId',
+  'completionMarkersEnabled', 'currentState', 'currentStateSince', 'defaultPetId',
   'desktopPreferencesReady', 'desktopVisibilityCapabilities', 'dndEnabled', 'edgeModeEnabled', 'familyLines',
   'familyPetIds', 'fullscreenAutoHideEnabled', 'hasQuotaCapableSessions', 'hasSuccessSessions',
   'highestPrioritySession', 'isDragging', 'isMultiPet', 'launchAtStartup', 'launchAtStartupStatus',
@@ -471,6 +471,7 @@ test('stateChangedAt moves only on a real state transition, never on repeats or 
   store.handleEvent(event('a', 'thinking', { timestamp: 2_000 }))
   assert.equal(store.sessionByKey('claude:a')?.stateChangedAt, 1_000)
   assert.equal(store.sessionByKey('claude:a')?.lastSeenAt, 2_000)
+  assert.equal(store.currentStateSince, 1_000, 'how long the pet has waited is not reset by a repeat')
   store.handleEvent(event('a', 'tool-running', { timestamp: 3_000, toolName: 'Bash' }))
   store.handleEvent(event('a', 'tool-running', { timestamp: 4_000, toolName: 'Read' }))
   assert.equal(store.sessionByKey('claude:a')?.stateChangedAt, 3_000)

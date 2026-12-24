@@ -247,7 +247,9 @@ function preview(cue: SoundCue): void {
 }
 
 .permission-audit-list code {
+  min-width: 0;
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  overflow-wrap: anywhere;
 }
 
 .permission-audit-time {

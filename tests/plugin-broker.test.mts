@@ -503,6 +503,17 @@ test('storage.get never reads inherited Object.prototype members after writes', 
   }
 })
 
+test('storage that could not be read once is read again on the next call', async t => {
+  const h = createHarness(t)
+  const directory = path.join(h.userDataDirectory, 'plugins', 'sample', 'data')
+  fs.mkdirSync(directory)
+  fs.writeFileSync(path.join(directory, 'storage.json'), JSON.stringify({ key: 'kept' }))
+  const get = (id: string) => h.broker.handle('sample', request(id, 'storage.get', ['key']))
+  const blocked = await withFsFailure('openSync', target => target.includes('storage.json'), () => get('1'), 'EACCES')
+  assert.match(JSON.stringify(blocked), /disabled/)
+  assert.match(JSON.stringify(get('2')), /"value":"kept"/)
+})
+
 test('storage that failed to write is written when the broker shuts down', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const h = createHarness(t)

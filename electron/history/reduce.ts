@@ -2,6 +2,7 @@
 import { AGENT_STATE_POLICY, AGENT_STATES, type AgentState, type AgentStateHistoryOutcome, type AgentStatusEvent, isIntegrationTestEvent, isRunningState } from '#shared/types/agent.ts'
 import { HISTORY_TERMINAL_STATES, type HistoryTokenQuality, type HistoryTokenUsageRecord } from '#shared/types/history.ts'
 import { isOpaqueId256, isProjectId } from '#shared/types/id-patterns.ts'
+import { sessionScopes } from '#shared/utils/session-key.ts'
 import { MAX_SESSION_ID_LENGTH } from '../event-normalizer.ts'
 import { MAX_ACTIVE_GAP_MS } from '../progression/rules.ts'
 import type { DailyFact, DailyKey, TokenFact } from './aggregates.ts'
@@ -9,7 +10,7 @@ import {
   LOCAL_USAGE_PET_ID,
   digest,
   eventTokenUsage,
-  historySessionHash,
+  historySessionPk,
   isHeartbeatEvent,
   mergeTokenQuality,
   safeCount,
@@ -26,7 +27,7 @@ export type StoredSessionFinalState = 'success' | 'error' | 'cancelled' | 'open'
 const MAX_PERMISSION_WAIT_MS = 6 * 60 * 60 * 1000
 
 // 結局描述最近一輪：Claude Code 與 Codex 每輪結束都送 success／error，新提示又讓同一個 session 再度進行，
-// 所以工作中或等待中的狀態會重新開啟 session，idle 則保留這一輪的結局。
+// 所以工作中或等待中的狀態會重新開啟 session，idle 則保留這一輪的結局；離線只取消還沒結束的那一輪。
 const HISTORY_OUTCOME_BY_STATE: ReadonlyMap<string, AgentStateHistoryOutcome> = new Map(
   AGENT_STATES.map(state => [state, AGENT_STATE_POLICY[state].historyOutcome]),
 )
@@ -36,7 +37,8 @@ export function nextFinalState(
   state: AgentState,
 ): StoredSessionFinalState {
   const outcome = HISTORY_OUTCOME_BY_STATE.get(state) ?? 'keep'
-  return outcome === 'keep' ? previous ?? 'open' : outcome
+  if (outcome === 'keep') return previous ?? 'open'
+  return outcome === 'cancelled' && previous && previous !== 'open' ? previous : outcome
 }
 
 /** sessions 列中推進狀態需要的部分。 */
@@ -69,8 +71,8 @@ export interface NormalizedEvent {
   agentId: string
   externalId: string
   projectId: string
-  sessionIdHash: string
-  sessionPk: string
+  /** sessions 列可能的鍵，見 sessionScopes。 */
+  sessionPks: readonly string[]
   occurredAt: number
   receivedAt: number
   state: AgentState
@@ -98,8 +100,6 @@ export function normalizeEvent(
   const projectId = isProjectId(event.projectId)
     ? event.projectId
     : event.project ? digest(event.project) : ''
-  // A CLI may reuse a session ID in different workspaces; the project ID keeps their aggregates isolated (empty ID preserves the legacy key).
-  const sessionIdHash = historySessionHash(adapterId, agentId, externalId, projectId)
   const occurredAt = Number.isFinite(event.timestamp) ? Math.min(event.timestamp, receivedAt) : receivedAt
   const state = event.state
   const usage = eventTokenUsage(event)
@@ -110,8 +110,7 @@ export function normalizeEvent(
     agentId,
     externalId,
     projectId,
-    sessionIdHash,
-    sessionPk: `${adapterId}:${agentId}:${sessionIdHash}`,
+    sessionPks: sessionScopes(externalId, projectId, '').map(scope => historySessionPk(adapterId, agentId, externalId, scope)),
     occurredAt,
     receivedAt: Number.isFinite(receivedAt) ? receivedAt : now(),
     state,

@@ -59,7 +59,7 @@ onBeforeUnmount(() => { if (slowTimer) clearTimeout(slowTimer) })
       <img v-if="pluginIconUrl(panelViewPlugin)" :src="pluginIconUrl(panelViewPlugin) ?? ''" alt="" @error="hidePluginIcon(panelViewPlugin.id)" />
       <span v-else class="plugin-panel-view-icon" aria-hidden="true"><Icon name="plugin" :size="16" /></span>
       <div class="plugin-panel-view-title">
-        <strong ref="headingRef" tabindex="-1">{{ title }}</strong>
+        <strong ref="headingRef" tabindex="-1" :title="title">{{ title }}</strong>
         <span>
           {{ name }} · {{ t('pluginVersion', { version: panelViewPlugin.currentVersion }) }}
         </span>

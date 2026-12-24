@@ -2,6 +2,7 @@ import { evaluateAchievements, type AchievementUnlock } from '#shared/types/achi
 import type { ProgressionSnapshot } from '#shared/types/progression.ts'
 import type { AgentStatusEvent } from '#shared/types/agent.ts'
 import { MAX_TOKEN_COUNT } from '../event-normalizer.ts'
+import { storedKey } from '#shared/utils/session-key.ts'
 import { asInteger, changedCount, type SchemaStep, type SqliteStore } from '../storage/sqlite.ts'
 import {
   evaluationContext,
@@ -308,11 +309,13 @@ export class AchievementTables {
 
   /** 寫入一次完成；session_key 已存在時什麼都不動。 */
   private addCompletion(fact: CompletionFact): boolean {
+    const known = this.database.prepare('SELECT 1 FROM completed_sessions WHERE session_key = ?')
+    const sessionKey = storedKey(fact.sessionKeys, key => known.get(key) !== undefined)
     const inserted = changedCount(this.database.prepare(`
       INSERT OR IGNORE INTO completed_sessions(
         session_key, pet_id, local_date, adapter_id, completed_at
       ) VALUES (?, ?, ?, ?, ?)
-    `).run(fact.sessionKey, fact.petId, fact.localDate, fact.adapterId, fact.completedAt)) > 0
+    `).run(sessionKey, fact.petId, fact.localDate, fact.adapterId, fact.completedAt)) > 0
     if (!inserted) return false
     this.bumpCounters(fact.petId, 1, 0, 0, 0)
     this.database.prepare(`

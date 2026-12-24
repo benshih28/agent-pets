@@ -97,6 +97,10 @@ export function sanitizeExecutablePath(raw: string | null | undefined): string |
   return Array.from(cleaned).slice(0, MAX_PATH_CODE_POINTS).join('')
 }
 
+// lsof 在 C 語系把非 ASCII 位元組印成 \xNN；截斷可能切在一個字的中間。
+const LSOF_ESCAPES = /(?:\\x[0-9a-f]{2})+/g
+const decodeLsofEscapes = (escaped: string): string => Buffer.from(escaped.replaceAll('\\x', ''), 'hex').toString('utf8').replace(/\ufffd+$/, '')
+
 export function parseLsof(stdout: string): SocketRecord[] {
   const records: SocketRecord[] = []
   let pid: number | null = null
@@ -116,7 +120,7 @@ export function parseLsof(stdout: string): SocketRecord[] {
         break
       }
       case 'c':
-        name = value
+        name = value.replace(LSOF_ESCAPES, decodeLsofEscapes)
         break
       case 'f':
         current = null

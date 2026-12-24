@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // 打包版冒煙測試：正式打包的 app 固定使用 17373–17375，只在沒有其他 Agent Pets 的機器（CI runner）上跑。
-// 用法：ci-packaged-smoke.mjs (--unpacked <release 子目錄> | --nsis <安裝檔> | --dmg <映像檔>) [--tolerate-quit-hang]
+// 用法：ci-packaged-smoke.mjs (--unpacked <release 子目錄> | --nsis <安裝檔> | --portable <可攜版> | --dmg <映像檔>) [--tolerate-quit-hang]
 import { spawn, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { evaluateIn, listTargets } from './lib/cdp.mjs'
 import { findBusyPort, freePort, guard, isPortFree, requireDisposableMachine, ROOT_PREFIX, sleep, startProcess } from './lib/isolated-app.mjs'
@@ -46,7 +46,7 @@ function tool(file, args, options = {}) {
   return result.stdout
 }
 
-/** 回傳 { executable, resources }；安裝類來源會把還原動作放進 cleanups。 */
+/** 回傳 { executable, resources }；resources 是函式時，啟動後才找得到。安裝類來源會把還原動作放進 cleanups。 */
 const SOURCES = {
   '--unpacked': directory => {
     if (isMac) return macBundle(join(directory, `${PRODUCT}.app`))
@@ -74,6 +74,27 @@ const SOURCES = {
       },
     })
     return { executable, resources: join(target, 'resources') }
+  },
+  '--portable': executable => {
+    if (!isWindows) fail('--portable needs Windows')
+    // 可攜版啟動時才把自己解壓到暫存目錄，結束後刪掉；指定目錄才找得到，也才驗得到有沒有留下東西。
+    const temporary = join(root, 'portable')
+    mkdirSync(temporary)
+    const extracted = () => readdirSync(temporary, { recursive: true }).map(String)
+    return {
+      executable,
+      environment: { TEMP: temporary, TMP: temporary },
+      resources() {
+        const archive = extracted().find(file => basename(file) === 'app.asar')
+        if (!archive) fail(`the portable app did not extract itself into ${temporary}`)
+        return join(temporary, dirname(archive))
+      },
+      afterQuit() {
+        const left = extracted().filter(file => basename(file) === 'app.asar')
+        if (left.length > 0) fail(`the portable app left ${left.join(', ')} behind`)
+        ok('the portable app removed what it had extracted')
+      },
+    }
   },
   '--dmg': image => {
     if (!isMac) fail('--dmg needs macOS')
@@ -151,18 +172,19 @@ function runHook(hook, payload, env) {
   })
 }
 
-async function smoke({ executable, resources }) {
+async function smoke({ executable, resources, environment = {}, afterQuit = () => {} }) {
   if (!existsSync(executable)) fail(`${executable} does not exist`)
-  checkKoffiBinary(resources)
+  if (typeof resources === 'string') checkKoffiBinary(resources)
   const eventPort = DEFAULT_LOCAL_PORTS.event
   const debugPort = await freePort()
   const busy = await findBusyPort([...Object.values(DEFAULT_LOCAL_PORTS), debugPort])
   if (busy !== null) fail(`port ${busy} is already in use; the packaged app cannot be tested on this machine`)
-  const env = appEnvironment()
+  const env = { ...appEnvironment(), ...environment }
   run = startProcess(executable, [`--remote-debugging-port=${debugPort}`, `--user-data-dir=${userData}`], { cwd: root, env })
   const wait = (description, probe, ms = TIMEOUT_MS) => run.waitFor(description, probe, { timeoutMs: ms })
 
   await wait('pet renderer', async () => (await listTargets(debugPort).catch(() => [])).some(pageTarget('')))
+  if (typeof resources === 'function') checkKoffiBinary(resources())
   const bridge = await wait('preload bridge', () => evaluateIn(debugPort, pageTarget(''),
     `typeof window.electronAPI?.quitApp === 'function' && Object.keys(window.electronAPI).length`).catch(() => null))
   ok(`preload bridge exposes ${bridge} members on agent-pets://app`)
@@ -211,6 +233,7 @@ async function smoke({ executable, resources }) {
   }
   if (outcome.code !== 0) fail(`app exited with code ${outcome.code ?? outcome.signal}`)
   ok('app quit cleanly (exit 0)')
+  afterQuit()
 }
 
 function printLogs() {

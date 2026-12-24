@@ -61,7 +61,7 @@
   "onboarding.installSummary": "{ok} 個成功 · {failed} 個失敗",
   "onboarding.backupMade": "原設定已備份到 {path}。",
   "onboarding.restartOpenCode": "請重新啟動 OpenCode。",
-  "onboarding.restartCodex": "請重新啟動 Codex，然後執行任何一個提示；寵物就會開始顯示狀態。",
+  "onboarding.restartCodex": "請重新啟動 Codex；它會提示「Hooks need review」，請選「Trust all and continue」，沒有信任的 hook 不會執行。然後執行任何一個提示，寵物就會開始顯示狀態。",
   "onboarding.restartClaudeCode": "請重新啟動 Claude Code（CLI 與 Desktop 皆需要）。",
   "onboarding.errorConfigUnparseable": "{path} 不是有效的 JSON（不支援註解或結尾逗號），所以 Agent Pets 沒有修改它。請修正後再試。",
   "onboarding.errorConfigUnsafe": "{path} 不是一般檔案，所以沒有修改。",

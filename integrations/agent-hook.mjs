@@ -241,6 +241,12 @@ function agentScope(payload) {
   return typeof payload?.agent_id === 'string' && payload.agent_id ? toIdentifier('', payload.agent_id) : 'main'
 }
 
+// Codex 送 turn_id，Claude Code 送 prompt_id。
+function turnIdentifier(payload) {
+  const value = payload?.turn_id ?? payload?.prompt_id
+  return typeof value === 'string' && IDENTIFIER_PATTERN.test(value) ? value : undefined
+}
+
 // 用 node:http 而不是 fetch：fetch 第一次呼叫的初始化在忙碌的機器上就可能吃掉好幾百毫秒。
 function postLocal(url, headers, payload, { answerMs, readAnswer }) {
   const body = JSON.stringify(payload)
@@ -457,6 +463,7 @@ async function main() {
     toolName,
     host: hostHints(),
     subagent: agentScope(payload) !== 'main' || undefined,
+    turnId: turnIdentifier(payload),
   }
 
   const isClaude = source.startsWith('claude')

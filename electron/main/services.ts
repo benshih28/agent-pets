@@ -19,6 +19,7 @@ import { initialPetWindowSize } from '#shared/utils/pet-window-size.ts'
 import { AchievementStore } from '../achievements.ts'
 import { createAgentAdapterOperations } from '../agent-adapter-operations.ts'
 import { createAgentAdapterRegistry } from '../agent-adapter.ts'
+import { endedSessions } from '../agent-session-processes.ts'
 import { agentConfigEnvReady, currentAgentConfigDirs } from '../agent-config-dirs.ts'
 import { withAnswerableClaudeNotice } from '../claude-permission-notice.ts'
 import { DesktopNotificationService } from '../desktop-notifications.ts'
@@ -489,6 +490,7 @@ export function createMainServices(options: MainServicesOptions) {
       hasTranscript: familyHasTranscript,
       locate: locateTranscript,
       probe: probeTranscript,
+      endedSessions,
       onTurnEnd: turns.end,
     },
     normalize: normalizeEvent,

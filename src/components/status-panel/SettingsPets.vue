@@ -250,8 +250,8 @@ function projectPetStatusLabel(status: 'unbound' | 'bound' | 'missing-pet'): str
               @keydown="onPetKeydown"
             >
               <span class="pet-copy">
-                <span class="pet-name">{{ pet.displayName }}</span>
-                <small v-if="pet.pluginSkin" class="pet-plugin-source">{{ t('pluginPetFromPlugin', { name: pet.pluginSkin.pluginName }) }}</small>
+                <span class="pet-name" :title="pet.displayName">{{ pet.displayName }}</span>
+                <small v-if="pet.pluginSkin" class="pet-plugin-source" :title="t('pluginPetFromPlugin', { name: pet.pluginSkin.pluginName })">{{ t('pluginPetFromPlugin', { name: pet.pluginSkin.pluginName }) }}</small>
               </span>
             </button>
             <span class="pet-actions">

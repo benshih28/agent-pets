@@ -82,17 +82,11 @@ function toggle(): void {
 }
 
 .chip-label {
-  overflow: hidden;
   font-size: var(--font-body-sm, var(--font-xs));
   font-weight: var(--weight-medium);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .chip-state {
-  overflow: hidden;
   font-size: var(--font-label, var(--font-xs));
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 </style>

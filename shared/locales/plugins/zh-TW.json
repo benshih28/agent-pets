@@ -45,6 +45,7 @@
   "plugins.targetPetHelp": "只影響這個插件的通知氣泡與寵物反應；預設為主要寵物。",
   "plugins.technicalDetails": "技術細節",
   "plugins.retry": "重試",
+  "plugins.errorNamed": "{name}：{error}",
   "plugins.commandSentNamed": "已向 {name} 送出「{command}」。",
   "plugins.commandRunning": "執行中…",
   "plugins.installSucceededGlobalOff": "已安裝 {name}。插件目前全域停用，啟用後才會執行。",

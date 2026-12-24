@@ -84,8 +84,8 @@ export const PLUGIN_ERROR_COPY = {
 export interface PluginPanelFeedback {
   notify(input: PluginNotifyInput): number
   localizedError(code: string): string
-  /** 只帶錯誤碼與已清理的提示，不帶使用者輸入的值。 */
-  setError(code: string, retry?: () => void, diagnostic?: string): void
+  /** 只帶錯誤碼與已清理的提示，不帶使用者輸入的值；`subject` 是失敗的插件名稱。 */
+  setError(code: string, retry?: () => void, diagnostic?: string, subject?: string): void
   setStatus(text: string, action?: PluginToastAction): void
 }
 
@@ -98,10 +98,10 @@ export function createPluginPanelFeedback(
     return t(lookupOwn(PLUGIN_ERROR_COPY, code) ?? 'pluginActionFailed')
   }
 
-  function setError(code: string, retry?: () => void, diagnostic?: string): void {
+  function setError(code: string, retry?: () => void, diagnostic?: string, subject?: string): void {
     notify({
       tone: 'error',
-      text: localizedError(code),
+      text: subject ? t('plugins.errorNamed', { name: subject, error: localizedError(code) }) : localizedError(code),
       detail: diagnostic ? `${code}: ${diagnostic}` : code,
       action: retry ? { label: t('plugins.retry'), run: retry } : undefined,
     })

@@ -178,6 +178,13 @@ test('OpenCode child sessions are marked as subagents', async () => {
   assert.deepEqual(sent.map(({ body }) => [body.sessionId, body.subagent]), [['main', undefined], ['child', true], ['resumed', true]])
 })
 
+// OpenCode 在每一步都會更新助理訊息；完成的訊息一定排在 idle 之前。
+const reply = (sessionID: string, info: Record<string, unknown> = {}) => ({ event: { type: 'message.updated', properties: { sessionID, info: {
+  id: 'msg', sessionID, role: 'assistant', time: { created: 1, completed: 2 }, finish: 'stop', ...info,
+} } } })
+const replying = (sessionID: string) => reply(sessionID, { time: { created: 1 }, finish: undefined })
+const aborted = (sessionID: string) => ({ event: { type: 'session.error', properties: { sessionID, error: { name: 'MessageAbortedError' } } } })
+
 const prompts = (sent: CapturedRequest[]) => sent.map(({ body }) => `${body.state}:${body.originalEvent}`)
 
 test('an OpenCode prompt starts a turn once, when the session gets busy with it', async () => {
@@ -188,6 +195,7 @@ test('an OpenCode prompt starts a turn once, when the session gets busy with it'
     // 進行中再送的提示排進同一回合。
     await hooks['chat.message']!({ sessionID: 's1' })
     await hooks.event(busy('s1'))
+    await hooks.event(reply('s1'))
     await hooks.event(idle('s1'))
   })
   assert.deepEqual(prompts(sent), ['thinking:chat.message', 'idle:session.idle'])
@@ -207,6 +215,7 @@ test('a prompt sent while OpenCode compacts is still reported', async () => {
     await hooks.event(busy('s1'))
     await hooks['chat.message']!({ sessionID: 's1' })
     await hooks.event(busy('s1'))
+    await hooks.event(reply('s1'))
     await hooks.event(idle('s1'))
   })
   assert.deepEqual(prompts(sent), ['thinking:session.status', 'thinking:chat.message', 'idle:session.idle'])
@@ -220,4 +229,70 @@ test('a prompt sent while OpenCode waits for a permission does not hide the wait
     await hooks['chat.message']!({ sessionID: 's1' })
   })
   assert.equal(prompts(sent).at(-1), 'waiting-permission:permission.ask')
+})
+
+// 以下順序取自真的 OpenCode 1.19.6（`opencode serve` 加本機模型）。
+test('stopping a turn also drops its queued prompt, so a later shell command or compaction is not a turn', async () => {
+  for (const interrupted of [[aborted('s1'), idle('s1')], [idle('s1')]]) {
+    const sent = await runPlugin(async hooks => {
+      await hooks['chat.message']!({ sessionID: 's1' })
+      await hooks.event(busy('s1'))
+      await hooks.event(replying('s1'))
+      await hooks['chat.message']!({ sessionID: 's1' })
+      for (const input of interrupted) await hooks.event(input)
+      await hooks.event(busy('s1'))
+      await hooks.event(reply('s1', { finish: undefined }))
+      await hooks.event(idle('s1'))
+    })
+    assert.deepEqual(prompts(sent), ['thinking:chat.message', 'idle:session.aborted', 'thinking:session.status', 'idle:session.idle'])
+  }
+})
+
+test('stopping a shell command drops the prompt queued behind it', async () => {
+  const sent = await runPlugin(async hooks => {
+    await hooks.event(busy('s1'))
+    await hooks['chat.message']!({ sessionID: 's1' })
+    await hooks.event(reply('s1', { finish: undefined }))
+    await hooks.event(idle('s1'))
+    await hooks.event(busy('s1'))
+  })
+  assert.deepEqual(prompts(sent), ['thinking:session.status', 'idle:session.idle', 'thinking:session.status'])
+})
+
+test('a turn that goes idle without a finished reply was stopped, even when OpenCode reports no error', async () => {
+  const unfinished = {
+    'before the reply started': [],
+    'after an earlier turn finished': [reply('s1'), idle('s1'), 'prompt', busy('s1')],
+    'while the reply was streaming': [replying('s1')],
+    'between two steps': [reply('s1', { finish: 'tool-calls' })],
+    'after a finished reply, while answering the queued prompt': [reply('s1'), replying('s1')],
+    'with an error on the reply': [reply('s1', { error: { name: 'MessageAbortedError' } })],
+    'after compacting only': [reply('s1', { summary: true })],
+  }
+  for (const [name, inputs] of Object.entries(unfinished)) {
+    const sent = await runPlugin(async hooks => {
+      await hooks['chat.message']!({ sessionID: 's1' })
+      await hooks.event(busy('s1'))
+      for (const input of inputs) {
+        if (typeof input === 'string') await hooks['chat.message']!({ sessionID: 's1' })
+        else await hooks.event(input)
+      }
+      await hooks.event(idle('s1'))
+      await hooks.event(idle('s1'))
+    })
+    assert.equal(prompts(sent).at(-1), 'idle:session.aborted', name)
+  }
+})
+
+test('a finished reply is a finished turn, with or without a finish reason', async () => {
+  for (const finish of ['stop', 'length', undefined]) {
+    const sent = await runPlugin(async hooks => {
+      await hooks['chat.message']!({ sessionID: 's1' })
+      await hooks.event(busy('s1'))
+      await hooks.event(reply('s1', { finish: 'tool-calls' }))
+      await hooks.event(reply('s1', { finish }))
+      await hooks.event(idle('s1'))
+    })
+    assert.deepEqual(prompts(sent), ['thinking:chat.message', 'idle:session.idle'], String(finish))
+  }
 })

@@ -131,8 +131,9 @@ async function copy(): Promise<void> {
 
 .entries li {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--space-2);
+  gap: var(--space-1) var(--space-2);
   min-width: 0;
   padding: var(--space-1) var(--space-2);
   border-bottom: 1px solid var(--border-subtle);
@@ -150,13 +151,14 @@ time {
 }
 
 .technical {
-  flex: 0 0 auto;
   color: var(--text-muted);
   font-size: var(--font-xs);
+  overflow-wrap: anywhere;
 }
 
 .message {
   min-width: 0;
+  flex: 1 1 0;
   overflow-wrap: anywhere;
   color: var(--text-secondary);
 }

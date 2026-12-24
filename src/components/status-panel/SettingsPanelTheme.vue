@@ -50,7 +50,7 @@ onMounted(() => { void refreshPanelThemeState() })
     <dl class="status-rows">
       <div v-for="row in rows" :key="row.mode" class="status-row">
         <dt>{{ t(PANEL_THEME_SLOT_KEYS[row.mode]) }}</dt>
-        <dd :data-testid="`panel-theme-status-${row.mode}`">{{ row.text }}</dd>
+        <dd :title="row.text" :data-testid="`panel-theme-status-${row.mode}`">{{ row.text }}</dd>
       </div>
     </dl>
     <div class="status-actions">

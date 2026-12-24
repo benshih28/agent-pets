@@ -41,6 +41,7 @@
    - 連線用的 port、`~/.desktop-pet` 與 token 檔名、header、`/v1/...` 路徑不用另外改：它們只寫在 `shared/types/local-wire.ts`，`electron/integrations/opencode-plugin.ts` 的模板以插值取用，hook 與 presentation MCP 腳本的字面值由 `tests/local-wire-contract.test.mts` 比對。
 5. 更新 `tests/agent-source-registry.test.mts` 裡固定的值。
 6. 在 `electron/transcript-turn-end.ts` 的 `TRANSCRIPT_FORMATS` 填上新家族（漏填會編譯失敗）：agent 會在本機寫對話紀錄檔、而且能從結尾看出回合已結束或被中斷時，提供「怎麼找檔案」與「怎麼判讀一筆紀錄」；沒有就填 `null`。agent 不保證會送結束事件，填了這一格，中斷後才能在幾秒內回到閒置，否則只能等狀態期限（`AGENT_STATE_POLICY` 的 `quiet`）。
+7. 在 `electron/agent-session-processes.ts` 的 `PROCESS_REGISTRIES` 填上新家族（漏填會編譯失敗）：agent 會在本機登記「哪個程序在跑哪個 session」時，提供檔名與判讀方式；沒有就填 `null`。填了這一格，agent 被強制結束後幾秒內就會轉離線，否則等狀態期限。目前只有 Claude Code 有（`<設定目錄>/sessions/<pid>.json`）。
 
 ## hook 與 plugin 的手動同步字面值
 

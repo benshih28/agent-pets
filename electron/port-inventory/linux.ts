@@ -60,9 +60,10 @@ async function captureLinux(context: CaptureContext): Promise<CaptureResult> {
   const processes = new Map<number, ProcessInfo>()
   await Promise.all(Array.from(pids).map(async pid => {
     const exe = await readOptional(() => context.procFs.readlink(`/proc/${pid}/exe`))
+    const title = (await readOptional(() => context.procFs.readFile(`/proc/${pid}/cmdline`)))?.split('\0', 1)[0] ?? null
     const ticks = bootTime === null ? null : parseProcStatStartTicks(await readOptional(() => context.procFs.readFile(`/proc/${pid}/stat`)) ?? '')
     const path = exe === null ? null : exe.replace(DELETED_EXE_SUFFIX, '')
-    processes.set(pid, { owned: true, name: path, startedAt: bootTime === null || ticks === null ? null : procStartedAtMs(bootTime, ticks), path })
+    processes.set(pid, { owned: true, name: path, startedAt: bootTime === null || ticks === null ? null : procStartedAtMs(bootTime, ticks), path, title })
   }))
   const sockets: CapturedSocket[] = []
   for (const socket of listening) {

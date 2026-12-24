@@ -18,6 +18,8 @@ export interface ProcessInfo {
   name: string | null
   startedAt: number | null
   path: string | null
+  /** argv[0]：程序可以隨時改寫，不能當成執行檔名稱。 */
+  title: string | null
 }
 
 export interface CapturedSocket extends SocketRecord {

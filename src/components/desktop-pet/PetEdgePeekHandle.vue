@@ -47,7 +47,7 @@ function expand(): void {
       <PetAnimation
         :state="store.currentState"
         :pet-id="store.activePetId"
-        :since="store.highestPrioritySession?.lastSeenAt"
+        :since="store.currentStateSince"
         autonomous-behavior="idle"
         :freeze="freeze"
         :low-fps="lowFps"

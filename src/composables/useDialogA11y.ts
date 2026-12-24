@@ -28,19 +28,31 @@ export interface DialogA11yOptions {
   initialFocus?: () => string | undefined
 }
 
+/** 焦點路徑上的一層；index 是它當時在父元素裡的位置。 */
+interface FocusStep {
+  el: HTMLElement
+  index: number
+}
+
+const DISABLED_GRACE_MS = 1_000
+const MULTI_CLICK_MS = 500
+const MULTI_CLICK_PX = 4
+
 interface OpenDialog {
   scope: HTMLElement
   container: HTMLElement
   options: DialogA11yOptions
   /** 開啟前的焦點和它的各層父元素：原元素不在了，就退到最近還在的一層。 */
-  restore: HTMLElement[]
+  restore: FocusStep[]
 }
 
 // 依開啟順序排列，只有最後一個可用。inert、按鍵、疊放順序與焦點都由它算出，對話框之間不必互相知道。
 const stack: OpenDialog[] = []
 let inerted: HTMLElement[] = []
-let lastFocused: HTMLElement | null = null
-let pressedOn: OpenDialog | undefined
+/** 最後拿到焦點的元素和它的各層父元素；使用者自己移開焦點後就是空的。 */
+let focused: FocusStep[] = []
+let graceTimer: ReturnType<typeof setTimeout> | undefined
+let press: { at: number; x: number; y: number; repeated: boolean; layer: OpenDialog | undefined } | undefined
 let tracking = false
 
 export function hasOpenDialog(): boolean {
@@ -54,13 +66,26 @@ function focusables(root: HTMLElement): HTMLElement[] {
 
 function takesFocus(el: HTMLElement): boolean {
   el.focus()
-  return document.activeElement === el
+  if (document.activeElement !== el) return false
+  noteFocus()
+  return true
+}
+
+/** 關閉對話框可能讓視窗縮小，瀏覽器就從 1 重新計數，所以也用螢幕座標與時間判斷。 */
+function continuesClicks(event: MouseEvent): boolean {
+  if (event.detail > 1 || !press) return event.detail > 1
+  return event.timeStamp - press.at < MULTI_CLICK_MS
+    && Math.abs(event.screenX - press.x) <= MULTI_CLICK_PX && Math.abs(event.screenY - press.y) <= MULTI_CLICK_PX
 }
 
 // 同一串連點只屬於它開始時的那一層：第一下開或關了對話框，第二下就不算，不管有沒有淡出動畫。
 function keepClicksOnOneLayer(event: MouseEvent): void {
-  if (event.detail <= 1) pressedOn = stack.at(-1)
-  else if (pressedOn !== stack.at(-1)) {
+  if (event.type === 'mousedown') {
+    const repeated = continuesClicks(event)
+    press = { at: event.timeStamp, x: event.screenX, y: event.screenY, repeated, layer: repeated && press ? press.layer : stack.at(-1) }
+  }
+  // detail 是 0 的 click 來自鍵盤或程式。
+  if (event.detail > 0 && press?.repeated && press.layer !== stack.at(-1)) {
     event.preventDefault()
     event.stopPropagation()
   }
@@ -71,15 +96,54 @@ function track(): void {
   tracking = true
   window.addEventListener('mousedown', keepClicksOnOneLayer, true)
   window.addEventListener('click', keepClicksOnOneLayer, true)
-  document.addEventListener('focusin', event => { lastFocused = event.target as HTMLElement })
+  document.addEventListener('focusin', noteFocus)
+  document.addEventListener('focusout', () => queueMicrotask(forgetReleasedFocus))
+  new MutationObserver(() => recoverFocus()).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled'] })
 }
 
-/** 觸發按鈕可能一按就因忙碌而停用，焦點早已掉回 body，所以要看最後一次的焦點。 */
-function focusPath(): HTMLElement[] {
-  const active = document.activeElement
-  const path: HTMLElement[] = []
-  for (let el = active && active !== document.body ? active as HTMLElement : lastFocused; el && el !== document.body; el = el.parentElement) path.push(el)
-  return [...path, document.body]
+function pathOf(element: HTMLElement): FocusStep[] {
+  const path: FocusStep[] = []
+  for (let el: HTMLElement | null = element; el && el !== document.body; el = el.parentElement) {
+    path.push({ el, index: Array.prototype.indexOf.call(el.parentElement?.children ?? [], el) })
+  }
+  return path
+}
+
+// 沒有焦點的視窗不會發出 focusin，所以開關對話框時也要自己讀一次。
+function noteFocus(): void {
+  if (!focusIsLost()) focused = pathOf(document.activeElement as HTMLElement)
+}
+
+const focusIsLost = () => !document.activeElement || document.activeElement === document.body
+
+function forgetReleasedFocus(): void {
+  const last = focused[0]?.el
+  if (focusIsLost() && last?.isConnected && !last.matches(':disabled')) focused = []
+}
+
+/** 焦點交給原本的元素；它被移除了就交給補上它位置的那一項，再不行就往外一層找。 */
+function focusNearest(waitForDisabled = true): boolean {
+  const top = stack.at(-1)
+  let removedAt = -1
+  for (const { el, index } of focused) {
+    const usable = el.isConnected && (!top || top.container.contains(el))
+    if (usable) {
+      const neighbours = removedAt < 0 ? [] : [el.children[removedAt], el.children[removedAt - 1]].filter(node => node instanceof HTMLElement)
+      if (takesFocus(el) || [...neighbours, el].some(node => focusables(node).some(takesFocus))) return true
+      // 多半只是忙碌：先等它恢復，不要馬上把焦點移到隔壁的按鈕上。
+      if (waitForDisabled && (el.matches(':disabled') || el.querySelector(':disabled'))) {
+        graceTimer ??= setTimeout(() => { graceTimer = undefined; recoverFocus(false) }, DISABLED_GRACE_MS)
+        return false
+      }
+    }
+    removedAt = el.isConnected ? -1 : index
+  }
+  return false
+}
+
+// 有焦點的元素被移除或停用時，瀏覽器會把焦點丟到 body。
+function recoverFocus(waitForDisabled = true): void {
+  if (focused.length && focusIsLost()) focusNearest(waitForDisabled)
 }
 
 function sync(): void {
@@ -138,15 +202,15 @@ function closeDialog(dialog: OpenDialog): void {
   const wasTop = stack.at(-1) === dialog
   stack.splice(stack.indexOf(dialog), 1)
   // 從這個對話框裡開的，改還原到開它之前的位置，關閉的先後就不影響結果。
-  for (const other of stack) if (dialog.scope.contains(other.restore[0])) other.restore = dialog.restore
+  for (const other of stack) if (dialog.scope.contains(other.restore[0]?.el ?? null)) other.restore = dialog.restore
   sync()
   // 淡出期間還在畫面上，但已經不能再按。
   dialog.scope.setAttribute('inert', '')
   const top = stack.at(-1)
   if (!top) window.removeEventListener('keydown', onKeydown)
   if (!wasTop) return
-  const restored = dialog.restore.some(el => el.isConnected && (!top || top.container.contains(el)) && (takesFocus(el) || focusables(el).some(takesFocus)))
-  if (!restored && top) focusInside(top)
+  focused = dialog.restore
+  if (!focusNearest() && top) focusInside(top)
 }
 
 export function useDialogA11y(options: DialogA11yOptions) {
@@ -156,7 +220,8 @@ export function useDialogA11y(options: DialogA11yOptions) {
 
   async function activate() {
     const mine = ++request
-    const restore = focusPath()
+    noteFocus()
+    const restore = focused
     await nextTick()
     const container = options.container.value
     const scope = options.scope.value

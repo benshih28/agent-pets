@@ -140,12 +140,10 @@ function decide(decision: PermissionDecisionValue): void {
 }
 
 .inline-permission-copy span {
-  overflow: hidden;
   font-size: var(--font-body-sm, var(--font-sm));
   line-height: 1.45;
   color: var(--text-secondary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .inline-permission-copy code {
@@ -176,7 +174,8 @@ function decide(decision: PermissionDecisionValue): void {
 }
 
 .inline-permission-details {
-  max-height: 12em;
+  /* 視窗矮時先縮指令區，允許與拒絕才不會掉到畫面外。 */
+  max-height: clamp(4.5em, 40vh - 120px, 12em);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
