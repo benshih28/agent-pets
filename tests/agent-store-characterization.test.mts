@@ -392,9 +392,10 @@ test('stale sweeps mark silent sessions offline and drop long-offline ones; pend
   const { store, tick } = open()
   store.handleEvent(event('quiet', 'thinking'))
   store.handleEvent(event('perm', 'waiting-permission'))
-  store.setPermissionRequests([permissionRequest('r1')])
+  const ofPerm = { agentId: 'claude', sessionId: 'perm' }
+  store.setPermissionRequests([permissionRequest('r1', ofPerm)])
   tick(SESSION_STALE_MS + 1)
-  store.setPermissionRequests([permissionRequest('r1', { expiresAt: Date.now() + 60_000 })])
+  store.setPermissionRequests([permissionRequest('r1', { ...ofPerm, expiresAt: Date.now() + 60_000 })])
   store.cleanupStale()
   assert.equal(store.sessionByKey('claude:quiet')?.state, 'offline')
   assert.equal(store.sessionByKey('claude:perm')?.state, 'waiting-permission')
@@ -919,4 +920,78 @@ test('disposing the store clears the presentation timer', () => {
   assert.equal(liveTimers(), 1)
   store.$dispose()
   assert.equal(liveTimers(), 0)
+})
+
+test('a pending permission only holds the session it belongs to', () => {
+  const { store } = open()
+  const lastSeenAt = Date.now() - 14 * 60_000
+  store.restoreSessionSnapshot(['asking', 'other'].map(sessionId => ({ source: 'claude', sessionId, state: 'waiting-permission', lastSeenAt })))
+  const now = lastSeenAt + 16 * 60_000
+  store.setPermissionRequests([permissionRequest('r1', { agentId: 'claude', sessionId: 'asking', receivedAt: now, expiresAt: now + 60_000 })])
+  const realNow = Date.now
+  Date.now = () => now
+  try { store.cleanupStale() } finally { Date.now = realNow }
+  assert.equal(store.sessionByKey('claude:asking')?.state, 'waiting-permission')
+  assert.equal(store.sessionByKey('claude:other')?.state, 'offline')
+})
+
+test('a restored snapshot shows the state the quiet time has already led to', () => {
+  const { store } = open()
+  const minutesAgo = (minutes: number) => Date.now() - minutes * 60_000
+  store.restoreSessionSnapshot([
+    { source: 'codex', sessionId: 'busy', state: 'thinking', lastSeenAt: minutesAgo(1) },
+    { source: 'codex', sessionId: 'quiet', state: 'thinking', lastSeenAt: minutesAgo(6) },
+    { source: 'codex', sessionId: 'gone', state: 'tool-running', lastSeenAt: minutesAgo(16) },
+  ])
+  assert.deepEqual(['busy', 'quiet', 'gone'].map(id => store.sessionByKey(`codex:${id}`)?.state), ['thinking', 'idle', 'offline'])
+})
+
+test('a session stays waiting until its last pending request is answered', async () => {
+  const { store } = open({ api: { decidePermission: async () => ({ ok: true }) } })
+  store.handleEvent(event('perm', 'waiting-permission'))
+  const ask = (requestId: string) => permissionRequest(requestId, { agentId: 'claude', sessionId: 'perm' })
+  store.setPermissionRequests([ask('r1'), ask('r2'), ask('r3')])
+  await store.decidePermission('r1', 'allow_once')
+  assert.equal(store.sessionByKey('claude:perm')?.state, 'waiting-permission')
+  store.setPermissionRequests([ask('r3')])
+  assert.equal(store.sessionByKey('claude:perm')?.state, 'waiting-permission')
+  store.setPermissionRequests([])
+  assert.equal(store.sessionByKey('claude:perm')?.state, 'idle')
+})
+
+test('a pending request shows its session as waiting, whether or not an event came with it and whichever loads first', () => {
+  for (const requestsFirst of [true, false]) {
+    const { store } = open()
+    const now = Date.now()
+    const load = [
+      () => { store.setPermissionRequests([permissionRequest('r1', { agentId: 'claude', sessionId: 'perm', receivedAt: now - 1_000, expiresAt: now + 60_000 })]) },
+      () => { store.restoreSessionSnapshot([{ source: 'claude', sessionId: 'perm', state: 'waiting-permission', lastSeenAt: now - 16 * 60_000 }]) },
+    ]
+    for (const step of requestsFirst ? load : load.reverse()) step()
+    assert.equal(store.sessionByKey('claude:perm')?.state, 'waiting-permission', String(requestsFirst))
+    assert.equal(store.sessionByKey('claude:perm')?.lastSeenAt, now - 1_000)
+    store.handleEvent(event('perm', 'tool-running'))
+    store.setPermissionRequests([])
+    assert.equal(store.sessionByKey('claude:perm')?.state, 'tool-running')
+    harness?.dispose()
+  }
+})
+
+test('answering a permission request does not restart the task clock', () => {
+  for (const withEvent of [true, false]) {
+    const { store, tick } = open()
+    const cues: string[] = []
+    store.onCue(cue => cues.push(cue))
+    store.handleEvent(event('perm', 'thinking', { originalEvent: 'UserPromptSubmit' }))
+    tick(4 * 60_000)
+    if (withEvent) store.handleEvent(event('perm', 'waiting-permission'))
+    store.setPermissionRequests([permissionRequest('r1', { agentId: 'claude', sessionId: 'perm', receivedAt: Date.now(), expiresAt: Date.now() + 60_000 })])
+    store.setPermissionRequests([])
+    assert.equal(store.sessionByKey('claude:perm')?.state, 'idle')
+    store.handleEvent(event('perm', 'thinking'))
+    tick(1_000)
+    store.handleEvent(event('perm', 'success'))
+    assert.equal(cues.at(-1), 'success', String(withEvent))
+    harness?.dispose()
+  }
 })

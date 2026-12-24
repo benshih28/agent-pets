@@ -9,11 +9,13 @@ import {
   type HistorySessionQuery,
 } from '#shared/types/history.ts'
 import { isOpaqueId64, isProjectId } from '#shared/types/id-patterns.ts'
+import { SESSION_STALE_MS } from '#shared/utils/session-lifecycle.ts'
 import { asRecord, recordOrEmpty } from '#shared/utils/value-guards.ts'
 import type { SqliteRow } from '../storage/sqlite.ts'
 import { CONTROL_CHARS, sanitizeProjectLabel } from './values.ts'
 
-export const SESSION_ACTIVE_WINDOW_MS = 15 * 60 * 1000
+/** 還開著的 session 算進行中，直到寵物把它當成離線；中間降到閒置只代表這一輪沒在動，session 還在。 */
+export const SESSION_ACTIVE_WINDOW_MS = SESSION_STALE_MS
 // agent 部分是自由文字，所以只檢查長度、不含控制字元且以雜湊結尾（一律以參數綁定）。
 const SESSION_ID = /^[^\u0000-\u001f\u007f]{1,400}:[a-f0-9]{24}$/
 // `to` 的未來上限：session 不可能在「現在」之後被看到，但時鐘會有誤差。
@@ -156,7 +158,7 @@ function outcomeFor(finalState: unknown, lastSeenAt: number, now: number): Histo
     case 'cancelled':
       return finalState
     default:
-      return now - lastSeenAt < SESSION_ACTIVE_WINDOW_MS ? 'active' : 'incomplete'
+      return now - lastSeenAt <= SESSION_ACTIVE_WINDOW_MS ? 'active' : 'incomplete'
   }
 }
 

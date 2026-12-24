@@ -86,9 +86,9 @@ export const useAgentStore = defineStore('agent', () => {
     clearPresentation: () => presentation.clearPresentation(),
     emitCue: soundCues.emitCue,
     markQuotaStale: () => { quota.quotaStaleSignal.value += 1 },
-    hasPendingPermission: () => permissionUi.permissionRequests.value.length > 0,
+    pendingPermissions: () => permissionUi.permissionRequests.value,
   })
-  const permissionUi = usePermissionUi(sessionModule.settleWaitingPermission, soundCues.emitCue)
+  const permissionUi = usePermissionUi(sessionModule, soundCues.emitCue)
 
   const isDragging = ref(false)
   const petWindowMode = ref<PetWindowModeState>({ mode: 'normal' })

@@ -8,6 +8,7 @@ import type {
   PermissionRequestView,
 } from '#shared/types/permission.ts'
 import { backend } from '#src/backend.ts'
+import type { useSessions } from '#src/stores/agent/sessions.ts'
 import type { useSoundCues } from '#src/stores/agent/sound-cues.ts'
 import { AGENT_STATE_PRESENTATION } from '#src/utils/agent-state-presentation.ts'
 import { classifyDecideResponse, inferVanishedOutcome, outcomeVisibleMs } from '#src/utils/permission-view.ts'
@@ -28,7 +29,7 @@ function isActiveRequestView(request: unknown, now: number): request is Permissi
 }
 
 export function usePermissionUi(
-  settleWaitingPermission: (agentId: string, sessionId: string) => void,
+  sessions: Pick<ReturnType<typeof useSessions>, 'settleWaitingPermission' | 'showPendingPermissions'>,
   emitCue: ReturnType<typeof useSoundCues>['emitCue'],
 ) {
   const permissionRequests = shallowRef<PermissionRequestView[]>([])
@@ -74,13 +75,14 @@ export function usePermissionUi(
     for (const request of permissionRequests.value) {
       if (stillPending.has(request.requestId)) continue
       if (decidingRequestIds.has(request.requestId)) continue
-      settleWaitingPermission(request.agentId, request.sessionId)
+      sessions.settleWaitingPermission(request, next)
       showPermissionOutcome(request, inferVanishedOutcome(request, now))
     }
     if (next.length > 0 && permissionOutcome.value?.kind !== 'error') dismissPermissionOutcome()
     // Broker 的請求不一定伴隨狀態事件，所以新請求自己也要出聲；重複的由播放端節流。
     const known = new Set(permissionRequests.value.map(request => request.requestId))
     permissionRequests.value = next
+    sessions.showPendingPermissions(next)
     if (next.some(request => !known.has(request.requestId))) emitCue(AGENT_STATE_PRESENTATION['waiting-permission'].cue)
   }
 
@@ -114,7 +116,7 @@ export function usePermissionUi(
     }
     // A failed delivery or IPC error must keep the wait showing: the agent is still blocked.
     if (result.ok || result.kind === 'cancelled' || result.kind === 'expired') {
-      settleWaitingPermission(request.agentId, request.sessionId)
+      sessions.settleWaitingPermission(request, permissionRequests.value.filter(other => other.requestId !== requestId))
     }
     if (!result.ok) showPermissionOutcome(request, result.kind)
     return result
