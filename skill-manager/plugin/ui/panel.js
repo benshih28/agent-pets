@@ -15,15 +15,17 @@ const visibility = get('#visibility')
 const visibilityOptions = get('#visibility-options')
 const visibilityKey = 'hidden-ai-tools'
 const hiddenAgents = new Set()
+const visibilityTouched = new Set()
+let visibilityRead = false
 let visibilityError = ''
 let visibilityWrites = Promise.resolve()
 let copy = navigator.language.startsWith('zh') ? zh : en
 const sources = {
-  codex: ['Codex', '~/.codex/skills'],
-  claude: ['Claude Code', '~/.claude/skills'],
-  gemini: ['Gemini CLI', '~/.gemini/skills'],
-  opencode: ['OpenCode', '~/.config/opencode/skills'],
-  shared: ['', '~/.agents/skills'],
+  codex: '~/.codex/skills',
+  claude: '~/.claude/skills',
+  gemini: '~/.gemini/skills',
+  opencode: '~/.config/opencode/skills',
+  shared: '~/.agents/skills',
 }
 const catalogs = new Map()
 const filters = { host: '', manual: '' }
@@ -37,7 +39,7 @@ let hostError = ''
 let busy = false
 let manualNotice = []
 
-const sourceLabel = id => id === 'shared' ? copy.shared : sources[id][0]
+const sourceLabel = id => id === 'shared' ? copy.shared : agentLabels[id]
 
 function filterOptions() {
   const manual = mode === 'manual'
@@ -74,21 +76,46 @@ function renderVisibilityStatus() {
   get('#visibility-status').textContent = copy[visibilityError] ?? ''
 }
 
-function renderVisibilityCount() {
-  const total = visibilityOptions.elements.length
-  get('#visibility-count').textContent = `${total - hiddenAgents.size}/${total}`
+function syncVisibility() {
+  const inputs = [...visibilityOptions.elements]
+  for (const input of inputs) input.checked = !hiddenAgents.has(input.value)
+  const selected = inputs.filter(input => input.checked).length
+  get('#visibility-count').textContent = `${selected}/${inputs.length}`
+  if (hiddenAgents.has(filters.host)) filters.host = ''
+  if (mode === 'host') {
+    filterOptions()
+    visibleCount = pageSize
+    render()
+  }
+}
+
+async function readSaved(key, errorKey) {
+  try {
+    const saved = await api.storage.get(key)
+    if (typeof saved?.found === 'boolean') return saved
+  } catch (error) {
+    throw new Error(errorKey, { cause: error })
+  }
+  throw new Error(errorKey)
+}
+
+async function readSavedVisibility() {
+  const { found, value } = await readSaved(visibilityKey, 'visibilityLoadFailed')
+  if (found) {
+    if (!Array.isArray(value) || !value.every(id => typeof id === 'string')) throw new Error('visibilityInvalid')
+    for (const id of value) {
+      if (!visibilityTouched.has(id)) hiddenAgents.add(id)
+    }
+  }
+  visibilityRead = true
+  visibilityTouched.clear()
 }
 
 async function loadVisibility() {
   try {
-    const { found, value } = await api.storage.get(visibilityKey)
-    if (found && Array.isArray(value)) {
-      for (const id of Object.keys(agentLabels)) {
-        if (value.includes(id)) hiddenAgents.add(id)
-      }
-    }
-  } catch {
-    visibilityError = 'visibilityLoadFailed'
+    await readSavedVisibility()
+  } catch (error) {
+    visibilityError = error.message
     renderVisibilityStatus()
   }
   for (const [id, name] of Object.entries(agentLabels)) {
@@ -96,28 +123,32 @@ async function loadVisibility() {
     const input = document.createElement('input')
     input.type = 'checkbox'
     input.value = id
-    input.checked = !hiddenAgents.has(id)
     label.append(input, name)
     visibilityOptions.append(label)
   }
   visibilityOptions.disabled = false
-  renderVisibilityCount()
-  if (mode === 'host') filterOptions()
+  syncVisibility()
 }
 
 visibilityOptions.onchange = ({ target: { checked, value } }) => {
+  if (!visibilityRead) visibilityTouched.add(value)
   if (checked) hiddenAgents.delete(value)
   else hiddenAgents.add(value)
-  if (hiddenAgents.has(filters.host)) filters.host = ''
-  renderVisibilityCount()
-  filterOptions()
-  visibleCount = pageSize
-  render()
+  syncVisibility()
 
-  const snapshot = [...hiddenAgents]
   visibilityWrites = visibilityWrites.then(async () => {
+    if (!visibilityRead) {
+      try {
+        await readSavedVisibility()
+        syncVisibility()
+      } catch (error) {
+        visibilityError = error.message === 'visibilityInvalid' ? 'visibilityInvalid' : 'visibilityReadBeforeSaveFailed'
+        renderVisibilityStatus()
+        return
+      }
+    }
     try {
-      await api.storage.set(visibilityKey, snapshot)
+      await api.storage.set(visibilityKey, [...hiddenAgents])
       visibilityError = ''
     } catch {
       visibilityError = 'visibilitySaveFailed'
@@ -223,7 +254,8 @@ function row(entry, index, id) {
   }
   find('.forget').textContent = copy.forget
   find('.forget').onclick = () => run(async () => {
-    await save(id, catalogs.get(id).filter(other => other !== entry))
+    const entries = await loadCatalog(id)
+    await save(id, entries.filter(other => other !== entry))
     message(['removed'])
     render()
   })
@@ -395,6 +427,15 @@ async function run(task) {
   }
 }
 
+async function loadCatalog(id) {
+  if (catalogs.has(id)) return catalogs.get(id)
+  const { found, value } = await readSaved('catalog-' + id, 'catalogReadFailed')
+  if (found && !validCatalog(value)) throw new Error('catalogInvalid')
+  const entries = found ? value : []
+  catalogs.set(id, entries)
+  return entries
+}
+
 async function save(id, entries) {
   if (entries.length) await api.storage.set('catalog-' + id, summaryOf(entries))
   else await api.storage.remove('catalog-' + id)
@@ -424,7 +465,7 @@ source.onchange = () => {
   }
   render()
 }
-destination.onchange = () => { get('#hint').textContent = sources[destination.value][1] }
+destination.onchange = () => { get('#hint').textContent = sources[destination.value] }
 get('#import').onclick = () => { if (!busy) toggleImport(form.hidden) }
 get('#cancel').onclick = () => toggleImport(false)
 get('#choose').onclick = () => get('#folder').click()
@@ -445,7 +486,10 @@ get('#folder').onchange = get('#document').onchange = event => run(async () => {
       message([scan.skipped ? 'unreadable' : 'emptyFolder', ...warnings], true)
       return
     }
-    const next = mergeEntries(catalogs.get(id) || [], scan)
+    const needsRecovery = !catalogs.has(id)
+    const previous = await loadCatalog(id)
+    if (needsRecovery && mode === 'manual') render()
+    const next = mergeEntries(previous, scan)
     await save(id, next)
     if (mode === 'manual') {
       search.value = ''
@@ -482,14 +526,14 @@ if (api.locale) {
 }
 void loadVisibility().then(refreshHost)
 run(async () => {
+  const warnings = new Set()
   for (const id of Object.keys(sources)) {
     try {
-      const { found, value } = await api.storage.get('catalog-' + id)
-      if (found && validCatalog(value)) catalogs.set(id, value)
-      else if (found) message(['restore'], true)
-    } catch {
-      message(['restore'], true)
+      await loadCatalog(id)
+    } catch (error) {
+      warnings.add(error.message === 'catalogInvalid' ? 'catalogInvalid' : 'restore')
     }
   }
+  if (warnings.size) message([...warnings], true)
   if (mode === 'manual') render()
 })

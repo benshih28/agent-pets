@@ -77,13 +77,8 @@ test('a second root refresh keeps a previously matched individual skill even whe
   ])
 })
 
-test('legacy entries without provenance are preserved unless refreshed by the selected folder', async () => {
-  const legacy = ['a', 'release', 'linked'].map(name => ({ name, description: '', folder: name === 'linked' ? '' : name }))
-  assert.equal(validCatalog(legacy), true)
-  const scan = await scanFolder([file('skills/a/SKILL.md', 'text')])
-  const updated = mergeEntries(legacy, scan)
-  assert.deepEqual(summaryOf(updated.slice(0, 2)), legacy.slice(1))
-  assert.equal(updated[2].importKind, 'root')
+test('rejects a saved catalog entry without an import kind', () => {
+  assert.equal(validCatalog([{ name: 'release', description: '', folder: 'release' }]), false)
 })
 
 test('directly selected hidden skill folders accept normal Markdown attachments', async () => {

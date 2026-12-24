@@ -156,7 +156,7 @@ export function mergeEntries(previous, scan) {
   const replaced = new Set(scan.entries.map(entryKey))
   const individuallyLoaded = new Set(previous.filter(entry => entry.importKind === 'individual').map(entryKey))
   const retained = previous.filter(entry =>
-    !replaced.has(entryKey(entry)) && (scan.single || scan.skipped > 0 || entry.importKind !== 'root'))
+    !replaced.has(entryKey(entry)) && (scan.single || scan.skipped > 0 || entry.importKind === 'individual'))
   const refreshed = scan.entries.map(entry => entry.importKind === 'root' && individuallyLoaded.has(entryKey(entry))
     ? { ...entry, importKind: 'individual' }
     : entry)
@@ -170,13 +170,11 @@ function entryKey({ folder, name }) {
 }
 
 export function summaryOf(entries) {
-  return entries.map(({ name, description, folder, importKind }) => importKind === undefined
-    ? { name, description, folder }
-    : { name, description, folder, importKind })
+  return entries.map(({ name, description, folder, importKind }) => ({ name, description, folder, importKind }))
 }
 
 export function validCatalog(value) {
   return Array.isArray(value) && value.length <= maxSkills && value.every(entry =>
     entry && typeof entry.name === 'string' && typeof entry.description === 'string' && typeof entry.folder === 'string' &&
-    (entry.importKind === undefined || entry.importKind === 'root' || entry.importKind === 'individual'))
+    (entry.importKind === 'root' || entry.importKind === 'individual'))
 }

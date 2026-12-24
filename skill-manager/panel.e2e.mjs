@@ -1,11 +1,12 @@
 /* global Buffer, console, process */
 import assert from 'node:assert/strict'
 import { generateKeyPairSync } from 'node:crypto'
-import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, renameSync, rmdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { CdpClient, evaluateIn, listTargets } from '../scripts/lib/cdp.mjs'
 import { createIsolatedApp, freePort, guard, sleep } from '../scripts/lib/isolated-app.mjs'
+import { pluginStorageDirectoryName } from '../electron/plugin-storage-directory.ts'
 import { packPlugin } from './pack.mjs'
 
 const { values: { screenshots } } = parseArgs({ options: { screenshots: { type: 'string' } } })
@@ -126,6 +127,97 @@ async function openPanel() {
   })
 }
 
+async function closePanel() {
+  await panel('document.querySelector(".plugin-panel-view-back").click(); return true')
+  view.close()
+  view = null
+  await wait('Skill Manager panel closes', async () => !(await listTargets(debugPort)).some(
+    target => target.type === 'page' && target.url.includes('/ui/index.html'),
+  ))
+}
+
+async function checkStorageRecovery(manualFile) {
+  const storageDir = pluginStorageDirectoryName({ permissions: { skills: true } })
+  const storageFile = join(app.root, 'ud', 'plugins', 'skill-manager', storageDir, 'storage.json')
+  const savedFile = storageFile + '.saved'
+  mkdirSync(storageFile, { recursive: true })
+  writeFileSync(savedFile, JSON.stringify({
+    'catalog-codex': [
+      { name: 'old1', description: 'Saved before opening the panel', folder: '', importKind: 'individual' },
+      { name: 'old2', description: 'Saved before opening the panel', folder: '', importKind: 'individual' },
+    ],
+    'catalog-claude': [{ name: 'invalid', description: '', folder: '', importKind: 'unknown' }],
+    'hidden-ai-tools': ['gemini', 'claude'],
+  }))
+
+  view = await openPanel()
+  await wait('visibility preferences cannot be read at startup', async () => (await text('#visibility-status')).includes('無法讀取'))
+  await click('#manual-mode')
+  await wait('manual catalogs cannot be restored at startup', async () => (await text('#status')).includes('暫時無法讀取')
+    && await view.evaluate('!document.body.hasAttribute("aria-busy")'))
+  await click('#import')
+  await selectFile(manualFile)
+  await wait('manual save blocked while storage is unreadable', async () => (await text('#status')).includes('這次變更未儲存'))
+  check('an unreadable saved catalog blocks manual import', (await names()).length === 0)
+
+  await click('#host-mode')
+  await click('#visibility-toggle')
+  await click('#visibility input[value=opencode]')
+  await wait('visibility save blocked while storage is unreadable', async () => (await text('#visibility-status')).includes('這次變更未儲存'))
+  check('unreadable visibility preferences surface a save error', (await text('#visibility-count')) === '3/4')
+  for (const checked of [false, true]) {
+    await view.evaluate('document.querySelector("#visibility-status").textContent = ""')
+    await click('#visibility input[value=claude]')
+    await wait(`Claude visibility toggle (${checked}) blocked before storage recovers`, async () =>
+      (await text('#visibility-status')).includes('這次變更未儲存'))
+  }
+
+  rmdirSync(storageFile)
+  renameSync(savedFile, storageFile)
+  await click('#visibility input[value=codex]')
+  await wait('visibility preferences merged after storage recovers', () => view.evaluate(`
+    window.agentPetsPlugin.storage.get('hidden-ai-tools').then(({ value }) => value?.slice().sort().join() === 'codex,gemini,opencode')
+  `))
+  check('visibility recovery preserves untouched preferences and applies checkbox changes', await view.evaluate(
+    'document.querySelector("#visibility input[value=claude]").checked && !document.querySelector("#visibility input[value=gemini]").checked',
+  ))
+
+  await click('#manual-mode')
+  await click('#import')
+  await selectFile(manualFile)
+  await wait('manual import merged after storage recovers', async () => (await names()).join() === 'manual-example,old1,old2')
+  check('manual import preserves existing records after a failed startup read', await view.evaluate(`
+    window.agentPetsPlugin.storage.get('catalog-codex').then(({ value }) => value.map(entry => entry.name).sort().join() === 'manual-example,old1,old2')
+  `))
+  await click('#import')
+  await setField('#destination', 'claude', 'change')
+  await selectFile(manualFile)
+  await wait('manual catalog reports invalid saved data', async () => (await text('#status')).includes('格式有誤'))
+  check('invalid catalog contents are preserved and identified separately from read errors', await view.evaluate(`
+    window.agentPetsPlugin.storage.get('catalog-claude').then(({ value }) => value.length === 1 && value[0].importKind === 'unknown')
+  `))
+  await view.evaluate(`
+    Promise.all([
+      window.agentPetsPlugin.storage.remove('catalog-codex'),
+      window.agentPetsPlugin.storage.remove('catalog-claude'),
+      window.agentPetsPlugin.storage.set('hidden-ai-tools', { invalid: true }),
+    ])
+  `)
+  await closePanel()
+
+  view = await openPanel()
+  await wait('visibility preferences report invalid saved data', async () => (await text('#visibility-status')).includes('格式有誤'))
+  await click('#visibility-toggle')
+  await view.evaluate('document.querySelector("#visibility-status").textContent = ""')
+  await click('#visibility input[value=opencode]')
+  await wait('invalid preferences block saving', async () => (await text('#visibility-status')).includes('格式有誤'))
+  check('invalid preferences are preserved and identified separately from read errors', await view.evaluate(`
+    window.agentPetsPlugin.storage.get('hidden-ai-tools').then(({ value }) => value.invalid === true)
+  `))
+  await view.evaluate('window.agentPetsPlugin.storage.remove("hidden-ai-tools")')
+  await closePanel()
+}
+
 let failed = false
 try {
   await run.ready({ timeoutMs: 40_000 })
@@ -141,6 +233,7 @@ try {
   await call(isPet, 'window.electronAPI.openPanel(); return true')
   await wait('main panel', () => panel('return typeof window.electronAPI?.selectPluginArchive === "function"'))
   await install()
+  await checkStorageRecovery(manual)
 
   view = await openPanel()
   await wait('automatic host inventory', async () => (await names()).includes('release-notes'))
@@ -249,12 +342,7 @@ try {
     'document.querySelector("#status").classList.contains("error") && document.documentElement.lang === "zh-Hant"',
   ))
 
-  await panel('document.querySelector(".plugin-panel-view-back").click(); return true')
-  view.close()
-  view = null
-  await wait('Skill Manager panel closes', async () => !(await listTargets(debugPort)).some(
-    target => target.type === 'page' && target.url.includes('/ui/index.html'),
-  ))
+  await closePanel()
   view = await openPanel()
   await wait('inventory after reopening', async () => (await names()).includes('release-notes'))
   check('reopening restores the hidden tool and its corresponding groups', await view.evaluate(

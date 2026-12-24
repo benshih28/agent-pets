@@ -5,6 +5,8 @@ export const zh = {
   visibility: '顯示的 AI', visibilityNote: '依勾選的 AI 分組。適用 AI 全未勾選時隱藏技能，未標示者保留。',
   visibilityEmpty: '目前的顯示設定下沒有技能。可勾選其他 AI。',
   visibilityLoadFailed: '無法讀取先前的 AI 顯示偏好。',
+  visibilityInvalid: '已儲存的 AI 顯示偏好格式有誤。原資料已保留，目前無法儲存變更。',
+  visibilityReadBeforeSaveFailed: '無法讀取先前的 AI 顯示偏好。這次變更未儲存，請再切換一次。',
   visibilitySaveFailed: '顯示偏好未能儲存。重新勾選即可再試。',
   additionalLocations: count => `另有 ${count} 處`,
   hostSearch: '搜尋名稱、說明或位置', refresh: '重新整理', more: '顯示更多',
@@ -33,7 +35,9 @@ export const zh = {
   unreadable: '無法讀取 SKILL.md。請確認是 UTF-8 文字檔且不超過 256 KiB。',
   limit: '每個來源最多可載入 512 個技能，請選擇較小的資料夾。',
   too_large: '清單超過本機儲存上限，請選擇較小的資料夾。',
-  failed: '無法更新清單，請檢查插件的本機儲存權限。', restore: '部分清單無法還原，請再次載入資料夾。',
+  failed: '無法更新清單，請檢查插件的本機儲存權限。', restore: '部分已儲存的清單暫時無法讀取。',
+  catalogReadFailed: '無法讀取既有清單，這次變更未儲存。請稍後再試。',
+  catalogInvalid: '已儲存的清單格式有誤。原資料已保留，該來源無法更新。',
 }
 export const en = {
   search: 'Search by name or description', all: 'All sources', shared: 'Shared', count: 'Skills',
@@ -42,6 +46,8 @@ export const en = {
   visibility: 'Visible AI tools', visibilityNote: 'Groups follow your selection. Skills with all compatible tools deselected are hidden. Unlabelled skills stay visible.',
   visibilityEmpty: 'No skills with the current display settings. Select more AI tools to see their skills.',
   visibilityLoadFailed: 'Could not load the saved AI visibility preferences.',
+  visibilityInvalid: 'The saved AI visibility preferences have an invalid format. The existing data is preserved and changes cannot be saved.',
+  visibilityReadBeforeSaveFailed: 'Could not read the saved AI visibility preferences. Changes were not saved. Toggle a tool to try again.',
   visibilitySaveFailed: 'Could not save the visibility preferences. Toggle a tool to try again.',
   additionalLocations: count => `+${count} more`,
   hostSearch: 'Search names, descriptions or locations', refresh: 'Refresh', more: 'Show more',
@@ -70,5 +76,7 @@ export const en = {
   unreadable: 'Could not read SKILL.md. Choose a UTF-8 text file up to 256 KiB.',
   limit: 'Each source can hold up to 512 skills. Select a smaller folder.',
   too_large: 'This list exceeds the storage limit. Choose a smaller folder.',
-  failed: 'Could not update the list. Check the plugin’s storage permission.', restore: 'Some lists could not be restored. Load the folders again.',
+  failed: 'Could not update the list. Check the plugin’s storage permission.', restore: 'Some saved lists could not be read.',
+  catalogReadFailed: 'Could not read the saved catalog. Changes were not saved. Try again shortly.',
+  catalogInvalid: 'A saved catalog has an invalid format. The existing data is preserved and that source cannot be updated.',
 }
